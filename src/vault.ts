@@ -21,8 +21,8 @@ export function defaultVaultFetcher(): VaultFetcher {
 				if (err) {
 					reject(
 						new OneDevError(
-							`vault get "${key}" failed: ${String(stderr || err.message).slice(0, 120)}`,
-						),
+							`vault get "${key}" failed: ${String(stderr || err.message).slice(0, 120)}`
+						)
 					);
 					return;
 				}
@@ -39,7 +39,7 @@ export function defaultVaultFetcher(): VaultFetcher {
  */
 export async function resolveCredential(
 	account: ResolvedAccount,
-	fetcher: VaultFetcher = defaultVaultFetcher(),
+	fetcher: VaultFetcher = defaultVaultFetcher()
 ): Promise<string> {
 	if (account.token) return account.token;
 	if (account.vaultKey) return fetcher(account.vaultKey);

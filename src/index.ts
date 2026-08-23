@@ -17,7 +17,6 @@ import * as buildsOps from "./builds.js";
 import { OneDevClient } from "./client.js";
 import * as commentsOps from "./comments.js";
 import { resolveAccount } from "./config.js";
-import { resolveCredential } from "./vault.js";
 import * as contextOps from "./context.js";
 import { briefIssue } from "./format.js";
 import * as issuesOps from "./issues.js";
@@ -26,6 +25,7 @@ import * as projectsOps from "./projects.js";
 import * as pullsOps from "./pulls.js";
 import * as readyOps from "./ready.js";
 import * as searchOps from "./search.js";
+import { resolveCredential } from "./vault.js";
 
 // ---------------------------------------------------------------------------
 // Helpers (ported conventions from pi-gitea-rust)
