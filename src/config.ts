@@ -102,14 +102,12 @@ export function loadConfig(opts: LoadOptions = {}): {
 
 function validateAccount(name: string, acc: AccountCfg | undefined): void {
 	if (!acc || typeof acc !== "object") throw new Error(`account "${name}" must be an object`);
-	if (acc.vaultKey)
-		throw new Error(
-			`v2 未实现: account "${name}" uses vaultKey (pi-vault-rust integration); not supported in v1`
-		);
+	const hasToken = typeof acc.token === "string" && acc.token.length > 0;
+	const hasVault = typeof acc.vaultKey === "string" && acc.vaultKey.length > 0;
+	if (!hasToken && !hasVault)
+		throw new Error(`account "${name}" needs either "token" or "vaultKey"`);
 	if (typeof acc.server !== "string" || acc.server.length === 0)
 		throw new Error(`account "${name}" is missing "server"`);
-	if (typeof acc.token !== "string" || acc.token.length === 0)
-		throw new Error(`account "${name}" is missing "token"`);
 }
 
 /**
@@ -133,7 +131,12 @@ export function resolveAccount(
 			const hint = known.length > 0 ? known.join(", ") : "<none configured>";
 			throw new Error(`pi-onedev: unknown account "${accountParam}". Available accounts: ${hint}`);
 		}
-		return { name: accountParam, server: stripTrailingSlash(acc.server), token: acc.token };
+		return {
+			name: accountParam,
+			server: stripTrailingSlash(acc.server),
+			token: acc.token ?? "",
+			vaultKey: acc.vaultKey,
+		};
 	}
 
 	// 2. env override (also covers account === "env")
@@ -154,7 +157,13 @@ export function resolveAccount(
 	const defName = config?.defaultAccount;
 	if (defName) {
 		const acc = config?.accounts?.[defName];
-		if (acc) return { name: defName, server: stripTrailingSlash(acc.server), token: acc.token };
+		if (acc)
+			return {
+				name: defName,
+				server: stripTrailingSlash(acc.server),
+				token: acc.token ?? "",
+				vaultKey: acc.vaultKey,
+			};
 	}
 
 	const known = Object.keys(config?.accounts ?? {});

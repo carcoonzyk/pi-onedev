@@ -17,6 +17,7 @@ import * as buildsOps from "./builds.js";
 import { OneDevClient } from "./client.js";
 import * as commentsOps from "./comments.js";
 import { resolveAccount } from "./config.js";
+import { resolveCredential } from "./vault.js";
 import * as contextOps from "./context.js";
 import { briefIssue } from "./format.js";
 import * as issuesOps from "./issues.js";
@@ -48,7 +49,12 @@ function toolResult(text: string, details?: unknown): TextResult {
 }
 
 async function makeClient(account: string | undefined): Promise<OneDevClient> {
-	return new OneDevClient(resolveAccount(account));
+	let acc = resolveAccount(account);
+	if (acc.vaultKey && !acc.token) {
+		const secret = await resolveCredential(acc);
+		acc = { ...acc, token: secret };
+	}
+	return new OneDevClient(acc);
 }
 
 /** Run an op and convert any throw into a readable tool result. */

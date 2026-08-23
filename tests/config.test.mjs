@@ -66,14 +66,28 @@ test("loadConfig rejects invalid JSON with a clear message", () => {
 	}
 });
 
-test("vaultKey account -> explicit v2 未实现 error", () => {
+test("vaultKey account loads (token+vaultKey coexist)", () => {
 	const cfg = {
 		defaultAccount: "v",
 		accounts: { v: { server: "https://x.test", token: "t", vaultKey: "git:x::u" } },
 	};
 	const { dir, path } = tempConfig(cfg);
 	try {
-		assert.throws(() => loadConfig({ configPath: path }), /v2 未实现/);
+		const { summary } = loadConfig({ configPath: path });
+		assert.deepEqual(summary.accounts, ["v"]);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("account without token and without vaultKey -> clear error", () => {
+	const cfg = {
+		defaultAccount: "v",
+		accounts: { v: { server: "https://x.test" } },
+	};
+	const { dir, path } = tempConfig(cfg);
+	try {
+		assert.throws(() => loadConfig({ configPath: path }), /needs either "token" or "vaultKey"/);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

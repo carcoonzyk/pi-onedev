@@ -13,9 +13,9 @@
 export interface AccountCfg {
 	/** e.g. `https://www.onedev.test` (no trailing slash) */
 	server: string;
-	/** PAT sent as the HTTP Basic password */
-	token: string;
-	/** Reserved for v2 (pi-vault-rust). Presence in v1 config is an error. */
+	/** PAT or password sent as the HTTP Basic password. Omit when `vaultKey` is set. */
+	token?: string;
+	/** pi-vault-rust key; the secret is fetched at client-build time. */
 	vaultKey?: string;
 }
 
@@ -29,7 +29,10 @@ export interface ResolvedAccount {
 	/** Account key: real name or `"env"` when synthesized from env vars. */
 	name: string;
 	server: string;
+	/** Concrete credential; empty string while pending `vaultKey` resolution (makeClient fills it). */
 	token: string;
+	/** Set when the credential comes from pi-vault-rust (resolved before client construction). */
+	vaultKey?: string;
 	/** Basic-auth username. Defaults to `name`; env-synthesized accounts may override via PI_ONEDEV_USER (password auth needs the real username). */
 	login?: string;
 }
