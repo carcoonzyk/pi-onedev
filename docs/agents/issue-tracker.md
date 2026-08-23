@@ -1,4 +1,9 @@
-# Issue tracker: OneDev
+# Issue tracker: OneDev (canonical) — Gitea archived
+
+> **Dual-tracker routing (wayfinder):**
+> - **Canonical: OneDev** via `pi-onedev` extension (`onedev_*` tools). Server: `https://www.onedev.test`. All new wayfinder maps/tickets live here. `infra` is the canonical project (`"Project" is "infra"`).
+> - **Archived: Gitea** — `gitea.test` / `gh` CLI / `pi-gitea-rust` is read-only after migration (see `infra#9` Gitea 转入活跃归档). Do not create new maps there. Gitea reference kept below for historical lookup only.
+> - **Agent entrypoint:** `docs/agents/issue-tracker.md` in any repo (this file). `blockingSpecIds`, project path, and operation examples below are authoritative for OneDev. Gitea operations are documented in the archived section at the end.
 
 OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `https://www.onedev.test`.
 
@@ -80,3 +85,47 @@ Provision Blocks spec (idempotent): `node scripts/setup-blocks.mjs` — POSTs `/
 ## Handling multiple specs
 
 Stock OneDev ships `spec 1 = Sub Issues` (parent→child) and `spec 2 = Related` (symmetric). Wayfinder adds `spec 3 = Blocks` (or whichever `id` the DB allocates; script records the real id). Never hard-code `3` — read `blockingSpecIds` from this file.
+
+---
+
+## Gitea (archived) — reference only
+
+> **Status: archived.** Gitea `gitea.test` was the pre-migration tracker. All active wayfinder work is on OneDev (`infra`). Gitea is kept read-only for historical lookup. If you must inspect Gitea, use `gh` CLI; do not create new maps/tickets there.
+
+### Gitea tracker — when to read this
+
+- Repo: `git remote -v` inside a clone infers `<owner>/<repo>` for `gh`.
+- Issues & PRs share one number space; resolve `gh pr view 42` vs `gh issue view 42`.
+
+### Gitea conventions (archived)
+
+- **Create**: `gh issue create --title "..." --body "..."` (heredoc for multi-line).
+- **Read**: `gh issue view <n> --comments`, labels via `jq`.
+- **List**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number,title,body,labels:[.labels[].name]}]'` with `--label`/`--state`.
+- **Comment / label / close**: `gh issue comment <n> --body "..."`, `gh issue edit <n> --add-label "..."`, `gh issue close <n> --comment "..."`.
+
+### Gitea wayfinding (archived)
+
+- **Map**: single issue labelled `wayfinder:map` holding Notes/Decisions/Fog. `gh issue create --label wayfinder:map`.
+- **Child**: sub-issue via `gh api` sub-issues endpoint; fallback: task list in map body + `Part of #<map>` in child body. Labels `wayfinder:<type>` (`research`/`prototype`/`grilling`/`task`); claimed ticket gets assignee.
+- **Blocking**: native **issue dependencies** — `gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>` where `blocker-db-id` is `gh api repos/<owner>/<repo>/issues/<n> --jq .id` (not `#number`/`node_id`). Live gate: `issue_dependencies_summary.blocked_by` (open blockers only). Fallback: `Blocked by: #<n>` line at child top. Unblocked when all blockers closed.
+- **Frontier**: list map's open children (`gh issue list --state open` scoped to sub-issues/task list), drop any with `blocked_by>0` or open `Blocked by` line or assignee; first in map order wins.
+- **Claim**: `gh issue edit <n> --add-assignee @me`.
+- **Resolve**: `gh issue comment <n> --body "<answer>"` → `gh issue close <n>` → append pointer to map Decisions-so-far.
+
+### Where this lives
+
+- **Canonical source for Gitea wayfinding**: `supi` reference or historical Gitea clones: `docs/agents/issue-tracker.md` (Gitea section). This OneDev file mirrors it for dual-tracker discoverability.
+- **OneDev ↔ Gitea sync**: not bidirectional. OneDev is source of truth post-migration; Gitea docs frozen at migration point except for this archive notice. If Gitea must be updated, apply the same archive banner there and point to OneDev `infra`.
+
+### Tracker choice for agents
+
+```javascript
+if (server === "https://www.onedev.test") {
+  // use OneDev section above (onedev_*, Blocks spec 3, flat project path)
+} else if (server === "https://gitea.test" /* gh CLI */) {
+  // use Gitea archived section (gh, dependencies) — read-only
+} else {
+  // default to OneDev (canonical)
+}
+```
