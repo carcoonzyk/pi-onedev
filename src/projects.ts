@@ -9,15 +9,18 @@
  */
 
 import type { OneDevClient } from "./client.js";
-import { briefProject } from "./format.js";
+import { withFoolproof } from "./errors.js";
+import { briefProject, normalizeProjectPath } from "./format.js";
 import type { Project, ProjectBrief } from "./types.js";
 
 export async function listProjects(
 	cli: OneDevClient,
 	params: { limit?: number } = {}
 ): Promise<ProjectBrief[]> {
-	const projects = await cli.getPaged<Project>("/projects", {}, params.limit ?? 100);
-	return projects.map(briefProject);
+	return withFoolproof(async () => {
+		const projects = await cli.getPaged<Project>("/projects", {}, params.limit ?? 100);
+		return projects.map((p) => briefProject(p, cli.server));
+	});
 }
 
 /** Module-level path->id memo (per client instance). */
@@ -37,22 +40,28 @@ function cacheFor(cli: OneDevClient): Map<string, number> {
  * Path resolution lists projects (paged) and matches `path` exactly.
  */
 export async function resolveProject(cli: OneDevClient, ref: string | number): Promise<Project> {
-	if (typeof ref === "number" || /^\d+$/.test(String(ref)))
-		return cli.get<Project>(`/projects/${ref}`);
+	return withFoolproof(async () => {
+		if (typeof ref === "number" || /^\d+$/.test(String(ref)))
+			return cli.get<Project>(`/projects/${ref}`);
 
-	const cache = cacheFor(cli);
-	const cached = cache.get(ref);
-	if (cached !== undefined) return cli.get<Project>(`/projects/${cached}`);
+		const normalized = normalizeProjectPath(String(ref));
+		const cache = cacheFor(cli);
+		const cached = cache.get(normalized);
+		if (cached !== undefined) return cli.get<Project>(`/projects/${cached}`);
 
-	const all = await cli.getPaged<Project>("/projects", {}, 500);
-	const hit = all.find((p) => p.path === ref || p.name === ref);
-	if (!hit) throw new Error(`project "${ref}" not found (listed ${all.length} projects)`);
-	cache.set(ref, hit.id);
-	return hit;
+		const all = await cli.getPaged<Project>("/projects", {}, 500);
+		const hit = all.find(
+			(p) => p.path === normalized || p.path === ref || p.name === ref || p.name === normalized
+		);
+		if (!hit) throw new Error(`project "${ref}" not found (listed ${all.length} projects)`);
+		cache.set(normalized, hit.id);
+		return hit;
+	});
 }
 
 export async function getProject(cli: OneDevClient, ref: string | number): Promise<ProjectBrief> {
-	return briefProject(await resolveProject(cli, ref));
+	const wire = await resolveProject(cli, ref);
+	return briefProject(wire, cli.server);
 }
 
 /** Default group auto-invited to new projects. */
@@ -103,20 +112,47 @@ export async function createProject(
 		description?: string;
 		autoInvite?: { groups?: string[] };
 	}
-): Promise<{ id: number }> {
-	const created = await cli.post("/projects", {
-		name: params.name,
-		description: params.description ?? "",
-		codeAnalysisSetting: {},
-		gitPackConfig: {},
+): Promise<{
+	id: number;
+	path: string;
+	cloneUrl: string | null;
+	sshUrl: string | null;
+	webUrl: string | null;
+}> {
+	return withFoolproof(async () => {
+		const normalizedName = normalizeProjectPath(params.name);
+		const created = await cli.post("/projects", {
+			name: normalizedName,
+			description: params.description ?? "",
+			codeAnalysisSetting: {},
+			gitPackConfig: {},
+		});
+		const projectId = Number(created);
+
+		// Auto-grant group access (defaults to pi-agents with Code Writer role)
+		const groups = params.autoInvite?.groups ?? [DEFAULT_INVITE_GROUP];
+		for (const g of groups) {
+			await addGroupAuth(cli, projectId, g, DEFAULT_INVITE_ROLE_ID);
+		}
+
+		// Derive foolproof URLs immediately (also fetch brief for canonical path)
+		let webUrl: string | null = null;
+		let cloneUrl: string | null = null;
+		let sshUrl: string | null = null;
+		let canonicalPath = normalizedName;
+		try {
+			const brief = briefProject(await cli.get<Project>(`/projects/${projectId}`), cli.server);
+			canonicalPath = brief.path;
+			webUrl = brief.webUrl;
+			cloneUrl = brief.cloneUrl;
+			sshUrl = brief.sshUrl;
+		} catch {
+			const { projectUrls } = await import("./format.js");
+			const urls = projectUrls(cli.server, normalizedName);
+			webUrl = urls.webUrl;
+			cloneUrl = urls.cloneUrl;
+			sshUrl = urls.sshUrl;
+		}
+		return { id: projectId, path: canonicalPath, cloneUrl, sshUrl, webUrl };
 	});
-	const projectId = Number(created);
-
-	// Auto-grant group access (defaults to pi-agents with Code Writer role)
-	const groups = params.autoInvite?.groups ?? [DEFAULT_INVITE_GROUP];
-	for (const g of groups) {
-		await addGroupAuth(cli, projectId, g, DEFAULT_INVITE_ROLE_ID);
-	}
-
-	return { id: projectId };
 }

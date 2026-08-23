@@ -1,0 +1,82 @@
+# Issue tracker: OneDev
+
+OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `https://www.onedev.test`.
+
+<!-- wayfinder:blocks-spec -->
+> Mapping: parent → spec 1 (Sub Issues / Parent Issue), blocks → spec 3 (Blocks N:N; whichever allocated).
+blockingSpecIds: [3]
+Wayfinder Blocks spec: N:N link spec named "Blocks" (multiple:true). Use for blocking edges; "Related" (spec 2) is for non-blocking associations.
+<!-- wayfinder:blocks-spec -->
+
+## Conventions — foolproof
+
+| Topic | OneDev truth | Gotcha | Correct example |
+| ------- | -------------- | -------- | ----------------- |
+| **Project path** | Flat, full path required for query scoping | A bare name (`"Sub Issues"` criterion with `"Project" is "pi-inject"` matches nothing) | `"Project" is "infra"` or full `trial-import-issue2-r2/carcoonzyk/pi-inject` — always full path, query value must be quoted |
+| **cloneUrl from create** | `onedev_projects create` returns `{id, project:{path, ...}, cloneUrl}` (HTTP clone root + path) | Do not construct URL manually — use returned `cloneUrl`/`httpCloneUrl` | `onedev_projects({action:"create", name:"my-proj"})` → use `project.cloneUrl` for `git clone` |
+| **Issue refs** | `projectPath#number` or `#number` with scope | Number is per-project, REST uses internal `id` | `infra#42`, `pi-ultra-compact#7` |
+| **Batch usage** | Single object vs array both accepted by OneDev fields endpoint where relevant | `Assignees` expects array; single string is coerced | Single: `{"Assignees":["alice"]}`  Array: `{"Assignees":["alice","bob"]}` — always send array for assignees |
+| **Links: parent vs blocks vs related** | `specId 1 = Sub Issues / Parent Issue` (hierarchical), `specId 2 = Related` (symmetric non-blocking), `specId 3 = Blocks` (N:N blocking for wayfinder) | Stock instance only has 1 & 2 — Blocks is provisioned by `scripts/setup-blocks.mjs` | Parent: `onedev_links({action:"add", source:"map#1", target:"ticket#2", specId:1})`  Blocking: `specId:3`  Related: `specId:2` |
+
+### Project flat path — detail
+
+OneDev projects are flat (no folders). Query scoping uses `"Project" is "<full path>"` — the value must be the full path, slashes encoded as `%2F` on the wire (client does this via `URLSearchParams`). Example: `infra`, `pi-ultra-compact`. Do not use bare repo name fragments.
+
+### cloneUrl from create — detail
+
+```typescript
+const created = await onedev_projects({action:"create", name:"wayfinder-demo"});
+// created = { id: 55, project: { path:"wayfinder-demo", ... }, cloneUrl: "https://www.onedev.test/wayfinder-demo.git" }
+const cloneUrl = created.project.cloneUrl; // use this verbatim for git clone
+```
+
+### Batch usage example (single vs array)
+
+Assignees and other multi-value fields distinguish single vs batch by array shape:
+
+```javascript
+// single assignee
+onedev_assignees({action:"set", ref:"infra#10", users:["alice"]})
+// batch assignees
+onedev_assignees({action:"set", ref:"infra#11", users:["alice","bob"]})
+// issue creation batch: create then link in a second pass (need ids first)
+const m = await onedev_issues({action:"create", project:"infra", title:"Map"});
+const t1 = await onedev_issues({action:"create", project:"infra", title:"Ticket A"});
+await onedev_links({action:"add", source:`infra#${m.number}`, target:`infra#${t1.number}`, specId:1});
+```
+
+### Blocks vs Related — guidance
+
+- **Blocks (spec 3, N:N, multiple:true)** — wayfinder blocking edges. A ticket with an open Blocks neighbor is *blocked* (excluded from frontier). Checked symmetrically: open neighbor on either side counts as blocking. Use exclusively for dependencies that gate readiness.
+- **Related (spec 2, N:N, symmetric)** — non-blocking associations. Visible in UI but ignored by `onedev_ready` blocking filter. Use for "see also" links.
+- **Sub Issues / Parent Issue (spec 1, 1:N via opposite)** — hierarchy: source = parent (Sub Issues), target = child (Parent Issue). Use for map→tickets parent edges. Do NOT use for blocking — use Blocks instead.
+
+## Operations (tool surface)
+
+- **List / get projects**: `onedev_projects({action:"list"})`, `onedev_projects({action:"get", ref:"infra"})`
+- **Create project**: `onedev_projects({action:"create", name:"...", description:"..."})` — grant group `pi-agents` Code Writer auto.
+- **Issues**: `onedev_issues({action:"list", project:"infra", query:'"State" is "Open"'})`, `get/create/update/close/reopen`
+- **Comments**: `onedev_comments({action:"add", ref:"infra#42", content:"..."})`
+- **Assignees / claim**: `onedev_assignees({action:"claim", ref:"infra#42"})` — anti-race: check→set→verify
+- **Links**: `onedev_links({action:"add", source:"infra#1", target:"infra#2", specId:3})`, `list`, `remove`
+- **Ready (frontier)**: `onedev_ready({project:"infra", blockingSpecIds:[3]})` — open + unassigned + no open Blocks neighbor
+- **Search**: `onedev_search({q:'"State" is "Open" and "Title" contains "fix"', project:"infra"})`
+
+## Wayfinding operations
+
+Used by `/wayfinder`. The **map** is an issue labelled `wayfinder:map`; **tickets** are child issues via `specId 1` (Sub Issues).
+
+- **Map**: `onedev_issues({action:"create", project:"infra", title:"Map: <destination>"})` + label `wayfinder:map` via issue fields.
+- **Child ticket**: `onedev_issues({action:"create", project:"infra", title:"Ticket: <question>"})` then `onedev_links({action:"add", source:mapRef, target:ticketRef, specId:1})`. Label `wayfinder:<type>`.
+- **Blocking**: `onedev_links({action:"add", source:blockerRef, target:blockedRef, specId:3})` — wayfinder:blocks N:N. Both directions block symmetrically; `onedev_ready` filters by `blockingSpecIds:[3]`.
+- **Frontier query**: `onedev_ready({project:"infra", blockingSpecIds:[3]})` — unblocked, unassigned open children of the map.
+- **Claim**: `onedev_assignees({action:"claim", ref:"infra#N"})`
+- **Resolve**: `onedev_comments({action:"add", ref:"...", content:"resolution"})` + `onedev_issues({action:"close", ref:"..."})` + append pointer to map Decisions-so-far.
+
+## Setup / verification
+
+Provision Blocks spec (idempotent): `node scripts/setup-blocks.mjs` — POSTs `/issue-link-specs {name:"Blocks", multiple:true}` and falls back to DB (`o_linkspec`) on 404; writes `blockingSpecIds` back to this file. Verify: `curl -H "Authorization: Bearer $PI_ONEDEV_TOKEN" https://www.onedev.test/~api/tod/get-valid-issue-links` should include `"Blocks"`.
+
+## Handling multiple specs
+
+Stock OneDev ships `spec 1 = Sub Issues` (parent→child) and `spec 2 = Related` (symmetric). Wayfinder adds `spec 3 = Blocks` (or whichever `id` the DB allocates; script records the real id). Never hard-code `3` — read `blockingSpecIds` from this file.

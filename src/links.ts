@@ -13,7 +13,8 @@
  * pass a numeric specId; see IMPLEMENTATION-NOTES.md.
  */
 
-import type { OneDevClient } from "./client.js";
+import { type OneDevClient, OneDevError } from "./client.js";
+import { translateError } from "./errors.js";
 import { parseIssueRef } from "./format.js";
 import { resolveIssue } from "./issues.js";
 import type { IssueLink } from "./types.js";
@@ -27,29 +28,80 @@ export async function addLink(
 		defaultProject?: string;
 	}
 ): Promise<{ id: number; sourceId: number; targetId: number; specId: number }> {
-	const specId = params.specId ?? 1; // stock instances: 1 = "Sub Issues"/"Parent Issue"
-	const srcRef = parseIssueRef(params.source);
-	const tgtRef = parseIssueRef(params.target);
+	try {
+		const specId = params.specId ?? 1; // stock instances: 1 = "Sub Issues"/"Parent Issue"
+		const srcRef = parseIssueRef(params.source);
+		const tgtRef = parseIssueRef(params.target);
 
-	const src = await resolveIssue(cli, params.source, params.defaultProject);
+		const src = await resolveIssue(cli, params.source, params.defaultProject);
 
-	// Target scope: explicit project in the target ref wins, then the source's
-	// project scope, then the caller's default project.
-	const tgtScope = tgtRef.projectPath ?? srcRef.projectPath ?? params.defaultProject;
-	const tgt = await resolveIssue(
-		cli,
-		tgtRef.projectPath ? params.target : `${tgtScope}#${tgtRef.number}`,
-		tgtScope ?? params.defaultProject
-	);
+		// Target scope: explicit project in the target ref wins, then the source's
+		// project scope, then the caller's default project.
+		const tgtScope = tgtRef.projectPath ?? srcRef.projectPath ?? params.defaultProject;
+		const tgt = await resolveIssue(
+			cli,
+			tgtRef.projectPath ? params.target : `${tgtScope}#${tgtRef.number}`,
+			tgtScope ?? params.defaultProject
+		);
 
-	if (src.id === tgt.id) throw new Error("cannot link an issue to itself");
+		if (src.id === tgt.id) throw new Error("cannot link an issue to itself");
 
-	const created = await cli.post("/issue-links", {
-		sourceId: src.id,
-		targetId: tgt.id,
-		specId,
-	});
-	return { id: Number(created), sourceId: src.id, targetId: tgt.id, specId };
+		const created = await cli.post("/issue-links", {
+			sourceId: src.id,
+			targetId: tgt.id,
+			specId,
+		});
+		return { id: Number(created), sourceId: src.id, targetId: tgt.id, specId };
+	} catch (err) {
+		throw new OneDevError(translateError(err), (err as { status?: number })?.status);
+	}
+}
+
+export interface BatchLinkInput {
+	source: string;
+	target: string;
+	specId?: number;
+}
+export interface BatchLinkResult {
+	ok: boolean;
+	source: string;
+	target: string;
+	specId: number;
+	id?: number;
+	error?: string;
+}
+export async function addLinksBatch(
+	cli: OneDevClient,
+	inputs: BatchLinkInput[],
+	defaultProject?: string
+): Promise<{ total: number; succeeded: number; failed: number; results: BatchLinkResult[] }> {
+	const results: BatchLinkResult[] = [];
+	for (const it of inputs) {
+		const sid = it.specId ?? 1;
+		try {
+			const r = await addLink(cli, {
+				source: it.source,
+				target: it.target,
+				specId: sid,
+				defaultProject,
+			});
+			results.push({ ok: true, source: it.source, target: it.target, specId: r.specId, id: r.id });
+		} catch (err) {
+			results.push({
+				ok: false,
+				source: it.source,
+				target: it.target,
+				specId: sid,
+				error: translateError(err),
+			});
+		}
+	}
+	return {
+		total: inputs.length,
+		succeeded: results.filter((r) => r.ok).length,
+		failed: results.filter((r) => !r.ok).length,
+		results,
+	};
 }
 
 export interface LinkBrief extends IssueLink {

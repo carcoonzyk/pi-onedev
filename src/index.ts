@@ -117,21 +117,27 @@ export default function register(api: ExtensionAPI): void {
 	});
 
 	// ------------------------------------------------------------------
-	// onedev_projects: list / get / create
+	// onedev_projects: list / get / create  (#1 foolproof cloneUrl)
 	// ------------------------------------------------------------------
 	api.registerTool({
 		name: "onedev_projects",
 		label: "OneDev Projects",
 		description:
-			"OneDev projects. actions: list (paged briefs), get (by numeric id or path), create (name [+description]). Note: OneDev creates code repos with issue management enabled.",
-		promptSnippet: "OneDev projects: list / get / create",
+			"OneDev projects. actions: list (paged briefs with cloneUrl/sshUrl/webUrl), get (by numeric id or flat projectPath), create (name [+description] -> cloneUrl/sshUrl/webUrl). OneDev uses flat projectPath (e.g. a/b/c), not Gitea owner/repo; derive cloneUrl as <server>/<path>.git. Gitea path maps 1:1 to OneDev path.",
+		promptSnippet: "OneDev projects: list / get / create (returns cloneUrl)",
 		parameters: Type.Object({
 			action: StringEnum(["list", "get", "create"], { description: "Projects action" }),
 			account: accountParam(),
 			ref: Type.Optional(
-				Type.String({ description: "get: numeric project id or path (e.g. pi-onedev-smoke)" })
+				Type.String({
+					description: "get: numeric project id or flat path (e.g. pi-onedev-smoke or a/b/c)",
+				})
 			),
-			name: Type.Optional(Type.String({ description: "create: project name (= path segment)" })),
+			name: Type.Optional(
+				Type.String({
+					description: "create: project name (= flat path segment, e.g. my-group/my-project)",
+				})
+			),
 			description: Type.Optional(Type.String({ description: "create: project description" })),
 			limit: Type.Optional(Type.Number({ description: "list: max projects", default: 100 })),
 		}),
@@ -154,8 +160,21 @@ export default function register(api: ExtensionAPI): void {
 							name: params.name,
 							description: params.description,
 						});
-						const full = await projectsOps.getProject(cli, String(created.id));
-						return JSON.stringify({ ...created, project: full }, null, 2);
+						let full: unknown;
+						try {
+							full = await projectsOps.getProject(cli, String(created.id));
+						} catch {
+							full = null;
+						}
+						return JSON.stringify(
+							{
+								...created,
+								project: full,
+								hint: `clone: git clone ${created.cloneUrl ?? created.webUrl ?? "<unknown>"}`,
+							},
+							null,
+							2
+						);
 					}
 					default:
 						return `unknown action: ${String(params.action)}`;
@@ -165,20 +184,25 @@ export default function register(api: ExtensionAPI): void {
 	});
 
 	// ------------------------------------------------------------------
-	// onedev_issues: list / get / create / update / close / reopen
+	// onedev_issues: list / get / create / update / close / reopen  (#2 batch)
 	// ------------------------------------------------------------------
 	api.registerTool({
 		name: "onedev_issues",
 		label: "OneDev Issues",
 		description:
-			'OneDev issues. actions: list(filters: project/state/query), get(ref), create(project,title[,description]), update(ref,[title],[description]), close(ref[,comment]), reopen(ref[,comment]). refs use "projectPath#number". Custom fields (Type/Priority/Assignees...) ride along on get.',
-		promptSnippet: "OneDev issues: list / get / create / update / close / reopen",
+			'OneDev issues. actions: list(filters: project/state/query), get(ref), create(project,title[,description] OR batch issues:[{title,description,project?}]), update(ref,[title],[description] OR batch updates:[{ref,title?,description?}]), close(ref[,comment]), reopen(ref[,comment]). refs use "projectPath#number". Batch returns {total,succeeded,failed,results}傻瓜化. Custom fields ride along on get.',
+		promptSnippet: "OneDev issues: list / get / create / update / close / reopen (batch-aware)",
 		parameters: Type.Object({
 			action: StringEnum(["list", "get", "create", "update", "close", "reopen"], {
 				description: "Issues action",
 			}),
 			account: accountParam(),
-			project: Type.Optional(Type.String({ description: "list/create scope: project path" })),
+			project: Type.Optional(
+				Type.String({
+					description:
+						"list/create scope: project path (batch create: default project for items without project)",
+				})
+			),
 			state: Type.Optional(
 				Type.String({ description: 'list: state filter ("Open"/"Closed"/custom)' })
 			),
@@ -190,11 +214,36 @@ export default function register(api: ExtensionAPI): void {
 			ref: Type.Optional(
 				Type.String({ description: 'issue reference: "projectPath#12", "#12" or "12"' })
 			),
-			title: Type.Optional(Type.String({ description: "create/update: issue title" })),
-			description: Type.Optional(Type.String({ description: "create/update: issue description" })),
+			title: Type.Optional(Type.String({ description: "create/update: issue title (single)" })),
+			description: Type.Optional(
+				Type.String({ description: "create/update: issue description (single)" })
+			),
 			comment: Type.Optional(Type.String({ description: "close/reopen: transition comment" })),
 			limit: Type.Optional(Type.Number({ description: "list: max issues", default: 50 })),
 			verbose: verboseParam(),
+			issues: Type.Optional(
+				Type.Array(
+					Type.Object({
+						title: Type.String({ description: "issue title" }),
+						description: Type.Optional(Type.String()),
+						project: Type.Optional(Type.String({ description: "per-item project override" })),
+					}),
+					{
+						description:
+							"batch create: issues:[{title,description?,project?}] (batch-aware, single title still works)",
+					}
+				)
+			),
+			updates: Type.Optional(
+				Type.Array(
+					Type.Object({
+						ref: Type.String({ description: 'issue ref e.g. "proj#12"' }),
+						title: Type.Optional(Type.String()),
+						description: Type.Optional(Type.String()),
+					}),
+					{ description: "batch update: updates:[{ref,title?,description?}] (batch-aware)" }
+				)
+			),
 		}),
 		async execute(_id, params) {
 			return run(async () => {
@@ -222,9 +271,30 @@ export default function register(api: ExtensionAPI): void {
 						return JSON.stringify(full, null, 2);
 					}
 					case "create": {
-						if (!params.project || !params.title)
-							return "error: action=create requires project + title";
 						const cli = await makeClient(params.account);
+						// batch path: issues:[{title,...}]
+						if (params.issues && params.issues.length > 0) {
+							const batch = await issuesOps.createIssuesBatch(
+								cli,
+								params.project,
+								params.issues,
+								(ref) => projectsOps.resolveProject(cli, ref)
+							);
+							return JSON.stringify(
+								{
+									batch: true,
+									...batch,
+									hint:
+										batch.failed > 0
+											? `成功 ${batch.succeeded}/${batch.total}，失败 ${batch.failed} 请检查 results[].error`
+											: `批量创建成功 ${batch.succeeded}/${batch.total}`,
+								},
+								null,
+								2
+							);
+						}
+						if (!params.project || !params.title)
+							return "error: action=create requires project + title (或批量 issues:[{title}])";
 						const proj = await projectsOps.resolveProject(cli, params.project);
 						const id = await issuesOps.createIssue(cli, {
 							projectId: proj.id,
@@ -234,10 +304,25 @@ export default function register(api: ExtensionAPI): void {
 						return JSON.stringify({ id, project: proj.path, title: params.title }, null, 2);
 					}
 					case "update": {
-						if (!params.ref) return "error: action=update requires ref";
+						const cli = await makeClient(params.account);
+						if (params.updates && params.updates.length > 0) {
+							const batch = await issuesOps.updateIssuesBatch(cli, params.updates, params.project);
+							return JSON.stringify(
+								{
+									batch: true,
+									...batch,
+									hint:
+										batch.failed > 0
+											? `成功 ${batch.succeeded}/${batch.total}，失败 ${batch.failed}`
+											: `批量更新成功 ${batch.succeeded}/${batch.total}`,
+								},
+								null,
+								2
+							);
+						}
+						if (!params.ref) return "error: action=update requires ref (或批量 updates:[{ref}])";
 						if (!params.title && !params.description)
 							return "error: action=update requires title and/or description";
-						const cli = await makeClient(params.account);
 						const wire = await issuesOps.resolveIssue(cli, params.ref, params.project);
 						const changed: string[] = [];
 						if (params.title !== undefined) {
@@ -268,32 +353,61 @@ export default function register(api: ExtensionAPI): void {
 	});
 
 	// ------------------------------------------------------------------
-	// onedev_comments: add / list
+	// onedev_comments: add / list  (#2 batch)
 	// ------------------------------------------------------------------
 	api.registerTool({
 		name: "onedev_comments",
 		label: "OneDev Comments",
 		description:
-			"OneDev issue comments. actions: add(ref, content), list(ref [,limit]). Posted as the authenticated account user.",
-		promptSnippet: "OneDev comments: add / list",
+			"OneDev issue comments. actions: add(ref, content) OR batch comments:[{ref,content}], list(ref [,limit]). Single and batch both work (batch returns {total,succeeded,failed,results}傻瓜化). Posted as the authenticated account user.",
+		promptSnippet: "OneDev comments: add / list (batch-aware)",
 		parameters: Type.Object({
 			action: StringEnum(["add", "list"], { description: "Comments action" }),
-			ref: Type.String({ description: 'issue reference: "projectPath#12"' }),
-			content: Type.Optional(Type.String({ description: "add: comment body (markdown)" })),
+			ref: Type.Optional(
+				Type.String({ description: 'issue reference: "projectPath#12" (single add/list)' })
+			),
+			content: Type.Optional(Type.String({ description: "add: comment body (markdown) single" })),
 			limit: Type.Optional(Type.Number({ description: "list: max comments", default: 50 })),
 			account: accountParam(),
+			comments: Type.Optional(
+				Type.Array(
+					Type.Object({
+						ref: Type.String({ description: "issue ref" }),
+						content: Type.String({ description: "comment body" }),
+					}),
+					{
+						description:
+							"batch add: comments:[{ref,content}] (batch-aware, single ref+content still works)",
+					}
+				)
+			),
 		}),
 		async execute(_id, params) {
 			return run(async () => {
 				const cli = await makeClient(params.account);
 				if (params.action === "add") {
+					if (params.comments && params.comments.length > 0) {
+						const batch = await commentsOps.addCommentsBatch(cli, params.comments);
+						return JSON.stringify(
+							{
+								batch: true,
+								...batch,
+								hint:
+									batch.failed > 0
+										? `成功 ${batch.succeeded}/${batch.total}，失败 ${batch.failed}`
+										: `批量评论成功 ${batch.succeeded}/${batch.total}`,
+							},
+							null,
+							2
+						);
+					}
+					if (!params.ref)
+						return "error: action=add requires ref (或批量 comments:[{ref,content}])";
 					if (!params.content) return "error: action=add requires content";
-					const r = await commentsOps.addComment(cli, {
-						ref: params.ref,
-						content: params.content,
-					});
+					const r = await commentsOps.addComment(cli, { ref: params.ref, content: params.content });
 					return JSON.stringify(r, null, 2);
 				}
+				if (!params.ref) return "error: action=list requires ref";
 				const r = await commentsOps.listComments(cli, { ref: params.ref, limit: params.limit });
 				return JSON.stringify(r, null, 2);
 			});
@@ -356,32 +470,59 @@ export default function register(api: ExtensionAPI): void {
 	});
 
 	// ------------------------------------------------------------------
-	// onedev_links: add / list / remove
+	// onedev_links: add / list / remove  (#2 batch + #4 foolproof)
 	// ------------------------------------------------------------------
 	api.registerTool({
 		name: "onedev_links",
 		label: "OneDev Issue Links",
 		description:
-			'OneDev issue links. actions: add(source,target[,specId]), list(ref), remove(linkId). specId is instance-configured (stock: 1="Sub Issues"/"Parent Issue" source=parent side, 2="Related"); direction hints returned on list.',
-		promptSnippet: "OneDev links: add / list / remove",
+			'OneDev issue links. actions: add(source,target[,specId] OR batch links:[{source,target,specId?}]), list(ref), remove(linkId). Batch returns {total,succeeded,failed,results}傻瓜化. specId is instance-configured (stock: 1="Sub Issues"/"Parent Issue" source=parent side 1:N, 2="Related"/Blocks). 1:N error foolproof: "该工单已有一个父地图..."',
+		promptSnippet: "OneDev links: add / list / remove (batch-aware, foolproof)",
 		parameters: Type.Object({
 			action: StringEnum(["add", "list", "remove"], { description: "Links action" }),
 			ref: Type.Optional(Type.String({ description: "list: issue reference" })),
-			source: Type.Optional(Type.String({ description: "add: source issue ref (parent side)" })),
-			target: Type.Optional(Type.String({ description: "add: target issue ref" })),
+			source: Type.Optional(
+				Type.String({ description: "add: source issue ref (parent side) single" })
+			),
+			target: Type.Optional(Type.String({ description: "add: target issue ref single" })),
 			specId: Type.Optional(
-				Type.Number({ description: 'add: link spec id (default 1 = "Sub Issues")' })
+				Type.Number({ description: 'add: link spec id (default 1 = "Sub Issues") single' })
 			),
 			linkId: Type.Optional(Type.Number({ description: "remove: link id from list" })),
 			account: accountParam(),
+			links: Type.Optional(
+				Type.Array(
+					Type.Object({
+						source: Type.String({ description: "source issue ref (parent side)" }),
+						target: Type.String({ description: "target issue ref" }),
+						specId: Type.Optional(Type.Number({ description: "spec id, default 1" })),
+					}),
+					{ description: "batch add: links:[{source,target,specId?}] (batch-aware)" }
+				)
+			),
 		}),
 		async execute(_id, params) {
 			return run(async () => {
 				const cli = await makeClient(params.account);
 				switch (params.action) {
 					case "add": {
+						if (params.links && params.links.length > 0) {
+							const batch = await linksOps.addLinksBatch(cli, params.links);
+							return JSON.stringify(
+								{
+									batch: true,
+									...batch,
+									hint:
+										batch.failed > 0
+											? `成功 ${batch.succeeded}/${batch.total}，失败 ${batch.failed}：常见原因：Sub Issues 1:N 已有父节点请用 Related(2)`
+											: `批量链接成功 ${batch.succeeded}/${batch.total}`,
+								},
+								null,
+								2
+							);
+						}
 						if (!params.source || !params.target)
-							return "error: action=add requires source + target";
+							return "error: action=add requires source + target (或批量 links:[{source,target}])";
 						const r = await linksOps.addLink(cli, {
 							source: params.source,
 							target: params.target,

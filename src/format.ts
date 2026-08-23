@@ -51,13 +51,53 @@ export function briefIssue(wire: Issue, opts: IssueBriefOpts = {}): IssueBrief {
 	};
 }
 
-export function briefProject(wire: Project): ProjectBrief {
+/** Derive foolproof #1 clone/web/ssh URLs from server + flat projectPath (Gitea→OneDev mapped). */
+export function projectUrls(
+	server: string | null | undefined,
+	projectPath: string
+): {
+	webUrl: string | null;
+	cloneUrl: string | null;
+	httpUrl: string | null;
+	sshUrl: string | null;
+} {
+	if (!server || !projectPath) return { webUrl: null, cloneUrl: null, httpUrl: null, sshUrl: null };
+	const base = server.replace(/\/+$/, "");
+	const path = projectPath.replace(/^\/+/, "");
+	const webUrl = `${base}/${path}`;
+	// OneDev serves git over https at the same path; .git suffix is optional but canonical.
+	const cloneUrl = `${webUrl}.git`;
+	const httpUrl = `${base}/${path}`;
+	// Derive sshUrl: git@host:path — strip scheme, use host without port for user@, keep full path.
+	try {
+		const u = new URL(base);
+		const host = u.hostname;
+		const sshUrl = `git@${host}:${path}.git`;
+		return { webUrl, cloneUrl, httpUrl, sshUrl };
+	} catch {
+		return { webUrl, cloneUrl, httpUrl, sshUrl: null };
+	}
+}
+
+/** Normalize a Gitea-style owner/repo (or owner/repo/sub) into OneDev flat projectPath. */
+export function normalizeProjectPath(input: string): string {
+	const t = input.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+	// OneDev flat path = exactly the Gitea path (slashes preserved); collapse duplicate slashes.
+	return t.replace(/\/\/+/g, "/");
+}
+
+export function briefProject(wire: Project, server?: string | null): ProjectBrief {
+	const urls = projectUrls(server ?? null, wire.path);
 	return {
 		id: wire.id,
 		path: wire.path,
 		name: wire.name,
 		description: wire.description ?? null,
 		createDate: wire.createDate ?? null,
+		webUrl: urls.webUrl,
+		cloneUrl: urls.cloneUrl,
+		httpUrl: urls.httpUrl,
+		sshUrl: urls.sshUrl,
 	};
 }
 

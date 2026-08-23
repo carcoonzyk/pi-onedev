@@ -151,4 +151,9 @@ export interface ProjectBrief {
 	name: string;
 	description: string | null;
 	createDate: string | null;
+	/** #1 foolproof: derived web/git URLs (server + flat projectPath). */
+	webUrl: string | null;
+	cloneUrl: string | null;
+	httpUrl: string | null;
+	sshUrl: string | null;
 }

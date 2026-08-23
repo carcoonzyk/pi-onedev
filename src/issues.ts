@@ -18,7 +18,8 @@
  * references are resolved via `"Project" is "<path>" and "Number" is "<n>"`.
  */
 
-import type { OneDevClient } from "./client.js";
+import { type OneDevClient, OneDevError } from "./client.js";
+import { translateError } from "./errors.js";
 import { parseIssueRef, qv } from "./format.js";
 import type { Issue, IssueFields } from "./types.js";
 
@@ -54,15 +55,19 @@ export function issueScopeQuery(opts: ListIssuesOpts): string | undefined {
 }
 
 export async function listIssues(cli: OneDevClient, opts: ListIssuesOpts = {}): Promise<Issue[]> {
-	const query = issueScopeQuery(opts);
-	if (opts.offset !== undefined) {
-		return cli.get<Issue[]>("/issues", {
-			offset: opts.offset,
-			count: opts.limit ?? 50,
-			query,
-		});
+	try {
+		const query = issueScopeQuery(opts);
+		if (opts.offset !== undefined) {
+			return await cli.get<Issue[]>("/issues", {
+				offset: opts.offset,
+				count: opts.limit ?? 50,
+				query,
+			});
+		}
+		return await cli.getPaged<Issue>("/issues", { query }, opts.limit ?? 100);
+	} catch (err) {
+		throw new OneDevError(translateError(err), (err as { status?: number })?.status);
 	}
-	return cli.getPaged<Issue>("/issues", { query }, opts.limit ?? 100);
 }
 
 /** Resolve a per-project issue number to its wire issue (internal id included). */
@@ -107,14 +112,111 @@ export async function createIssue(
 	cli: OneDevClient,
 	params: { projectId: number; title: string; description?: string }
 ): Promise<number> {
-	const body: Record<string, unknown> = {
-		projectId: params.projectId,
-		title: params.title,
+	try {
+		const body: Record<string, unknown> = {
+			projectId: params.projectId,
+			title: params.title,
+		};
+		if (params.description !== undefined && params.description.length > 0)
+			body.description = params.description;
+		const created = await cli.post("/issues", body);
+		return Number(created);
+	} catch (err) {
+		throw new OneDevError(translateError(err), (err as { status?: number })?.status);
+	}
+}
+
+export interface BatchIssueInput {
+	title: string;
+	description?: string;
+	project?: string;
+}
+export interface BatchIssueResult {
+	ok: boolean;
+	title: string;
+	id?: number;
+	project?: string;
+	error?: string;
+}
+/** #2 batch-compatible: create many issues sequentially with per-item error capture. */
+export async function createIssuesBatch(
+	cli: OneDevClient,
+	defaultProject: string | undefined,
+	inputs: BatchIssueInput[],
+	resolveProject: (ref: string | number) => Promise<{ id: number; path: string }>
+): Promise<{ total: number; succeeded: number; failed: number; results: BatchIssueResult[] }> {
+	const results: BatchIssueResult[] = [];
+	for (const it of inputs) {
+		const projRef = it.project ?? defaultProject;
+		if (!projRef) {
+			results.push({
+				ok: false,
+				title: it.title,
+				error: "缺少 project：batch 项需带 project 或在外层提供 project",
+			});
+			continue;
+		}
+		try {
+			const proj = await resolveProject(projRef);
+			const id = await createIssue(cli, {
+				projectId: proj.id,
+				title: it.title,
+				description: it.description,
+			});
+			results.push({ ok: true, title: it.title, id, project: proj.path });
+		} catch (err) {
+			results.push({ ok: false, title: it.title, error: translateError(err) });
+		}
+	}
+	return {
+		total: inputs.length,
+		succeeded: results.filter((r) => r.ok).length,
+		failed: results.filter((r) => !r.ok).length,
+		results,
 	};
-	if (params.description !== undefined && params.description.length > 0)
-		body.description = params.description;
-	const created = await cli.post("/issues", body);
-	return Number(created);
+}
+
+export interface BatchUpdateInput {
+	ref: string;
+	title?: string;
+	description?: string;
+}
+export interface BatchUpdateResult {
+	ok: boolean;
+	ref: string;
+	updated?: string[];
+	error?: string;
+}
+export async function updateIssuesBatch(
+	cli: OneDevClient,
+	inputs: BatchUpdateInput[],
+	defaultProject?: string
+): Promise<{ total: number; succeeded: number; failed: number; results: BatchUpdateResult[] }> {
+	const results: BatchUpdateResult[] = [];
+	for (const it of inputs) {
+		try {
+			const wire = await resolveIssue(cli, it.ref, defaultProject);
+			const changed: string[] = [];
+			if (it.title !== undefined) {
+				await updateIssueTitle(cli, wire.id, it.title);
+				changed.push("title");
+			}
+			if (it.description !== undefined) {
+				await updateIssueDescription(cli, wire.id, it.description);
+				changed.push("description");
+			}
+			if (changed.length === 0) throw new Error("batch update 项需提供 title 和/或 description");
+			results.push({ ok: true, ref: it.ref, updated: changed });
+		} catch (err) {
+			results.push({ ok: false, ref: it.ref, error: translateError(err) });
+		}
+	}
+	return {
+		total: inputs.length,
+		succeeded: results.filter((r) => r.ok).length,
+		failed: results.filter((r) => !r.ok).length,
+		results,
+	};
 }
 
 export async function updateIssueTitle(
