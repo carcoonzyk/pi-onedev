@@ -1,0 +1,151 @@
+/**
+ * Shared types for pi-onedev.
+ *
+ * Wire shapes are the subset of OneDev 16.x REST payloads this extension
+ * relies on (verified against a live instance; unknown fields are ignored
+ * by design — we only read what we output).
+ */
+
+// ---------------------------------------------------------------------------
+// Config / auth (SPEC "认证 v1")
+// ---------------------------------------------------------------------------
+
+export interface AccountCfg {
+	/** e.g. `https://www.onedev.test` (no trailing slash) */
+	server: string;
+	/** PAT sent as the HTTP Basic password */
+	token: string;
+	/** Reserved for v2 (pi-vault-rust). Presence in v1 config is an error. */
+	vaultKey?: string;
+}
+
+export interface RawConfig {
+	defaultAccount?: string;
+	accounts?: Record<string, AccountCfg>;
+}
+
+/** A fully resolved account ready to build a client from. */
+export interface ResolvedAccount {
+	/** Account key: real name or `"env"` when synthesized from env vars. */
+	name: string;
+	server: string;
+	token: string;
+	/** Basic-auth username. Defaults to `name`; env-synthesized accounts may override via PI_ONEDEV_USER (password auth needs the real username). */
+	login?: string;
+}
+
+export interface ConfigSummary {
+	configPath: string;
+	defaultAccount: string | null;
+	accounts: string[];
+	warnings: string[];
+}
+
+// ---------------------------------------------------------------------------
+// OneDev wire shapes (subset)
+// ---------------------------------------------------------------------------
+
+export interface User {
+	id: number;
+	name: string;
+	fullName?: string | null;
+	type?: string;
+	disabled?: boolean;
+}
+
+export interface Project {
+	id: number;
+	name: string;
+	path: string;
+	description?: string | null;
+	parentId?: number | null;
+	createDate?: string;
+	issueManagement?: boolean;
+	codeManagement?: boolean;
+}
+
+export interface IssueLastActivity {
+	date?: string;
+	description?: string;
+	userId?: number;
+}
+
+export interface Issue {
+	id: number;
+	number: number;
+	project?: number;
+	projectId?: number;
+	title: string;
+	description?: string | null;
+	state: string;
+	submitDate?: string;
+	lastActivity?: IssueLastActivity;
+	confidential?: boolean;
+	commentCount?: number;
+	submitterId?: number;
+}
+
+export type IssueFields = Record<string, SerializableValue | null>;
+
+export type SerializableValue = string | number | boolean | SerializableValue[];
+
+export interface IssueComment {
+	id: number;
+	userId?: number;
+	content: string;
+	date?: string;
+}
+
+export interface IssueLink {
+	id: number;
+	sourceId: number;
+	targetId: number;
+	specId: number;
+	position?: number;
+}
+
+export interface PullRequest {
+	id: number;
+	number: number;
+	title: string;
+	state?: string;
+	targetProjectId?: number;
+	sourceProjectId?: number;
+	submitDate?: string;
+	closedDate?: string | null;
+	submitterId?: number;
+}
+
+export interface Build {
+	id: number;
+	number: number;
+	status?: string;
+	projectPath?: string;
+	jobName?: string;
+	refName?: string;
+	submitDate?: string;
+	finishDate?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Output briefs (SPEC "输出精简": default brief, verbose = full wire shape)
+// ---------------------------------------------------------------------------
+
+export interface IssueBrief {
+	project: string | null;
+	number: number;
+	id: number;
+	title: string;
+	state: string;
+	assignees: string[] | null;
+	submitDate: string | null;
+	urlHint: string;
+}
+
+export interface ProjectBrief {
+	id: number;
+	path: string;
+	name: string;
+	description: string | null;
+	createDate: string | null;
+}
