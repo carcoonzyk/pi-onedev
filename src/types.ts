@@ -119,6 +119,35 @@ export interface PullRequest {
 	submitterId?: number;
 }
 
+/**
+ * OneDev Iteration wire (subset of io.onedev.server.model.Iteration).
+ * startDay/dueDay are EPOCH DAYS (days since epoch), not epoch millis.
+ * `project` is the nested owning project (id + path).
+ */
+export interface Iteration {
+	id: number;
+	name: string;
+	description?: string | null;
+	/** Epoch day (Long) of the iteration start; may be null. */
+	startDay?: number | null;
+	/** Epoch day (Long) of the iteration due date; may be null. */
+	dueDay?: number | null;
+	closed: boolean;
+	project?: Project | null;
+}
+
+export interface IterationBrief {
+	id: number;
+	name: string;
+	description: string | null;
+	closed: boolean;
+	/** Epoch day (Long) of the iteration start; null when unset. */
+	startDay: number | null;
+	/** Epoch day (Long) of the iteration due date; null when unset. */
+	dueDay: number | null;
+	project: { id: number; path: string } | null;
+}
+
 export interface Build {
 	id: number;
 	number: number;

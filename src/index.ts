@@ -4,6 +4,7 @@
  * Tool surface (SPEC): onedev_context, onedev_projects, onedev_issues,
  * onedev_comments, onedev_assignees (claim), onedev_links, onedev_pulls,
  * onedev_builds, onedev_search, onedev_ready.
+ * v2 candidate: onedev_iterations (read-only list/get, infra#12).
  *
  * Auth v1: ~/.config/pi-onedev/config.json (0600) + PI_ONEDEV_TOKEN env
  * override; every tool takes an optional `account` parameter. See config.ts.
@@ -20,6 +21,7 @@ import { resolveAccount } from "./config.js";
 import * as contextOps from "./context.js";
 import { briefIssue } from "./format.js";
 import * as issuesOps from "./issues.js";
+import * as iterationsOps from "./iterations.js";
 import * as linksOps from "./links.js";
 import * as projectsOps from "./projects.js";
 import * as pullsOps from "./pulls.js";
@@ -686,6 +688,82 @@ export default function register(api: ExtensionAPI): void {
 					verbose: params.verbose,
 				});
 				return JSON.stringify(r, null, 2);
+			});
+		},
+	});
+
+	// ------------------------------------------------------------------
+	// onedev_iterations: read-only list/get (v2 candidate, infra#12)
+	// ------------------------------------------------------------------
+	api.registerTool({
+		name: "onedev_iterations",
+		label: "OneDev Iterations",
+		description:
+			"OneDev iterations/board read-only query (v2 candidate, infra#12). actions: list(project-scoped; optional name/closed/startBefore/startAfter/dueBefore/dueAfter filters), get(iterationId). REST: GET /projects/{projectId}/iterations and GET /iterations/{id}. startDay/dueDay are epoch days (not millis). Useful for wayfinder to discover iterations and inspect one by id.",
+		promptSnippet: "OneDev iterations: list / get (read-only)",
+		parameters: Type.Object({
+			action: StringEnum(["list", "get"], { description: "Iterations action" }),
+			project: Type.Optional(
+				Type.String({ description: "list: project path scope (flat projectPath)" })
+			),
+			iterationId: Type.Optional(Type.Number({ description: "get: global iteration id" })),
+			verbose: verboseParam(),
+			name: Type.Optional(
+				Type.String({
+					description: "list: case-insensitive name filter; server expands * or % to a wildcard",
+				})
+			),
+			closed: Type.Optional(Type.Boolean({ description: "list: filter by closed state" })),
+			startBefore: Type.Optional(
+				Type.String({ description: "list: ISO-8601 date; iteration starts on/before" })
+			),
+			startAfter: Type.Optional(
+				Type.String({ description: "list: ISO-8601 date; iteration starts on/after" })
+			),
+			dueBefore: Type.Optional(
+				Type.String({ description: "list: ISO-8601 date; iteration is due on/before" })
+			),
+			dueAfter: Type.Optional(
+				Type.String({ description: "list: ISO-8601 date; iteration is due on/after" })
+			),
+			limit: Type.Optional(
+				Type.Number({ description: "list: max iterations returned", default: 100 })
+			),
+			account: accountParam(),
+		}),
+		async execute(_id, params) {
+			return run(async () => {
+				switch (params.action) {
+					case "list": {
+						if (!params.project) return "error: action=list requires project";
+						const cli = await makeClient(params.account);
+						const wires = await iterationsOps.listIterations(cli, {
+							project: params.project,
+							name: params.name,
+							closed: params.closed,
+							startBefore: params.startBefore,
+							startAfter: params.startAfter,
+							dueBefore: params.dueBefore,
+							dueAfter: params.dueAfter,
+							limit: params.limit,
+						});
+						if (params.verbose) return JSON.stringify(wires, null, 2);
+						return JSON.stringify(
+							wires.map((w) => iterationsOps.briefIteration(w)),
+							null,
+							2
+						);
+					}
+					case "get": {
+						if (params.iterationId === undefined) return "error: action=get requires iterationId";
+						const cli = await makeClient(params.account);
+						const full = await iterationsOps.getIteration(cli, params.iterationId);
+						if (!params.verbose) return JSON.stringify(iterationsOps.briefIteration(full), null, 2);
+						return JSON.stringify(full, null, 2);
+					}
+					default:
+						return `unknown action: ${String(params.action)}`;
+				}
 			});
 		},
 	});

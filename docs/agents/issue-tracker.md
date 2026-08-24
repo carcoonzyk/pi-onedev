@@ -1,6 +1,7 @@
 # Issue tracker: OneDev (canonical) — Gitea archived
 
 > **Dual-tracker routing (wayfinder):**
+>
 > - **Canonical: OneDev** via `pi-onedev` extension (`onedev_*` tools). Server: `https://www.onedev.test`. All new wayfinder maps/tickets live here. `infra` is the canonical project (`"Project" is "infra"`).
 > - **Archived: Gitea** — `gitea.test` / `gh` CLI / `pi-gitea-rust` is read-only after migration (see `infra#9` Gitea 转入活跃归档). Do not create new maps there. Gitea reference kept below for historical lookup only.
 > - **Agent entrypoint:** `docs/agents/issue-tracker.md` in any repo (this file). `blockingSpecIds`, project path, and operation examples below are authoritative for OneDev. Gitea operations are documented in the archived section at the end.
