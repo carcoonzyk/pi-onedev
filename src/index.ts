@@ -77,6 +77,15 @@ const accountParam = () =>
 		})
 	);
 
+/** #11: default-project scope so bare refs ("#12"/"12") resolve instead of failing. */
+const projectScopeParam = () =>
+	Type.Optional(
+		Type.String({
+			description:
+				'Default project scope (flat projectPath). REQUIRED for bare refs ("#12" or "12") — without it they cannot be located; omit when every ref is the complete "projectPath#number" form.',
+		})
+	);
+
 const verboseParam = () =>
 	Type.Optional(
 		Type.Boolean({
@@ -221,7 +230,13 @@ export default function register(api: ExtensionAPI): void {
 				Type.String({ description: "create/update: issue description (single)" })
 			),
 			comment: Type.Optional(Type.String({ description: "close/reopen: transition comment" })),
-			limit: Type.Optional(Type.Number({ description: "list: max issues", default: 50 })),
+			limit: Type.Optional(
+				Type.Number({
+					description:
+						"list: max issues (values >100 are clamped to the OneDev server ceiling 100; a hint is returned when clamping happens)",
+					default: 50,
+				})
+			),
 			verbose: verboseParam(),
 			issues: Type.Optional(
 				Type.Array(
@@ -252,14 +267,20 @@ export default function register(api: ExtensionAPI): void {
 				switch (params.action) {
 					case "list": {
 						const cli = await makeClient(params.account);
-						const wires = await issuesOps.listIssues(cli, {
+						// #18: limit clamped to the server ceiling (100) client-side; hint
+						// surfaces whenever clamping happened. offset = single-page window.
+						const { issues, hint } = await issuesOps.listIssuesDetailed(cli, {
 							project: params.project,
 							state: params.state,
 							query: params.query,
-							limit: params.limit ?? 50,
+							limit: params.limit,
 						});
 						return JSON.stringify(
-							wires.map((w) => briefIssue(w, { project: params.project ?? null })),
+							{
+								total: issues.length,
+								issues: issues.map((w) => briefIssue(w, { project: params.project ?? null })),
+								...(hint ? { hint } : {}),
+							},
 							null,
 							2
 						);
@@ -392,6 +413,7 @@ export default function register(api: ExtensionAPI): void {
 			ref: Type.Optional(
 				Type.String({ description: 'issue reference: "projectPath#12" (single add/list)' })
 			),
+			project: projectScopeParam(),
 			content: Type.Optional(Type.String({ description: "add: comment body (markdown) single" })),
 			limit: Type.Optional(Type.Number({ description: "list: max comments", default: 50 })),
 			account: accountParam(),
@@ -413,7 +435,7 @@ export default function register(api: ExtensionAPI): void {
 				const cli = await makeClient(params.account);
 				if (params.action === "add") {
 					if (params.comments && params.comments.length > 0) {
-						const batch = await commentsOps.addCommentsBatch(cli, params.comments);
+						const batch = await commentsOps.addCommentsBatch(cli, params.comments, params.project);
 						return JSON.stringify(
 							{
 								batch: true,
@@ -430,11 +452,19 @@ export default function register(api: ExtensionAPI): void {
 					if (!params.ref)
 						return "error: action=add requires ref (或批量 comments:[{ref,content}])";
 					if (!params.content) return "error: action=add requires content";
-					const r = await commentsOps.addComment(cli, { ref: params.ref, content: params.content });
+					const r = await commentsOps.addComment(cli, {
+						ref: params.ref,
+						content: params.content,
+						defaultProject: params.project,
+					});
 					return JSON.stringify(r, null, 2);
 				}
 				if (!params.ref) return "error: action=list requires ref";
-				const r = await commentsOps.listComments(cli, { ref: params.ref, limit: params.limit });
+				const r = await commentsOps.listComments(cli, {
+					ref: params.ref,
+					limit: params.limit,
+					defaultProject: params.project,
+				});
 				return JSON.stringify(r, null, 2);
 			});
 		},
@@ -451,7 +481,8 @@ export default function register(api: ExtensionAPI): void {
 		promptSnippet: "OneDev assignees: set / clear / claim (anti-race)",
 		parameters: Type.Object({
 			action: StringEnum(["get", "set", "clear", "claim"], { description: "Assignees action" }),
-			ref: Type.String({ description: 'issue reference: "projectPath#12"' }),
+			ref: Type.String({ description: 'issue reference: "projectPath#12", "#12" or "12"' }),
+			project: projectScopeParam(),
 			users: Type.Optional(
 				Type.Array(Type.String(), {
 					description: "set: usernames to assign (replaces current list)",
@@ -468,23 +499,32 @@ export default function register(api: ExtensionAPI): void {
 				const cli = await makeClient(params.account);
 				switch (params.action) {
 					case "get":
-						return JSON.stringify(await assigneesOps.getAssignees(cli, params.ref), null, 2);
+						return JSON.stringify(
+							await assigneesOps.getAssignees(cli, params.ref, params.project),
+							null,
+							2
+						);
 					case "set": {
 						if (!params.users) return "error: action=set requires users[]";
 						const r = await assigneesOps.setAssignees(cli, {
 							ref: params.ref,
 							users: params.users,
+							defaultProject: params.project,
 						});
 						return JSON.stringify(r, null, 2);
 					}
 					case "clear": {
-						const r = await assigneesOps.clearAssignees(cli, { ref: params.ref });
+						const r = await assigneesOps.clearAssignees(cli, {
+							ref: params.ref,
+							defaultProject: params.project,
+						});
 						return JSON.stringify(r, null, 2);
 					}
 					case "claim": {
 						const r = await assigneesOps.claimIssue(cli, {
 							ref: params.ref,
 							user: params.user,
+							defaultProject: params.project,
 						});
 						return JSON.stringify(r, null, 2);
 					}
@@ -502,17 +542,21 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_links",
 		label: "OneDev Issue Links",
 		description:
-			'OneDev issue links. actions: add(source,target[,specId] OR batch links:[{source,target,specId?}]), list(ref), remove(linkId). Batch returns {total,succeeded,failed,results}傻瓜化. specId is instance-configured (stock: 1="Sub Issues"/"Parent Issue" source=parent side 1:N, 2="Related"/Blocks). 1:N error foolproof: "该工单已有一个父地图..."',
+			'OneDev issue links. actions: add(source,target[,specId] OR batch links:[{source,target,specId?}]), list(ref), remove(linkId). Batch returns {total,succeeded,failed,results}傻瓜化. Stock link specs (DefaultDataService.java): 1="Sub Issues"/"Parent Issue" source=parent side 1:N; 2="Related" symmetric. specId>2 = instance-customized spec — real id/direction per docs/agents/issue-tracker.md (there is NO stock "Blocks" spec).',
 		promptSnippet: "OneDev links: add / list / remove (batch-aware, foolproof)",
 		parameters: Type.Object({
 			action: StringEnum(["add", "list", "remove"], { description: "Links action" }),
 			ref: Type.Optional(Type.String({ description: "list: issue reference" })),
+			project: projectScopeParam(),
 			source: Type.Optional(
 				Type.String({ description: "add: source issue ref (parent side) single" })
 			),
 			target: Type.Optional(Type.String({ description: "add: target issue ref single" })),
 			specId: Type.Optional(
-				Type.Number({ description: 'add: link spec id (default 1 = "Sub Issues") single' })
+				Type.Number({
+					description:
+						'add: link spec id (stock: 1="Sub Issues", 2="Related"; >2 = instance-customized, see docs/agents/issue-tracker.md) single',
+				})
 			),
 			linkId: Type.Optional(Type.Number({ description: "remove: link id from list" })),
 			account: accountParam(),
@@ -533,7 +577,7 @@ export default function register(api: ExtensionAPI): void {
 				switch (params.action) {
 					case "add": {
 						if (params.links && params.links.length > 0) {
-							const batch = await linksOps.addLinksBatch(cli, params.links);
+							const batch = await linksOps.addLinksBatch(cli, params.links, params.project);
 							return JSON.stringify(
 								{
 									batch: true,
@@ -553,12 +597,16 @@ export default function register(api: ExtensionAPI): void {
 							source: params.source,
 							target: params.target,
 							specId: params.specId,
+							defaultProject: params.project,
 						});
 						return JSON.stringify(r, null, 2);
 					}
 					case "list": {
 						if (!params.ref) return "error: action=list requires ref";
-						const r = await linksOps.listLinks(cli, { ref: params.ref });
+						const r = await linksOps.listLinks(cli, {
+							ref: params.ref,
+							defaultProject: params.project,
+						});
 						return JSON.stringify(r, null, 2);
 					}
 					case "remove": {

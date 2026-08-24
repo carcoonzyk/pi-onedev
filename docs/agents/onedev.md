@@ -18,6 +18,24 @@
 - 裸 `#N`/裸数字且未给 project 时：先试内部 id 空间，否则列出携带该编号的候选项目（而非只教格式）
 - 三类报错文案（格式非法 / 编号在该项目不存在 / 疑似误用内部 id）集中在 `src/errors.ts` 构造
 
+### 工单引用与 project 参数（#11）
+
+- `onedev_comments` / `onedev_links` / `onedev_assignees` 均有可选 `project` 参数（默认项目作用域）；
+  裸引用（`"#12"` 或 `"12"`）**必须**配合 `project`，否则无法唯一定位；完整 `"projectPath#12"` 引用可省略。
+
+### 分页语义（#18）
+
+- `onedev_issues action=list` 的 `limit` 超过服务端上限 **100**（`RestConstants.MAX_PAGE_SIZE`；非 admin
+  账号 count>100 会被服务端直接拒绝）时由客户端钳制到 100，并在响应 `hint` 字段说明「limit 已钳制」；
+- 带 `offset` 时为**单页窗口**语义：只发一次 GET（offset+count），不做续页循环；不带 offset 时客户端
+  自动翻页拉满 limit。list 返回形状为 `{total, issues, hint?}`。
+
+### 链接 spec 语义（#16）
+
+- stock OneDev 仅内置两个 spec：`1="Sub Issues"/"Parent Issue"`（source=父侧，1:N）、`2="Related"`
+  （对称）。没有 stock "Blocks(3)"；`specId>2` 为实例自定义 spec，真实 id/方向以
+  [issue-tracker.md](./issue-tracker.md) 为准，相关失败信息会自动附此提示。
+
 ### 验证插件健康
 
 ```bash

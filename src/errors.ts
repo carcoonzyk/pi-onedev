@@ -17,7 +17,7 @@ export function translateError(err: unknown): string {
 		raw.includes("Opposite side of link spec is not multiple") ||
 		(raw.includes("already linked") && raw.includes("link spec"))
 	) {
-		return `该工单已有一个父节点(Sub Issues 1:N)，一个子工单只能归属一个父工单。阻塞/依赖请用 Related(2) 或 Blocks(3)，不要用 Sub Issues(1)。原始错误: ${truncate(raw, 180)}`;
+		return `该工单已有一个父节点(Sub Issues 1:N)，一个子工单只能归属一个父工单。依赖/关联请用 Related(2)；specId>2 为实例自定义 spec，请以 docs/agents/issue-tracker.md 为准；不要用 Sub Issues(1)。原始错误: ${truncate(raw, 180)}`;
 	}
 	if (raw.includes("cannot link an issue to itself")) {
 		return "不能将工单链接到自身：source 与 target 不能相同";
@@ -109,6 +109,21 @@ export function bareRefAmbiguousText(number: number, candidates: string[]): stri
 	if (candidates.length === 0)
 		return `引用 "${number}" 或 "#${number}" 未指定 project，无法唯一定位工单；所有可见项目中都没有编号 ${number}（也非有效的全局内部 id）。请先用 onedev_issues action=list 找到目标工单的项目路径与编号`;
 	return `引用 "${number}" 或 "#${number}" 未指定 project，无法唯一定位工单。候选：${candidates.join("、")} — 请用完整的 "projectPath#number" 重试`;
+}
+
+/**
+ * Link-spec copy (Issue #16): stock OneDev ships ONLY two link specs
+ * (DefaultDataService.java: id 1 = "Sub Issues"/"Parent Issue" source=parent
+ * side 1:N; id 2 = "Related", symmetric). There is NO stock "Blocks(3)" —
+ * specId>2 is an instance-customized spec whose real id must be read from
+ * docs/agents/issue-tracker.md.
+ */
+export const STOCK_LINK_SPECS_TEXT =
+	'stock 仅内置 spec 1="Sub Issues"（source=父侧，1:N）与 spec 2="Related"（对称）';
+
+/** Hint appended when a link op uses a non-stock specId (>2). */
+export function customSpecHintText(specId: number): string {
+	return `specId ${specId} 不是 stock spec（${STOCK_LINK_SPECS_TEXT}），属实例自定义 spec：真实 id 与方向语义请以 docs/agents/issue-tracker.md 为准`;
 }
 
 /** Wrap an async op, rethrowing with a translated message as OneDevError. */

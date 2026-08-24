@@ -8,6 +8,13 @@
 ### Fixed
 
 - `onedev_ready`：阻塞判断改为方向性——仅入边（target 为当前工单且 source 仍 Open）算被阻塞；作为 Blocks 边的 source 不再误判为 not-ready（#2）
+- `qv()` 查询值转义补齐（#17）：反斜杠先于双引号转义（OneDev IssueQuery.g4 Quoted 规则中 `\` 是转义符），含 `\` 的值不再吞掉后续字符或致 MalformedQuery；测试按 g4 规则回放断言
+- 链接 spec 文案纠偏（#16）：1:N 错误文案不再指向不存在的 stock "Blocks(3)"，改为「依赖/关联请用 Related(2)；specId>2 为实例自定义 spec，以 docs/agents/issue-tracker.md 为准」（stock 仅内置 1=Sub Issues、2=Related，见 DefaultDataService.java）；`onedev_links` 工具 description/specId 参数说明同步修正；specId>2 的 add 失败信息自动附自定义 spec 提示
+- `onedev_comments` / `onedev_links` / `onedev_assignees` 注册面补可选 `project` 参数并透传 ops 层（#11）：裸引用（`"#12"`/`"12"`）配合 project 即可定位，不再永远失败且报错指路到不存在的参数
+
+### Changed
+
+- `onedev_issues action=list` 分页傻瓜化（#18）：`limit` 超过服务端上限 100（RestConstants.MAX_PAGE_SIZE，非 admin 账号超限直接被拒）时客户端钳制并在响应 `hint` 说明「limit 已钳制到服务端上限 100」；返回形状从裸数组改为 `{total, issues, hint?}`；带 `offset` 时为单页窗口语义（一次 GET 无续页循环），已在 docs 写清
 
 ### Added
 

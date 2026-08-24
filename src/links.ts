@@ -14,7 +14,7 @@
  */
 
 import { type OneDevClient, OneDevError } from "./client.js";
-import { translateError } from "./errors.js";
+import { customSpecHintText, translateError } from "./errors.js";
 import { parseIssueRef } from "./format.js";
 import { resolveIssue } from "./issues.js";
 import type { IssueLink } from "./types.js";
@@ -53,7 +53,15 @@ export async function addLink(
 		});
 		return { id: Number(created), sourceId: src.id, targetId: tgt.id, specId };
 	} catch (err) {
-		throw new OneDevError(translateError(err), (err as { status?: number })?.status);
+		const msg = translateError(err);
+		// Issue #16: specId > 2 is NOT a stock spec (stock = 1 Sub Issues, 2 Related,
+		// per DefaultDataService.java); failures on custom specs must point at the
+		// instance's own docs instead of implying stock semantics.
+		const specId = params.specId ?? 1;
+		throw new OneDevError(
+			specId > 2 ? `${msg}（${customSpecHintText(specId)}）` : msg,
+			(err as { status?: number })?.status
+		);
 	}
 }
 

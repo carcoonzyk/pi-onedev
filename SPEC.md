@@ -46,6 +46,9 @@ pi 编码代理的 OneDev 集成扩展（TypeScript）。工具面对标 `pi-git
 ## 关键语义
 
 - **双空间引用解析（#4）**: 引用首选 "projectPath#number"（项目内编号空间）；编号查不到时按全局内部 id 反查一次（GET /issues/{id}，与 getIssueFields 同一 id 空间先例），命中同项目则换算真实 number/projectPath 继续执行，并在响应附 `resolvedBy: "id N -> path#M"`；命中他项目不自动改写目标（防误关），报「疑似误用全局内部 id」并附映射建议；裸 `#N`/`N` 且无 project 时尽力列出候选项目。三类文案（格式非法 / 编号在该项目不存在 / 疑似误用全局内部 id）集中在 src/errors.ts 构造
+- **project 参数与裸引用（#11）**: `onedev_comments` / `onedev_links` / `onedev_assignees` 注册面均有可选 `project` 参数并透传给 ops 层 defaultProject；裸引用（`"#12"`/`"12"`）必须配合 `project` 才能定位
+- **分页语义（#18）**: `list` 的 `limit` 客户端钳制到服务端上限 100（RestConstants.MAX_PAGE_SIZE，非 admin 超限直接被拒），钳制发生时响应带 `hint` 说明；返回形状 `{total, issues, hint?}`；带 `offset` 为单页窗口语义（一次 GET，无续页循环）
+- **链接 spec 文案（#16）**: stock 仅内置 `1="Sub Issues"`（source=父侧，1:N）与 `2="Related"`（对称）（DefaultDataService.java）；不存在 stock "Blocks(3)"；specId>2 为实例自定义 spec，失败信息指向 docs/agents/issue-tracker.md；查询值转义 `qv()` 同时处理反斜杠与双引号（IssueQuery.g4 Quoted 规则）
 - **认领(claim)**: 先 GET 校验未指派 → 设置 → 回读校验是自己；冲突时返回明确冲突信息（谁在何时占的）
 - 写操作尽量幂等友好；错误消息含 HTTP 状态码 + 响应体摘要
 - 输出精简：默认只回关键字段（number/title/state/assignee/关键日期），verbose 才全量

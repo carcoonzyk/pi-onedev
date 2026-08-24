@@ -15,9 +15,18 @@ import type {
 	PullRequest,
 } from "./types.js";
 
-/** Quote a value for the OneDev issue query language (double quotes). */
+/**
+ * Quote a value for the OneDev issue query language (double quotes).
+ *
+ * Backslash MUST be escaped FIRST: in the IssueQuery grammar the Quoted rule
+ * is `'"' ('\\'.|~[\\"])+? '"'` — `\\` is an escape character and an escaped
+ * char is consumed verbatim, so a raw backslash inside a value would eat the
+ * following char (e.g. a closing quote) or make the whole query unparseable
+ * (MalformedQuery). Evidence: onedev server-core IssueQuery.g4 lexer rule
+ * `Quoted` (unescaping rides on the same rule via IssueQuery.parse/QueryUtils).
+ */
 export function qv(value: string): string {
-	return `"${value.replace(/"/g, '\\"')}"`;
+	return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
 /**

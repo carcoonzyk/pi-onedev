@@ -61,20 +61,69 @@ export function issueScopeQuery(opts: ListIssuesOpts): string | undefined {
 	return q.length > 0 ? q : undefined;
 }
 
-export async function listIssues(cli: OneDevClient, opts: ListIssuesOpts = {}): Promise<Issue[]> {
+/**
+ * Server-side page-size ceiling: IssueResource.queryIssues rejects
+ * count > RestConstants.MAX_PAGE_SIZE (=100) with 422/400 for non-admin
+ * accounts (onedev server-core IssueResource.java ~L268-289,
+ * RestConstants.java). The client clamps instead of letting the call die.
+ */
+export const ONEDEV_MAX_PAGE_SIZE = 100;
+
+/** Clamp a requested page limit to the OneDev server ceiling (告知而非静默：clamped=true 时调用方必须回 hint）。 */
+export function clampPageLimit(limit?: number): { limit: number; clamped: boolean } {
+	const raw = limit ?? ONEDEV_MAX_PAGE_SIZE;
+	const clamped = raw > ONEDEV_MAX_PAGE_SIZE;
+	return { limit: Math.min(Math.max(1, Math.floor(raw)), ONEDEV_MAX_PAGE_SIZE), clamped };
+}
+
+/** Result of {@link listIssuesDetailed}: issues plus 傻瓜化 hints. */
+export interface ListIssuesResult {
+	issues: Issue[];
+	/** Present when the caller-requested limit exceeded the server ceiling and was clamped to 100. */
+	hint?: string;
+}
+
+/**
+ * listIssues with foolproof metadata ({@link listIssues} keeps the bare-array shape).
+ *
+ * - `limit` is clamped client-side to ONEDEV_MAX_PAGE_SIZE=100 (non-admin
+ *   accounts get a hard 4xx from IssueResource otherwise); the response
+ *   carries an explicit `hint` whenever that happened.
+ * - `offset` semantics = SINGLE-PAGE WINDOW: one GET with offset+count is
+ *   issued, there is NO continuation loop on this path — use `offset` for
+ *   manual windowing, or omit it and rely on getPaged() which loops pages
+ *   up to `limit`.
+ */
+export async function listIssuesDetailed(
+	cli: OneDevClient,
+	opts: ListIssuesOpts = {}
+): Promise<ListIssuesResult> {
 	try {
 		const query = issueScopeQuery(opts);
+		const { limit, clamped } = clampPageLimit(opts.limit);
+		const hint = clamped
+			? `limit 已钳制到服务端上限 ${ONEDEV_MAX_PAGE_SIZE}（OneDev RestConstants.MAX_PAGE_SIZE；非 admin 账号 count>100 会被服务端直接拒绝）`
+			: undefined;
 		if (opts.offset !== undefined) {
-			return await cli.get<Issue[]>("/issues", {
+			// offset path = single-page window (no continuation; see doc above).
+			const issues = await cli.get<Issue[]>("/issues", {
 				offset: opts.offset,
-				count: opts.limit ?? 50,
+				count: limit,
 				query,
 			});
+			return { issues, ...(hint ? { hint } : {}) };
 		}
-		return await cli.getPaged<Issue>("/issues", { query }, opts.limit ?? 100);
+		return {
+			issues: await cli.getPaged<Issue>("/issues", { query }, limit),
+			...(hint ? { hint } : {}),
+		};
 	} catch (err) {
 		throw new OneDevError(translateError(err), (err as { status?: number })?.status);
 	}
+}
+
+export async function listIssues(cli: OneDevClient, opts: ListIssuesOpts = {}): Promise<Issue[]> {
+	return (await listIssuesDetailed(cli, opts)).issues;
 }
 
 /** Wire issue possibly annotated when resolved via the global-id fallback (Issue #4). */
