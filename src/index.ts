@@ -275,11 +275,20 @@ export default function register(api: ExtensionAPI): void {
 							query: params.query,
 							limit: params.limit,
 						});
+						// R2 #15: global (no-project) list completes "#N" urlHints to
+						// "path#N" via ONE projects.list keyed by projectId; degradation
+						// (mapping failure) is surfaced as an extra hint, never thrown.
+						const { briefs, hint: urlHintHint } = await issuesOps.briefGlobalIssues(
+							cli,
+							issues,
+							params.project ?? null
+						);
+						const hints = [hint, urlHintHint].filter((h): h is string => Boolean(h));
 						return JSON.stringify(
 							{
-								total: issues.length,
-								issues: issues.map((w) => briefIssue(w, { project: params.project ?? null })),
-								...(hint ? { hint } : {}),
+								total: briefs.length,
+								issues: briefs,
+								...(hints.length > 0 ? { hint: hints.join("；") } : {}),
 							},
 							null,
 							2
@@ -302,6 +311,10 @@ export default function register(api: ExtensionAPI): void {
 									urlHint: op.urlHint,
 									webUrl: op.webUrl,
 									oneLiner: op.oneLiner,
+									// R2 #13: custom fields ride along on the DEFAULT get brief
+									// too (data is already fetched by getIssue); verbose keeps
+									// the full wire shape unchanged.
+									fields: full.fields,
 									...(full.resolvedBy ? { resolvedBy: full.resolvedBy } : {}),
 								},
 								null,
@@ -477,7 +490,7 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_assignees",
 		label: "OneDev Assignees",
 		description:
-			"OneDev issue assignees. actions: get(ref), set(ref,users[]), clear(ref), claim(ref[,user]) — claim first checks unassigned, sets, then re-reads to verify; contention returns who holds it and since when instead of failing silently.",
+			"OneDev issue assignees. actions: get(ref), set(ref,users[]), clear(ref), claim(ref[,user]) — claim checks unassigned, re-checks a fresh snapshot right before writing (concurrent claim -> contention report, never overwrites), sets, then re-reads to verify; contention returns who holds it and since when instead of failing silently.",
 		promptSnippet: "OneDev assignees: set / clear / claim (anti-race)",
 		parameters: Type.Object({
 			action: StringEnum(["get", "set", "clear", "claim"], { description: "Assignees action" }),

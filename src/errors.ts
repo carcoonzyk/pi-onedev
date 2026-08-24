@@ -126,7 +126,10 @@ export function customSpecHintText(specId: number): string {
 	return `specId ${specId} 不是 stock spec（${STOCK_LINK_SPECS_TEXT}），属实例自定义 spec：真实 id 与方向语义请以 docs/agents/issue-tracker.md 为准`;
 }
 
-/** Wrap an async op, rethrowing with a translated message as OneDevError. */
+/**
+ * Wrap an async op, rethrowing with a translated message as OneDevError.
+ * R2 #14: the result is marked translated so batch paths never double-translate.
+ */
 export async function withFoolproof<T>(fn: () => Promise<T>): Promise<T> {
 	try {
 		return await fn();
@@ -134,6 +137,16 @@ export async function withFoolproof<T>(fn: () => Promise<T>): Promise<T> {
 		const msg = translateError(err);
 		// Preserve original status when available for callers that branch on it
 		const status = err instanceof OneDevError ? err.status : undefined;
-		throw new OneDevError(msg, status);
+		throw new OneDevError(msg, status, true);
 	}
+}
+
+/**
+ * R2 #14: error message for batch result elements. An already-translated
+ * OneDevError is used verbatim; only raw errors go through translateError.
+ * Prevents nested guidance like "工单未找到：... 原始错误: 工单未找到：... 原始错误: ...".
+ */
+export function batchItemError(err: unknown): string {
+	if (err instanceof OneDevError && err.translated) return err.message;
+	return translateError(err);
 }

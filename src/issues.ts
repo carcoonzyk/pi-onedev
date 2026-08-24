@@ -21,12 +21,13 @@
 import { type OneDevClient, OneDevError } from "./client.js";
 import {
 	bareRefAmbiguousText,
+	batchItemError,
 	issueNotInProjectText,
 	suspectedInternalIdText,
 	translateError,
 } from "./errors.js";
-import { buildOpBrief, parseIssueRef, qv } from "./format.js";
-import { resolveProject } from "./projects.js";
+import { briefIssue, buildOpBrief, parseIssueRef, qv } from "./format.js";
+import { listProjects, resolveProject } from "./projects.js";
 import { analyzeAndFix, combineHygiene } from "./text-hygiene.js";
 import type { Issue, IssueFields, OpBrief } from "./types.js";
 
@@ -118,12 +119,60 @@ export async function listIssuesDetailed(
 			...(hint ? { hint } : {}),
 		};
 	} catch (err) {
-		throw new OneDevError(translateError(err), (err as { status?: number })?.status);
+		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
 	}
 }
 
 export async function listIssues(cli: OneDevClient, opts: ListIssuesOpts = {}): Promise<Issue[]> {
 	return (await listIssuesDetailed(cli, opts)).issues;
+}
+
+/** Result of {@link briefGlobalIssues}: briefs plus an optional degradation hint. */
+export interface GlobalBriefResult {
+	briefs: ReturnType<typeof briefIssue>[];
+	/** Present only when the projectId→path mapping could not be built and urlHints degraded to "#N". */
+	hint?: string;
+}
+
+/**
+ * R2 #15 — shape list results into IssueBriefs.
+ *
+ * With a project scope, briefIssue already emits complete "path#N" urlHints.
+ * On the GLOBAL (no-project) path the wire issues carry `projectId`, so we
+ * build a projectId→path map with ONE projects.list call and complete every
+ * "#N" to "path#N" (the ambiguous bare-"#N" shape was the root of the #4
+ * mis-close incident). If the mapping call fails we degrade to the old
+ * behavior but SAY SO via `hint` instead of failing the whole list.
+ */
+export async function briefGlobalIssues(
+	cli: OneDevClient,
+	wires: Issue[],
+	project?: string | null
+): Promise<GlobalBriefResult> {
+	const briefs = wires.map((w) => briefIssue(w, { project: project ?? null }));
+	if (project) return { briefs };
+	const ids = [
+		...new Set(
+			wires.map((w) => w.projectId ?? w.project).filter((v): v is number => typeof v === "number")
+		),
+	];
+	if (ids.length === 0) return { briefs };
+	try {
+		const projects = await listProjects(cli, { limit: 500 });
+		const pathById = new Map(projects.map((p) => [p.id, p.path]));
+		return {
+			briefs: wires.map((w, i) => {
+				const pid = w.projectId ?? w.project;
+				const path = typeof pid === "number" ? pathById.get(pid) : undefined;
+				return path ? briefIssue(w, { project: path }) : briefs[i];
+			}),
+		};
+	} catch {
+		return {
+			briefs,
+			hint: '项目路径解析失败，urlHint 退化为 "#N" 形式；引用工单时请补全为完整的 "projectPath#N"',
+		};
+	}
 }
 
 /** Wire issue possibly annotated when resolved via the global-id fallback (Issue #4). */
@@ -206,7 +255,9 @@ export async function resolveIssue(
 			if (path) return asResolved(byId, parsed.number, path);
 		}
 		throw new OneDevError(
-			bareRefAmbiguousText(parsed.number, await numberCandidates(cli, parsed.number))
+			bareRefAmbiguousText(parsed.number, await numberCandidates(cli, parsed.number)),
+			undefined,
+			true
 		);
 	}
 
@@ -225,10 +276,14 @@ export async function resolveIssue(
 		const realPath = await pathOfProjectId(cli, Number(pid));
 		if (realPath) {
 			if (realPath === projectPath) return asResolved(byId, parsed.number, realPath);
-			throw new OneDevError(suspectedInternalIdText(ref, projectPath, realPath, byId.number));
+			throw new OneDevError(
+				suspectedInternalIdText(ref, projectPath, realPath, byId.number),
+				undefined,
+				true
+			);
 		}
 	}
-	throw new OneDevError(issueNotInProjectText(projectPath, parsed.number));
+	throw new OneDevError(issueNotInProjectText(projectPath, parsed.number), undefined, true);
 }
 
 export interface IssueWithFields extends ResolvedIssue {
@@ -314,7 +369,7 @@ export async function createIssue(
 		id = Number(created);
 		hygiene = combineHygiene(titleH.notices, descH?.notices);
 	} catch (err) {
-		throw new OneDevError(translateError(err), (err as { status?: number })?.status);
+		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
 	}
 	try {
 		const wire = await cli.get<Issue>(`/issues/${id}`);
@@ -384,7 +439,7 @@ export async function createIssuesBatch(
 					: {}),
 			});
 		} catch (err) {
-			results.push({ ok: false, title: it.title, error: translateError(err) });
+			results.push({ ok: false, title: it.title, error: batchItemError(err) });
 		}
 	}
 	return {
@@ -448,7 +503,7 @@ export async function updateIssuesBatch(
 				hygiene: combineHygiene(...hygieneLists),
 			});
 		} catch (err) {
-			results.push({ ok: false, ref: it.ref, error: translateError(err) });
+			results.push({ ok: false, ref: it.ref, error: batchItemError(err) });
 		}
 	}
 	return {
@@ -529,7 +584,7 @@ export async function updateIssue(
 			hygiene: combineHygiene(...hygieneLists),
 		};
 	} catch (err) {
-		throw err instanceof OneDevError ? err : new OneDevError(translateError(err));
+		throw err instanceof OneDevError ? err : new OneDevError(translateError(err), undefined, true);
 	}
 }
 

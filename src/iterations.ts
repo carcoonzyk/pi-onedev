@@ -77,7 +77,7 @@ export async function listIterations(
 			opts.limit ?? 100
 		);
 	} catch (err) {
-		throw new OneDevError(translateError(err), (err as { status?: number })?.status);
+		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
 	}
 }
 
@@ -86,7 +86,7 @@ export async function getIteration(cli: OneDevClient, iterationId: number): Prom
 	try {
 		return await cli.get<Iteration>(`/iterations/${iterationId}`);
 	} catch (err) {
-		throw new OneDevError(translateError(err), (err as { status?: number })?.status);
+		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
 	}
 }
 

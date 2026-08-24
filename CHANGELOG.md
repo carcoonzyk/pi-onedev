@@ -11,10 +11,14 @@
 - `qv()` 查询值转义补齐（#17）：反斜杠先于双引号转义（OneDev IssueQuery.g4 Quoted 规则中 `\` 是转义符），含 `\` 的值不再吞掉后续字符或致 MalformedQuery；测试按 g4 规则回放断言
 - 链接 spec 文案纠偏（#16）：1:N 错误文案不再指向不存在的 stock "Blocks(3)"，改为「依赖/关联请用 Related(2)；specId>2 为实例自定义 spec，以 docs/agents/issue-tracker.md 为准」（stock 仅内置 1=Sub Issues、2=Related，见 DefaultDataService.java）；`onedev_links` 工具 description/specId 参数说明同步修正；specId>2 的 add 失败信息自动附自定义 spec 提示
 - `onedev_comments` / `onedev_links` / `onedev_assignees` 注册面补可选 `project` 参数并透传 ops 层（#11）：裸引用（`"#12"`/`"12"`）配合 project 即可定位，不再永远失败且报错指路到不存在的参数
+- claim TOCTOU 加固（R2 #12）：set 前立即复查 assignees 快照，发现并发认领即拒绝写入并返回 contention（持有人 + 时间），不再可能静默覆盖；OneDev REST 无条件更新端点（IssueResource.setFields 无 If-Match/版本前置），残余竞态如实记录于 SPEC
+- 批处理双重翻译消除（R2 #14）：单操作已 wrap 出翻译后的 OneDevError 时，批处理 catch 原样使用（OneDevError 新增内部 `translated` 标记 + `batchItemError()`），仅对原始 Error 走 translateError，指导语不再嵌套重复（issues/comments/links 三处批路径）
+- 默认 get 附带 custom fields（R2 #13）：非 verbose 的 get 响应补上 `fields` 字段（数据本就取回），工具描述「Custom fields ride along on get」与实现一致；verbose 行为不变
 
 ### Changed
 
 - `onedev_issues action=list` 分页傻瓜化（#18）：`limit` 超过服务端上限 100（RestConstants.MAX_PAGE_SIZE，非 admin 账号超限直接被拒）时客户端钳制并在响应 `hint` 说明「limit 已钳制到服务端上限 100」；返回形状从裸数组改为 `{total, issues, hint?}`；带 `offset` 时为单页窗口语义（一次 GET 无续页循环），已在 docs 写清
+- 全局 list urlHint 补全（R2 #15）：不带 project 的全局 list 用一次 projects.list 按 projectId 把 `"#N"` 补全为完整 `"path#N"`（消除 #4 事故的歧义形状）；映射失败降级并在 `hint` 说明
 
 ### Added
 

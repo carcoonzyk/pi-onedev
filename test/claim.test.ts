@@ -16,11 +16,18 @@ const { claimIssue } = await import(new URL("../dist/assignees.js", import.meta.
 interface MockState {
 	assignees: string[] | null;
 	flipOnPost?: string[];
+	/** R2 #12: from the 2nd GET /fields on, report these assignees instead (pre-set snapshot race). */
+	flipOnSecondGet?: string[];
 	lastAssigneeChanger?: string;
 }
 
 /** Build a mock OneDev server. `state` is shared and mutable. */
-function makeMock(state: MockState): Promise<{ server: http.Server }> {
+function makeMock(state: MockState): Promise<{
+	server: http.Server;
+	stats: () => { gets: number; posts: number };
+}> {
+	let gets = 0;
+	let posts = 0;
 	const server = http.createServer((req, res) => {
 		const url = new URL(req.url ?? "/", "http://mock");
 		const reply = (code: number, body: unknown) => {
@@ -50,11 +57,17 @@ function makeMock(state: MockState): Promise<{ server: http.Server }> {
 		}
 		if (url.pathname === "/~api/issues/10/fields") {
 			if (req.method === "GET") {
-				const f = { Type: "Bug", Priority: "Normal", Assignees: state.assignees };
+				gets += 1;
+				const effective =
+					state.flipOnSecondGet !== undefined && gets >= 2
+						? state.flipOnSecondGet
+						: state.assignees;
+				const f = { Type: "Bug", Priority: "Normal", Assignees: effective };
 				reply(200, f);
 				return;
 			}
 			if (req.method === "POST") {
+				posts += 1;
 				let body = "";
 				req.on("data", (c) => {
 					body += c;
@@ -88,14 +101,19 @@ function makeMock(state: MockState): Promise<{ server: http.Server }> {
 		}
 		reply(404, {});
 	});
-	return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server })));
+	return new Promise((resolve) =>
+		server.listen(0, "127.0.0.1", () => resolve({ server, stats: () => ({ gets, posts }) }))
+	);
 }
 
 async function withMock<T>(
 	state: MockState,
-	fn: (cli: InstanceType<typeof OneDevClient>) => Promise<T>
+	fn: (
+		cli: InstanceType<typeof OneDevClient>,
+		stats: () => { gets: number; posts: number }
+	) => Promise<T>
 ): Promise<T> {
-	const { server } = await makeMock(state);
+	const { server, stats } = await makeMock(state);
 	try {
 		const address = server.address();
 		if (address === null || typeof address === "string") throw new Error("mock server not ready");
@@ -104,7 +122,7 @@ async function withMock<T>(
 			server: `http://127.0.0.1:${address.port}`,
 			token: "mock-token-abcdef123456",
 		});
-		return await fn(cli);
+		return await fn(cli, stats);
 	} finally {
 		server.close();
 	}
@@ -151,5 +169,34 @@ describe("claimIssue anti-race path", () => {
 		);
 		expect(result.claimed).toBe(true);
 		expect(result.user).toBe("dave");
+	});
+
+	// R2 #12: TOCTOU guard — pre-set snapshot re-check.
+	it("refuses to write when the pre-set snapshot shows a concurrent claim (no POST)", async () => {
+		let stats: { gets: number; posts: number } = { gets: 0, posts: 0 };
+		const result = await withMock({ assignees: null, flipOnSecondGet: ["bob"] }, async (cli, s) => {
+			const r = await claimIssue(cli, { ref: "proj#1" });
+			stats = s();
+			return r;
+		});
+		expect(result.claimed).toBe(false);
+		expect(result.reason).toBe("conflict");
+		expect(result.conflict?.holder).toBe("bob");
+		// the write must NEVER have been attempted
+		expect(stats.posts).toBe(0);
+	});
+
+	it("writes normally when both checks see an empty assignee list", async () => {
+		let stats: { gets: number; posts: number } = { gets: 0, posts: 0 };
+		const result = await withMock({ assignees: null }, async (cli, s) => {
+			const r = await claimIssue(cli, { ref: "proj#1" });
+			stats = s();
+			return r;
+		});
+		expect(result.claimed).toBe(true);
+		expect(result.reason).toBe("assigned");
+		// first check + pre-set snapshot + verify readback
+		expect(stats.gets).toBe(3);
+		expect(stats.posts).toBe(1);
 	});
 });

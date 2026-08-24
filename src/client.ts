@@ -19,11 +19,14 @@ import type { ResolvedAccount, User } from "./types.js";
 
 export class OneDevError extends Error {
 	readonly status: number | undefined;
+	/** R2 #14: true when `message` is already foolproof-translated — batch paths must not run translateError again. */
+	readonly translated: boolean;
 
-	constructor(message: string, status?: number) {
+	constructor(message: string, status?: number, translated = false) {
 		super(message);
 		this.name = "OneDevError";
 		this.status = status;
+		this.translated = translated;
 	}
 }
 

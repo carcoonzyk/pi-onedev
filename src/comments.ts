@@ -6,7 +6,7 @@
  */
 
 import { type OneDevClient, OneDevError } from "./client.js";
-import { translateError } from "./errors.js";
+import { batchItemError, translateError } from "./errors.js";
 import { type CommentBrief, briefComment } from "./format.js";
 import { issueOpBrief, resolveIssue } from "./issues.js";
 import { analyzeAndFix, combineHygiene } from "./text-hygiene.js";
@@ -57,7 +57,7 @@ export async function addComment(
 			oneLiner: brief.oneLiner,
 		};
 	} catch (err) {
-		throw new OneDevError(translateError(err), (err as { status?: number })?.status);
+		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
 	}
 }
 
@@ -97,7 +97,7 @@ export async function addCommentsBatch(
 				oneLiner: r.oneLiner,
 			});
 		} catch (err) {
-			results.push({ ok: false, ref: it.ref, error: translateError(err) });
+			results.push({ ok: false, ref: it.ref, error: batchItemError(err) });
 		}
 	}
 	return {

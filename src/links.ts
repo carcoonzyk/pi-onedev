@@ -14,7 +14,7 @@
  */
 
 import { type OneDevClient, OneDevError } from "./client.js";
-import { customSpecHintText, translateError } from "./errors.js";
+import { batchItemError, customSpecHintText, translateError } from "./errors.js";
 import { parseIssueRef } from "./format.js";
 import { resolveIssue } from "./issues.js";
 import type { IssueLink } from "./types.js";
@@ -60,7 +60,8 @@ export async function addLink(
 		const specId = params.specId ?? 1;
 		throw new OneDevError(
 			specId > 2 ? `${msg}（${customSpecHintText(specId)}）` : msg,
-			(err as { status?: number })?.status
+			(err as { status?: number })?.status,
+			true
 		);
 	}
 }
@@ -100,7 +101,7 @@ export async function addLinksBatch(
 				source: it.source,
 				target: it.target,
 				specId: sid,
-				error: translateError(err),
+				error: batchItemError(err),
 			});
 		}
 	}

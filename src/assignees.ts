@@ -174,6 +174,28 @@ export async function claimIssue(
 	}
 
 	// Unassigned -> attempt the take.
+	// R2 #12 TOCTOU guard: OneDev's REST has NO conditional update for the
+	// Assignees field (IssueResource.setFields carries no If-Match/version
+	// precondition), so we shrink the check->set race window by re-reading a
+	// fresh snapshot immediately before writing. A non-empty snapshot means
+	// someone claimed between our first check and now -> refuse to overwrite.
+	// Residual race AFTER this snapshot is still caught by the post-set
+	// verify readback below.
+	const preSet = await cli.get<Record<string, unknown>>(`/issues/${wire.id}/fields`);
+	const preSetAssignees = normalizeAssignees(preSet.Assignees);
+	if (preSetAssignees.length > 0) {
+		const changes = await cli.get<unknown>(`/issues/${wire.id}/changes`);
+		const lastChange = findLastAssigneesChange(changes);
+		return {
+			claimed: false,
+			issue: wire.number,
+			user: target,
+			reason: "conflict",
+			conflict: { holder: preSetAssignees.join(", "), since: lastChange?.date ?? null },
+			fieldsAfter: preSet,
+		};
+	}
+
 	await setAssigneesValue(cli, wire.id, [target]);
 
 	// Re-read to verify we actually won (someone may have raced us).

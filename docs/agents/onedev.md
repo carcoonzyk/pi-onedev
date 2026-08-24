@@ -30,6 +30,19 @@
 - 带 `offset` 时为**单页窗口**语义：只发一次 GET（offset+count），不做续页循环；不带 offset 时客户端
   自动翻页拉满 limit。list 返回形状为 `{total, issues, hint?}`。
 
+### 全局 list 的 urlHint（R2 #15）
+
+- 不带 project 的全局 list 会把每个 brief 的 urlHint 从 `"#N"` 补全为完整 `"path#N"`
+  （内部用响应 projectId 建映射，仅多一次 projects.list）；引用工单请直接复制 urlHint，
+  避免裸 `#N` 的跨项目歧义；
+- 项目路径解析失败时降级为 `"#N"` 并在 `hint` 字段说明。
+
+### claim 防竞争（R2 #12）
+
+- claim 在写入前会再取一次 assignees 快照：若已被并发指派则拒绝写入并返回冲突
+  （持有人 + 时间），绝不静默覆盖他人认领；OneDev 无服务端乐观锁可用，
+  快照之后的残余竞态由写后回读校验兜底。
+
 ### 链接 spec 语义（#16）
 
 - stock OneDev 仅内置两个 spec：`1="Sub Issues"/"Parent Issue"`（source=父侧，1:N）、`2="Related"`
