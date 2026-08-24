@@ -24,11 +24,11 @@ pi 编码代理的 OneDev 集成扩展（TypeScript）。工具面对标 `pi-git
 ```
 
 - env 覆盖: `PI_ONEDEV_TOKEN`(+`PI_ONEDEV_SERVER`) → 合成临时账户 `"env"`
-- 预留: `accounts[*].vaultKey`（v2 接 pi-vault-rust；本期遇到则报"v2 未实现"）
+- `accounts[*].vaultKey`: 已接线 pi-vault-rust——账号无 token 时经 `pi-vault-rust get <key>` 现取密钥（不落盘、不经配置文件持久化），与 token 平级
 - **多账户约定**: 每个工具带可选 `account` 参数；缺省 `defaultAccount`；未知账户名 → 报错并列出可用账户
 - token 经 HTTP Basic（密码位）发送
 
-## 工具清单（10 个）
+## 工具清单（11 个）
 
 | 工具 | 操作 | 备注 |
 | --- | --- | --- |
@@ -39,9 +39,10 @@ pi 编码代理的 OneDev 集成扩展（TypeScript）。工具面对标 `pi-git
 | onedev_assignees | set/clear | **claim 语义**见下 |
 | onedev_links | add/list/remove | parent-child 与 blocking 两类方向需实测确认 |
 | onedev_pulls | list/get | |
-| onedev_builds | list/get/logs | OneDev 特有，gitea 版无此工具 |
+| onedev_builds | list/get/logs | OneDev 特有，gitea 版无此工具；logs 走 `/streaming/build-logs/{id}` 二进制帧流解帧为文本，不支持 offset/count，服务端只保留最后 ~1000 条（BuildLogStreamResource.MAX_LOG_ENTRIES） |
 | onedev_search | issue query（OneDev 查询语言） | |
 | onedev_ready | **frontier 组合查询** | open + 无未关 blocking 依赖 + 未指派；wayfinder 核心操作 |
+| onedev_iterations | 迭代只读 list/get | v2 候选提前落地；startDay/dueDay 为 epoch days |
 
 ## 关键语义
 
@@ -51,6 +52,7 @@ pi 编码代理的 OneDev 集成扩展（TypeScript）。工具面对标 `pi-git
 - **全局 list urlHint 补全（R2 #15）**: 不带 project 的全局 list 按响应 projectId 收集去重，用一次 projects.list 建 projectId→path 映射，把每个 brief 的 urlHint 从歧义的 `"#N"` 补全为完整 `"path#N"`；映射构建失败时降级为 `"#N"` 并在 `hint` 明确说明
 - **链接 spec 文案（#16）**: stock 仅内置 `1="Sub Issues"`（source=父侧，1:N）与 `2="Related"`（对称）（DefaultDataService.java）；不存在 stock "Blocks(3)"；specId>2 为实例自定义 spec，失败信息指向 docs/agents/issue-tracker.md；查询值转义 `qv()` 同时处理反斜杠与双引号（IssueQuery.g4 Quoted 规则）
 - **认领(claim)（R2 #12）**: 先 GET 校验未指派 → **写前快照复查**（再 GET 一次，若已被并发指派则拒绝写入并返回冲突信息，绝不覆盖他人）→ 设置 → 回读校验是自己；冲突时返回明确冲突信息（谁在何时占的）。OneDev REST 对 Assignees 字段无条件更新端点（IssueResource.setFields 无 If-Match/版本前置条件），快照与设置之间的残余竞态由回读校验兜底
+- **close/reopen 状态名限制（R3 补验 B）**: 目标态固定为 stock 名 `Closed` / `Open`（GlobalIssueSetting.java 默认 StateSpecs）；实例可自定义状态名时操作收 HTTP 406（No applicable manual transition spec，IssueResource.transitState → Project.getManualSpec）；OneDev REST 无非 admin 的状态名查询端点（唯一候选 GET /settings/issue 需管理员），故不做动态解析，失败文案附「实例可能自定义状态名」提示
 - 写操作尽量幂等友好；错误消息含 HTTP 状态码 + 响应体摘要
 - 输出精简：默认只回关键字段（number/title/state/assignee/关键日期），verbose 才全量
 

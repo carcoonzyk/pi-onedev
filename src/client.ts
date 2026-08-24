@@ -42,7 +42,8 @@ export function sanitize(text: string, secrets: string[]): string {
 export interface RequestOptions {
 	query?: Record<string, string | number | undefined>;
 	body?: unknown;
-	raw?: boolean;
+	/** Return the body as ArrayBuffer instead of decoded text (binary endpoints, e.g. build log streams). */
+	binary?: boolean;
 }
 
 const PAGE_SIZE = 100;
@@ -128,17 +129,21 @@ export class OneDevClient {
 			const msg = err instanceof Error ? err.message : String(err);
 			throw new OneDevError(this.mask(`request failed (${method} ${requestUrl}): ${msg}`));
 		}
-		const text = await res.text();
+		const text = opts.binary ? "" : await res.text();
 		if (!res.ok) {
-			const snippet = this.mask(text).replace(/\s+/g, " ").slice(0, 300);
+			// Binary endpoints may still answer errors with a plain-text body.
+			const errSnippet = this.mask(opts.binary && text === "" ? await res.text() : text)
+				.replace(/\s+/g, " ")
+				.slice(0, 300);
+			const snippet = errSnippet || res.statusText;
 			if (res.status === 401)
 				throw new OneDevError(
 					`HTTP 401: unauthorized — PAT missing/expired or wrong account ("${this.accountName}" @ ${this.server}). ${snippet}`,
 					401
 				);
-			throw new OneDevError(`HTTP ${res.status}: ${snippet || res.statusText}`, res.status);
+			throw new OneDevError(`HTTP ${res.status}: ${snippet}`, res.status);
 		}
-		if (opts.raw) return text;
+		if (opts.binary) return res.arrayBuffer();
 		if (!text || text.length === 0) return undefined;
 		try {
 			return JSON.parse(text) as unknown;

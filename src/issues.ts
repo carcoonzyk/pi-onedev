@@ -603,6 +603,25 @@ function sameState(a?: string | null, b?: string | null): boolean {
 	return (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
 }
 
+/**
+ * R3 补验 B: close/reopen targets are the STOCK state names ("Closed"/"Open",
+ * GlobalIssueSetting.java ~L193-210 StateSpec defaults) — but states are fully
+ * customizable per project/instance (Project.getManualSpec validates the name
+ * against hierarchy TransitionSpecs; IssueResource.transitState answers HTTP
+ * 406 "No applicable manual transition spec found" otherwise). OneDev exposes
+ * NO non-admin endpoint to LIST a project's state names (the only one,
+ * SettingResource GET /settings/issue, requires administrator), so dynamic
+ * resolution is impossible without over-engineering: keep the stock names and
+ * make the failure text say so.
+ */
+const CUSTOM_STATE_HINT =
+	"提示：close/reopen 目标态按 stock 工作流为 Closed/Open；实例可能自定义状态名（OneDev REST 无非 admin 的状态名查询端点：SettingResource GET /settings/issue 需管理员权限），请在实例 UI 确认实际状态名。";
+
+function isCustomStateRejection(err: unknown): boolean {
+	const msg = err instanceof Error ? err.message : String(err);
+	return msg.includes("No applicable manual transition spec") || msg.includes("HTTP 406");
+}
+
 export async function transitionIssue(
 	cli: OneDevClient,
 	ref: string,
@@ -632,11 +651,23 @@ export async function transitionIssue(
 			...(wire.resolvedBy ? { resolvedBy: wire.resolvedBy } : {}),
 		};
 	}
-	await cli.post(`/issues/${wire.id}/state-transitions`, {
-		state: toState,
-		fields: {},
-		...(comment ? { comment } : {}),
-	});
+	try {
+		await cli.post(`/issues/${wire.id}/state-transitions`, {
+			state: toState,
+			fields: {},
+			...(comment ? { comment } : {}),
+		});
+	} catch (err) {
+		if (isCustomStateRejection(err)) {
+			const msg = err instanceof Error ? err.message : String(err);
+			throw new OneDevError(
+				`${msg} ${CUSTOM_STATE_HINT}`,
+				(err as { status?: number }).status,
+				true
+			);
+		}
+		throw err;
+	}
 	// #5 unified brief: state/title reflect the issue AFTER the transition.
 	const brief = await issueOpBrief(cli, { ...wire, state: toState }, { fromState: wire.state });
 	return {

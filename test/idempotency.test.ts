@@ -29,7 +29,7 @@ const { OneDevClient } = await import(new URL("../dist/client.js", import.meta.u
 const issuesOps = await import(new URL("../dist/issues.js", import.meta.url).pathname);
 
 /** Mutable mock issue (internal id 10, number 3, project demo/proj). */
-function makeMock(initialState: string) {
+function makeMock(initialState: string, opts: { rejectTransition?: boolean } = {}) {
 	let state = initialState;
 	let transitionPosts = 0;
 	const server = http.createServer((req, res) => {
@@ -65,6 +65,14 @@ function makeMock(initialState: string) {
 			});
 			req.on("end", () => {
 				transitionPosts += 1;
+				if (opts.rejectTransition) {
+					// OneDev IssueResource.transitState: no manual spec for this state name -> 406.
+					reply(406, {
+						error:
+							"No applicable manual transition spec found for current user (issue: demo/proj#3, from state: Open, to state: Closed)",
+					});
+					return;
+				}
 				const parsed = JSON.parse(body || "{}") as { state?: string };
 				if (parsed.state) state = parsed.state;
 				raw(200, "");
@@ -82,9 +90,10 @@ function makeMock(initialState: string) {
 
 async function withMock<T>(
 	fn: (cli: Client, m: ReturnType<typeof makeMock>) => Promise<T>,
-	initialState: string
+	initialState: string,
+	opts: { rejectTransition?: boolean } = {}
 ): Promise<T> {
-	const m = makeMock(initialState);
+	const m = makeMock(initialState, opts);
 	await new Promise<void>((resolve) => m.server.listen(0, "127.0.0.1", resolve));
 	try {
 		const address = m.server.address();
@@ -168,5 +177,29 @@ describe("#6 close/reopen idempotent no-op", () => {
 			expect(r.number).toBe(3);
 			expect(m.postCount()).toBe(0); // never even touched the endpoint
 		}, "Open");
+	});
+
+	// R3 补验 B: stock state names are hardcoded (no non-admin endpoint lists a
+	// project's states), so a custom-state instance must fail with a hint that
+	// says exactly that — flat, translated, batch-safe.
+	it("close against a custom-state instance (406) fails with the custom-state hint", async () => {
+		await withMock(
+			async (cli) => {
+				let caught: unknown;
+				try {
+					await issuesOps.closeIssue(cli, "demo/proj#3");
+				} catch (err) {
+					caught = err;
+				}
+				expect(caught).toBeInstanceOf(Error);
+				const msg = caught instanceof Error ? caught.message : String(caught);
+				expect(msg).toContain("实例可能自定义状态名");
+				expect(msg).toContain("No applicable manual transition spec");
+				// translated=true -> batch paths must pass it through verbatim (flat error)
+				expect(msg.split("原始错误").length - 1).toBeLessThanOrEqual(1);
+			},
+			"Open",
+			{ rejectTransition: true }
+		);
 	});
 });

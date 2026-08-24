@@ -673,14 +673,12 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_builds",
 		label: "OneDev Builds",
 		description:
-			"OneDev CI builds. actions: list([query]), get(buildId), logs(buildId[,offset,count]). Logs endpoint follows docs.onedev.io; unverified on instances without builds.",
+			"OneDev CI builds. actions: list([query]), get(buildId), logs(buildId). Logs stream GET /streaming/build-logs/{buildId} (OneDev 16.5.x source: BuildLogStreamResource.java) decoded to text by the plugin; offset/count slicing is NOT supported (server streams whole log for finished builds, last ~1000 entries).",
 		promptSnippet: "OneDev builds: list / get / logs",
 		parameters: Type.Object({
 			action: StringEnum(["list", "get", "logs"], { description: "Builds action" }),
 			buildId: Type.Optional(Type.Number({ description: "get/logs: internal build id" })),
 			query: Type.Optional(Type.String({ description: "list: OneDev query criteria" })),
-			offset: Type.Optional(Type.Number({ description: "logs: byte/line offset", default: 0 })),
-			count: Type.Optional(Type.Number({ description: "logs: max size", default: 2000 })),
 			limit: Type.Optional(Type.Number({ description: "list: max builds", default: 50 })),
 			account: accountParam(),
 		}),
@@ -700,11 +698,7 @@ export default function register(api: ExtensionAPI): void {
 					}
 					case "logs": {
 						if (params.buildId === undefined) return "error: action=logs requires buildId";
-						return await buildsOps.getBuildLogs(cli, {
-							buildId: params.buildId,
-							offset: params.offset,
-							count: params.count,
-						});
+						return await buildsOps.getBuildLogs(cli, params.buildId);
 					}
 					default:
 						return `unknown action: ${String(params.action)}`;

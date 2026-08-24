@@ -30,6 +30,7 @@ const EXPECTED_TOOLS = [
 	"onedev_builds",
 	"onedev_search",
 	"onedev_ready",
+	"onedev_iterations",
 ];
 
 describe("pi-onedev bootstrap", () => {
@@ -49,6 +50,9 @@ describe("pi-onedev bootstrap", () => {
 		};
 		mod.default(fakeApi);
 		const names = defs.map((d) => d.name);
+		// full-tool-surface guard: exact set match (catches both missing AND
+		// drifted/renamed tools — this test used to miss onedev_iterations).
+		expect([...names].sort()).toEqual([...EXPECTED_TOOLS].sort());
 		for (const expected of EXPECTED_TOOLS) {
 			expect(names, `${expected} 应已注册`).toContain(expected);
 		}

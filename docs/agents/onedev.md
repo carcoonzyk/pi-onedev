@@ -7,7 +7,7 @@
 
 | 工具 | 触发场景 | 关键参数 |
 | --- | --- | --- |
-| onedev_context 等 10 个 | OneDev 身份/项目/议题/评论/认领/链接/PR/构建/搜索/ready | 见 SPEC.md 与各工具 description |
+| onedev_context 等 11 个 | OneDev 身份/项目/议题/评论/认领/链接/PR/构建/搜索/ready/迭代 | 见 SPEC.md 与各工具 description |
 
 ## 操作指引
 
@@ -49,6 +49,31 @@
   （对称）。没有 stock "Blocks(3)"；`specId>2` 为实例自定义 spec，真实 id/方向以
   [issue-tracker.md](./issue-tracker.md) 为准，相关失败信息会自动附此提示。
 
+### 构建日志语义（R3 补验 A）
+
+- `onedev_builds action=logs` 走 `GET /streaming/build-logs/{buildId}`（OneDev 16.5.x
+  源码 BuildLogStreamResource.java；BuildResource 无 `/{buildId}/log` 路由），插件把
+  二进制帧流（`[int32 大端长度][payload]`，负长度=状态名、正长度=JSON 日志条目、
+  0=keepalive）解帧为 `[status: X]` + 逐行文本；
+- **不支持 offset/count 切片**：服务端对已结束构建一次性回全量日志，且只保留最后
+  ~1000 条（`MAX_LOG_ENTRIES=1000`，反向读取）——超长日志头部被服务端截断，无客户端补救。
+
+### close/reopen 状态名限制（R3 补验 B）
+
+- close/reopen 的目标态固定为 stock 名 `Closed` / `Open`（GlobalIssueSetting.java
+  默认 StateSpecs）；实例/项目**可自定义状态名**，此时操作会收到 HTTP 406
+  （No applicable manual transition spec）；
+- OneDev REST **无非 admin 的状态名查询端点**（唯一候选 `GET /settings/issue`
+  需管理员权限），因此不做动态解析——失败文案会明确提示「实例可能自定义状态名」。
+
+### 凭据解析链（#10）
+
+1. 显式 `account` 参数指定账号 → 有 `token` 直接用；否则 `vaultKey` 经
+   `pi-vault-rust get <key>` 现取密钥（不落盘、不经配置文件持久化）；
+2. 环境变量 `PI_ONEDEV_TOKEN`（可选 `PI_ONEDEV_SERVER`）→ 合成临时账号 `env`；
+3. 配置文件 `defaultAccount` 指向的账号（同第 1 条规则）。README 不作基准，以
+   `src/config.ts` + `src/vault.ts` + `src/index.ts makeClient()` 为准。
+
 ### 验证插件健康
 
 ```bash
@@ -64,7 +89,7 @@ dist 可加载、pi.extensions 目标存在、exports 与 extensions 一致。
 - 工具实现拆到 `src/tools/`，注册面留在 `src/index.ts`；
 - 新工具遵循单参 `registerTool({name,label,description,promptSnippet?,parameters,execute})`，
   `label` 必填，返回 TextResult 形状；
-- 机密走环境变量，不写入任何文件。
+- 机密不写入任何文件：token 只存于 0600 配置文件或环境变量，vaultKey 密钥经 pi-vault-rust 现取即用；
 
 ### 统一单操作 brief（#5）
 

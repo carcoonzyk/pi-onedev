@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- `onedev_iterations` 工具（R3 #8，第 11 个工具；v2 候选 infra#12 提前落地）：迭代只读 `list`（project-scoped，可选 name/closed/startBefore/startAfter/dueBefore/dueAfter 过滤）/`get(iterationId)`，REST `GET /projects/{projectId}/iterations` 与 `GET /iterations/{id}`；startDay/dueDay 为 epoch days（非毫秒）。SPEC/SKILL/README 工具清单同步补齐，冒烟测试加全量工具面守卫（精确集合匹配，防漂移）
+- 批处理逐项成败测试（R3 #9）：issues create/update batch、comments add batch、links add batch 各含「部分失败」路径，断言 `{total, succeeded, failed, results}` 聚合准确且 `results[].error` 不嵌套（OneDevError.translated 已翻译错误透传、原始 Error 只翻译一次）
+- close/reopen 自定义状态名失败提示（R3 补验 B）：目标态固定为 stock 名 Closed/Open（GlobalIssueSetting.java 默认 StateSpecs）；实例自定义状态名时服务端回 406 No applicable manual transition spec（IssueResource.transitState → Project.getManualSpec），错误文案附「实例可能自定义状态名」提示。不做动态解析：OneDev REST 无非 admin 的状态名查询端点（唯一候选 GET /settings/issue 需管理员权限），SPEC/docs 同步标注限制
+
 ### Fixed
 
 - `onedev_ready`：阻塞判断改为方向性——仅入边（target 为当前工单且 source 仍 Open）算被阻塞；作为 Blocks 边的 source 不再误判为 not-ready（#2）
@@ -14,6 +20,8 @@
 - claim TOCTOU 加固（R2 #12）：set 前立即复查 assignees 快照，发现并发认领即拒绝写入并返回 contention（持有人 + 时间），不再可能静默覆盖；OneDev REST 无条件更新端点（IssueResource.setFields 无 If-Match/版本前置），残余竞态如实记录于 SPEC
 - 批处理双重翻译消除（R2 #14）：单操作已 wrap 出翻译后的 OneDevError 时，批处理 catch 原样使用（OneDevError 新增内部 `translated` 标记 + `batchItemError()`），仅对原始 Error 走 translateError，指导语不再嵌套重复（issues/comments/links 三处批路径）
 - 默认 get 附带 custom fields（R2 #13）：非 verbose 的 get 响应补上 `fields` 字段（数据本就取回），工具描述「Custom fields ride along on get」与实现一致；verbose 行为不变
+- 构建日志端点纠正（R3 补验 A）：logs 从不存在的 `GET /builds/{id}/log?offset&count` 改为 OneDev 16.5.x 实际的 `GET /streaming/build-logs/{buildId}` 二进制帧流（BuildLogStreamResource.java；BuildResource 无 /{buildId}/log 路由），插件解帧为 `[status: X]` + 逐行文本；工具面移除无意义的 offset/count 参数。服务端对已结束构建一次性回日志且仅保留最后 ~1000 条（MAX_LOG_ENTRIES=1000 反向读取），超长日志头部截断为已知限制；注册描述与 SPEC/SKILL/docs 同步纠偏
+- 凭据文档与实现同步（R3 #10）：README「vaultKey 为 v2 预留、遇到即忽略」与 config.ts 注释「v2 未实现报错」均为过时表述，纠正为实际行为——`vaultKey` 与 `token` 平级二选一，无 token 时经 `pi-vault-rust get <key>` 现取密钥（不落盘）；SKILL/README/docs 写明完整凭据优先级链（显式 account > env PI_ONEDEV_TOKEN > defaultAccount，账号内 token 优于 vaultKey），基准为 src/config.ts + src/vault.ts + src/index.ts makeClient()
 
 ### Changed
 

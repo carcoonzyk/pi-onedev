@@ -9,8 +9,9 @@
  * - Multi-account: every tool takes an optional `account` parameter; missing →
  *   `defaultAccount`. Unknown account names produce an error listing the
  *   available accounts.
- * - `accounts[*].vaultKey` is reserved for v2 (pi-vault-rust); encountering it
- *   in v1 yields an explicit "v2 未实现" error.
+ * - `accounts[*].vaultKey` is wired to pi-vault-rust (R3 #10): an account needs
+ *   token OR vaultKey (validated here); the secret is fetched at call time via
+ *   `pi-vault-rust get <key>` in src/vault.ts — never persisted by this plugin.
  * - Tokens are sent via HTTP Basic (password position).
  */
 

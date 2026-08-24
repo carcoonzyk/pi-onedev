@@ -66,12 +66,16 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 
 ## 配置
 
-| 凭据来源 | 优先级 | 说明 |
-| --- | --- | --- |
-| 环境变量 `PI_ONEDEV_TOKEN` | 高 | 合成临时账号，可选 `PI_ONEDEV_SERVER` |
-| `~/.config/pi-onedev/config.json` | 低 | 多账号 + defaultAccount；权限 0600 |
+配置文件 `~/.config/pi-onedev/config.json`（权限必须 0600，多账号 + defaultAccount）。
+凭据解析链（按优先级，基准 = `src/config.ts` + `src/vault.ts` + `src/index.ts makeClient()`）：
 
-`accounts[*].vaultKey` 为 v2 预留字段（pi-vault-rust 接线），当前遇到即忽略。
+| 凭据来源 | 触发条件 | 说明 |
+| --- | --- | --- |
+| 账号条目 `token` | 指定/默认账号带 token | 直接用作 HTTP Basic 密码 |
+| 账号条目 `vaultKey` | 账号无 token 但有 vaultKey | 经 `pi-vault-rust get <key>` 现取密钥，不落盘、不经配置文件持久化 |
+| 环境变量 `PI_ONEDEV_TOKEN` | 设置时覆盖 defaultAccount | 合成临时账号 `env`，可选 `PI_ONEDEV_SERVER`；显式 `account` 参数仍优先于 env |
+
+`vaultKey` 与 `token` 平级（账号必须二选一），pi-vault-rust 接线已是现实而非预留。
 
 ## 目录导览
 
