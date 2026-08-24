@@ -9,9 +9,10 @@
  * 2. per candidate: GET /issues/{id}/fields -> "Assignees" must be empty
  * 3. optional blocking filter: blockingSpecIds (OneDev link specs are
  *    instance-configured and NOT enumerable via REST, so the caller supplies
- *    them). An issue is blocked when any linked issue via those specs is
- *    still Open (checked symmetrically — direction of a blocking spec is an
- *    instance convention; an open neighbor on either side means "not ready").
+ *    them). Blocking is DIRECTIONAL: only INCOMING edges count — an issue is
+ *    blocked when it is the TARGET of a link via those specs whose SOURCE
+ *    issue is still Open. Being the SOURCE of such a link (this issue blocks
+ *    others) never makes it not-ready.
  */
 
 import type { OneDevClient } from "./client.js";
@@ -86,7 +87,12 @@ function normalizeAssigneeField(value: unknown): string[] {
 	return [];
 }
 
-/** Return internal ids of OPEN issues linked to `issueId` via any of specIds. */
+/**
+ * Return internal ids of OPEN issues that BLOCK `issueId` via any of specIds.
+ * Incoming edges only: the issue must be link.targetId and the open neighbor
+ * is link.sourceId. A source-side edge means this issue blocks someone else
+ * and must never mark it not-ready (issue pi-onedev#2).
+ */
 async function findOpenBlockers(
 	cli: OneDevClient,
 	issueId: number,
@@ -98,8 +104,10 @@ async function findOpenBlockers(
 	const neighborIds = new Set<number>();
 	for (const link of links) {
 		if (!specIds.includes(link.specId)) continue;
-		const other = link.sourceId === issueId ? link.targetId : link.sourceId;
-		if (other !== issueId) neighborIds.add(other);
+		// Directional: only incoming edges block. If this issue is the SOURCE,
+		// it blocks the other side — skip, do not treat the target as a blocker.
+		if (link.targetId !== issueId) continue;
+		if (link.sourceId !== issueId) neighborIds.add(link.sourceId);
 	}
 
 	const openBlockers: number[] = [];
