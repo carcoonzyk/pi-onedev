@@ -8,18 +8,32 @@
 import { type OneDevClient, OneDevError } from "./client.js";
 import { translateError } from "./errors.js";
 import { type CommentBrief, briefComment } from "./format.js";
-import { resolveIssue } from "./issues.js";
+import { issueOpBrief, resolveIssue } from "./issues.js";
 import { analyzeAndFix, combineHygiene } from "./text-hygiene.js";
+import type { OpBrief } from "./types.js";
 
 /**
  * Add a comment. Content passes through text-hygiene before the REST call:
  * literal escapes auto-fixed (code spans untouched), mojibake only warned
  * about. Notices ride back as `hygiene` (omitted when clean).
+ *
+ * #5 unified brief: the response also carries the TARGET issue's op brief
+ * (ref/number/state/title/urlHint/webUrl/oneLiner) so callers chain without
+ * re-querying; legacy `{ id, issue }` fields are preserved (`id` = comment id,
+ * `issue` = issue number).
  */
+export interface AddCommentResult extends Partial<OpBrief> {
+	/** Comment id (legacy field). */
+	id: number;
+	/** Target issue number (legacy field). */
+	issue: number;
+	hygiene?: string[];
+}
+
 export async function addComment(
 	cli: OneDevClient,
 	params: { ref: string; content: string; defaultProject?: string }
-): Promise<{ id: number; issue: number; hygiene?: string[] }> {
+): Promise<AddCommentResult> {
 	try {
 		const me = await cli.me();
 		const wire = await resolveIssue(cli, params.ref, params.defaultProject);
@@ -29,7 +43,19 @@ export async function addComment(
 			userId: me.id,
 			content: h.fixed,
 		});
-		return { id: Number(created), issue: wire.number, hygiene: combineHygiene(h.notices) };
+		const brief = await issueOpBrief(cli, wire);
+		return {
+			id: Number(created),
+			issue: wire.number,
+			hygiene: combineHygiene(h.notices),
+			ref: brief.ref,
+			number: brief.number,
+			state: brief.state,
+			title: brief.title,
+			urlHint: brief.urlHint,
+			webUrl: brief.webUrl,
+			oneLiner: brief.oneLiner,
+		};
 	} catch (err) {
 		throw new OneDevError(translateError(err), (err as { status?: number })?.status);
 	}
@@ -39,7 +65,7 @@ export interface BatchCommentInput {
 	ref: string;
 	content: string;
 }
-export interface BatchCommentResult {
+export interface BatchCommentResult extends Partial<OpBrief> {
 	ok: boolean;
 	ref: string;
 	id?: number;
@@ -56,7 +82,20 @@ export async function addCommentsBatch(
 	for (const it of inputs) {
 		try {
 			const r = await addComment(cli, { ref: it.ref, content: it.content, defaultProject });
-			results.push({ ok: true, ref: it.ref, id: r.id, issue: r.issue, hygiene: r.hygiene });
+			results.push({
+				ok: true,
+				ref: it.ref,
+				id: r.id,
+				issue: r.issue,
+				hygiene: r.hygiene,
+				// #5 batch/single 同构：成功元素携带与单操作相同的 brief 字段。
+				number: r.number,
+				state: r.state,
+				title: r.title,
+				urlHint: r.urlHint,
+				webUrl: r.webUrl,
+				oneLiner: r.oneLiner,
+			});
 		} catch (err) {
 			results.push({ ok: false, ref: it.ref, error: translateError(err) });
 		}

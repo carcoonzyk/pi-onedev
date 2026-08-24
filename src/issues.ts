@@ -19,10 +19,16 @@
  */
 
 import { type OneDevClient, OneDevError } from "./client.js";
-import { translateError } from "./errors.js";
-import { parseIssueRef, qv } from "./format.js";
+import {
+	bareRefAmbiguousText,
+	issueNotInProjectText,
+	suspectedInternalIdText,
+	translateError,
+} from "./errors.js";
+import { buildOpBrief, parseIssueRef, qv } from "./format.js";
+import { resolveProject } from "./projects.js";
 import { analyzeAndFix, combineHygiene } from "./text-hygiene.js";
-import type { Issue, IssueFields } from "./types.js";
+import type { Issue, IssueFields, OpBrief } from "./types.js";
 
 export interface ListIssuesOpts {
 	/** Project path scope, e.g. "pi-onedev-smoke". */
@@ -71,27 +77,112 @@ export async function listIssues(cli: OneDevClient, opts: ListIssuesOpts = {}): 
 	}
 }
 
-/** Resolve a per-project issue number to its wire issue (internal id included). */
+/** Wire issue possibly annotated when resolved via the global-id fallback (Issue #4). */
+export interface ResolvedIssue extends Issue {
+	/** Present only when the ref was resolved by reverse-looking up a global internal id. */
+	resolvedBy?: string;
+}
+
+/** Reverse-lookup one issue by GLOBAL internal id (REST paths use ids). Null on 404; other errors rethrow so auth/network failures are not masked as "not found". */
+async function fetchByInternalId(cli: OneDevClient, internalId: number): Promise<Issue | null> {
+	try {
+		const wire = await cli.get<Issue>(`/issues/${internalId}`);
+		return wire && typeof wire.id === "number" ? wire : null;
+	} catch (err) {
+		if (err instanceof OneDevError && (err.status === 404 || err.message.includes("HTTP 404")))
+			return null;
+		throw err;
+	}
+}
+
+/** Project path for a numeric project id (best effort; undefined when unresolvable). */
+async function pathOfProjectId(cli: OneDevClient, projectId: number): Promise<string | undefined> {
+	try {
+		return (await resolveProject(cli, projectId)).path;
+	} catch {
+		return undefined;
+	}
+}
+
+function asResolved(wire: Issue, viaInternalId: number, projectPath: string): ResolvedIssue {
+	return { ...wire, resolvedBy: `id ${viaInternalId} -> ${projectPath}#${wire.number}` };
+}
+
+/** Best-effort scan for OTHER projects carrying the same per-project number (small limit) — used for bare refs without any project context. */
+async function numberCandidates(cli: OneDevClient, number: number): Promise<string[]> {
+	try {
+		const rows = await listIssues(cli, { query: `"Number" is ${qv(String(number))}`, limit: 8 });
+		const out: string[] = [];
+		for (const r of rows) {
+			if (r.number !== number) continue;
+			const pid = r.projectId ?? r.project;
+			const label =
+				pid === undefined
+					? `internal-id:${r.id}`
+					: ((await pathOfProjectId(cli, Number(pid))) ?? `projectId:${pid}`);
+			out.push(`${label}#${r.number}`);
+			if (out.length >= 8) break;
+		}
+		return out;
+	} catch {
+		return [];
+	}
+}
+
+/** Resolve an issue reference to its wire issue (internal id included).
+ *
+ * Dual-space resolution (#4):
+ * 1. Number space first — per-project numbers via the Project criterion.
+ * 2. On miss, reverse-lookup the number once as a GLOBAL internal id
+ *    (`GET /issues/{id}`, same precedent as getIssueFields). A hit in the SAME
+ *    project continues transparently with the real number/projectPath and the
+ *    response carries `resolvedBy: "id N -> path#M"`; a hit in ANOTHER project
+ *    refuses to silently retarget (mis-close risk) and reports suspected-id misuse.
+ * 3. Bare `#N`/`N` without project context: try the id space, else list candidate projects.
+ */
 export async function resolveIssue(
 	cli: OneDevClient,
 	ref: string,
 	defaultProject?: string
-): Promise<Issue> {
+): Promise<ResolvedIssue> {
 	const parsed = parseIssueRef(ref);
 	const projectPath = parsed.projectPath ?? defaultProject;
-	if (!projectPath)
-		throw new Error(`issue reference "${ref}" needs a project ("projectPath#${parsed.number}")`);
+
+	// No project anywhere: disambiguate across both spaces instead of just teaching format.
+	if (!projectPath) {
+		const byId = await fetchByInternalId(cli, parsed.number);
+		const pid = byId ? (byId.projectId ?? byId.project) : undefined;
+		if (byId && pid !== undefined) {
+			const path = await pathOfProjectId(cli, Number(pid));
+			if (path) return asResolved(byId, parsed.number, path);
+		}
+		throw new OneDevError(
+			bareRefAmbiguousText(parsed.number, await numberCandidates(cli, parsed.number))
+		);
+	}
+
 	const found = await listIssues(cli, {
 		project: projectPath,
 		query: `"Number" is ${qv(String(parsed.number))}`,
 		limit: 5,
 	});
 	const hit = found.find((i) => i.number === parsed.number);
-	if (!hit) throw new Error(`issue ${projectPath}#${parsed.number} not found`);
-	return hit;
+	if (hit) return hit;
+
+	// Dual-space fallback (#4): create/get responses carry GLOBAL internal ids.
+	const byId = await fetchByInternalId(cli, parsed.number);
+	const pid = byId ? (byId.projectId ?? byId.project) : undefined;
+	if (byId && pid !== undefined) {
+		const realPath = await pathOfProjectId(cli, Number(pid));
+		if (realPath) {
+			if (realPath === projectPath) return asResolved(byId, parsed.number, realPath);
+			throw new OneDevError(suspectedInternalIdText(ref, projectPath, realPath, byId.number));
+		}
+	}
+	throw new OneDevError(issueNotInProjectText(projectPath, parsed.number));
 }
 
-export interface IssueWithFields extends Issue {
+export interface IssueWithFields extends ResolvedIssue {
 	fields: IssueFields;
 }
 
@@ -110,14 +201,58 @@ export async function getIssue(
 }
 
 /**
+ * #5 unified brief builder: resolve the project path for a wire issue and
+ * shape the standard single-op brief (ref/number/id/state/title/urlHint/
+ * webUrl/oneLiner). Falls back to `#N` + webUrl:null when the path cannot be
+ * resolved — never throws.
+ */
+export async function issueOpBrief(
+	cli: OneDevClient,
+	wire: Pick<Issue, "number"> & {
+		id: number;
+		title?: string;
+		state?: string;
+		projectId?: number;
+		project?: number;
+	},
+	opts: { projectPath?: string | null; fromState?: string | null } = {}
+): Promise<OpBrief> {
+	const pid = wire.projectId ?? wire.project;
+	const path =
+		opts.projectPath ?? (pid !== undefined ? await pathOfProjectId(cli, Number(pid)) : undefined);
+	return buildOpBrief({
+		server: cli.server,
+		projectPath: path,
+		number: wire.number,
+		id: wire.id,
+		title: wire.title,
+		state: wire.state,
+		fromState: opts.fromState,
+	});
+}
+
+/**
  * Create an issue. Title AND description pass through text-hygiene first:
  * literal escapes are auto-fixed, mojibake suspects only warned about
  * (notices ride back as `hygiene`, omitted when clean).
+ *
+ * #5 unified brief: after the POST succeeds we fetch the created issue once
+ * (best effort) so the response carries ref/number/state/title/urlHint/webUrl/
+ * oneLiner — callers chain update/close/comment with zero follow-up lookups.
+ * Legacy `{ id, hygiene? }` fields are preserved; if the post-create fetch
+ * fails the legacy shape is returned as-is (the issue IS created).
  */
+export interface CreateIssueResult extends Partial<OpBrief> {
+	id: number;
+	hygiene?: string[];
+}
+
 export async function createIssue(
 	cli: OneDevClient,
 	params: { projectId: number; title: string; description?: string }
-): Promise<{ id: number; hygiene?: string[] }> {
+): Promise<CreateIssueResult> {
+	let id: number;
+	let hygiene: string[] | undefined;
 	try {
 		const titleH = analyzeAndFix(params.title);
 		const descH = params.description !== undefined ? analyzeAndFix(params.description) : null;
@@ -127,12 +262,19 @@ export async function createIssue(
 		};
 		if (descH !== null && descH.fixed.length > 0) body.description = descH.fixed;
 		const created = await cli.post("/issues", body);
-		return {
-			id: Number(created),
-			hygiene: combineHygiene(titleH.notices, descH?.notices),
-		};
+		id = Number(created);
+		hygiene = combineHygiene(titleH.notices, descH?.notices);
 	} catch (err) {
 		throw new OneDevError(translateError(err), (err as { status?: number })?.status);
+	}
+	try {
+		const wire = await cli.get<Issue>(`/issues/${id}`);
+		if (!wire || typeof (wire as Issue).number !== "number") return { id, hygiene };
+		const brief = await issueOpBrief(cli, wire as Issue);
+		return { ...brief, id, hygiene };
+	} catch {
+		// Post-create enrichment is best effort: the create itself succeeded.
+		return { id, hygiene };
 	}
 }
 
@@ -141,7 +283,7 @@ export interface BatchIssueInput {
 	description?: string;
 	project?: string;
 }
-export interface BatchIssueResult {
+export interface BatchIssueResult extends Partial<OpBrief> {
 	ok: boolean;
 	title: string;
 	id?: number;
@@ -180,6 +322,17 @@ export async function createIssuesBatch(
 				id: created.id,
 				project: proj.path,
 				hygiene: created.hygiene,
+				// #5 batch/single 同构：成功元素携带与单操作相同的 brief 字段。
+				...(created.ref !== undefined
+					? {
+							ref: created.ref,
+							number: created.number,
+							state: created.state,
+							urlHint: created.urlHint,
+							webUrl: created.webUrl,
+							oneLiner: created.oneLiner,
+						}
+					: {}),
 			});
 		} catch (err) {
 			results.push({ ok: false, title: it.title, error: translateError(err) });
@@ -198,10 +351,11 @@ export interface BatchUpdateInput {
 	title?: string;
 	description?: string;
 }
-export interface BatchUpdateResult {
+export interface BatchUpdateResult extends Partial<OpBrief> {
 	ok: boolean;
 	ref: string;
 	updated?: string[];
+	resolvedBy?: string;
 	hygiene?: string[];
 	error?: string;
 }
@@ -225,10 +379,23 @@ export async function updateIssuesBatch(
 				changed.push("description");
 			}
 			if (changed.length === 0) throw new Error("batch update 项需提供 title 和/或 description");
+			// #5 batch/single 同构：成功元素携带与单操作相同的 brief 字段（ref 保留调用方输入回显）。
+			const brief = await issueOpBrief(cli, {
+				...wire,
+				...(it.title !== undefined ? { title: it.title } : {}),
+			});
 			results.push({
 				ok: true,
 				ref: it.ref,
 				updated: changed,
+				number: brief.number,
+				id: brief.id,
+				state: brief.state,
+				title: brief.title,
+				urlHint: brief.urlHint,
+				webUrl: brief.webUrl,
+				oneLiner: brief.oneLiner,
+				...(wire.resolvedBy ? { resolvedBy: wire.resolvedBy } : {}),
 				hygiene: combineHygiene(...hygieneLists),
 			});
 		} catch (err) {
@@ -265,10 +432,71 @@ export async function updateIssueDescription(
 	return h.notices;
 }
 
-export interface TransitionResult {
+export interface UpdateIssueInput {
+	title?: string;
+	description?: string;
+}
+
+/**
+ * Single-issue update (#5 unified brief): applies title/description edits
+ * (text-hygiene applied pre-REST) and returns the standard op brief on top of
+ * the legacy `updated`/`hygiene` fields so callers can chain without re-query.
+ */
+export async function updateIssue(
+	cli: OneDevClient,
+	ref: string,
+	input: UpdateIssueInput,
+	defaultProject?: string
+): Promise<BatchUpdateResult> {
+	try {
+		const wire = await resolveIssue(cli, ref, defaultProject);
+		const changed: string[] = [];
+		const hygieneLists: string[][] = [];
+		if (input.title !== undefined) {
+			hygieneLists.push(await updateIssueTitle(cli, wire.id, input.title));
+			changed.push("title");
+		}
+		if (input.description !== undefined) {
+			hygieneLists.push(await updateIssueDescription(cli, wire.id, input.description));
+			changed.push("description");
+		}
+		if (changed.length === 0) throw new Error("update 需提供 title 和/或 description");
+		const brief = await issueOpBrief(cli, {
+			...wire,
+			...(input.title !== undefined ? { title: input.title } : {}),
+		});
+		return {
+			ok: true,
+			ref,
+			updated: changed,
+			number: brief.number,
+			id: brief.id,
+			state: brief.state,
+			title: brief.title,
+			urlHint: brief.urlHint,
+			webUrl: brief.webUrl,
+			oneLiner: brief.oneLiner,
+			...(wire.resolvedBy ? { resolvedBy: wire.resolvedBy } : {}),
+			hygiene: combineHygiene(...hygieneLists),
+		};
+	} catch (err) {
+		throw err instanceof OneDevError ? err : new OneDevError(translateError(err));
+	}
+}
+
+export interface TransitionResult extends Partial<OpBrief> {
 	number: number;
 	fromState?: string;
 	toState: string;
+	/** #6 idempotency: true when the target state was ALREADY current — no POST was sent, comment ignored. */
+	noop?: boolean;
+	/** Present when the ref was resolved via the global-internal-id fallback (#4). */
+	resolvedBy?: string;
+}
+
+/** Case-insensitive state comparison for #6 idempotency detection. */
+function sameState(a?: string | null, b?: string | null): boolean {
+	return (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
 }
 
 export async function transitionIssue(
@@ -279,12 +507,47 @@ export async function transitionIssue(
 	defaultProject?: string
 ): Promise<TransitionResult> {
 	const wire = await resolveIssue(cli, ref, defaultProject);
+	// #6 idempotent no-op: target state already current -> skip the POST entirely.
+	// Live probe (pi-onedev#7, 2025): OneDev answers redundant transitions with
+	// HTTP 200 + empty body, so the no-op must be detected CLIENT-side to be
+	// observable. The comment is deliberately NOT delivered (nothing changed).
+	if (sameState(wire.state, toState)) {
+		const brief = await issueOpBrief(cli, wire);
+		return {
+			number: wire.number,
+			fromState: wire.state,
+			toState,
+			noop: true,
+			ref: brief.ref,
+			id: brief.id,
+			state: brief.state,
+			title: brief.title,
+			urlHint: brief.urlHint,
+			webUrl: brief.webUrl,
+			oneLiner: brief.oneLiner,
+			...(wire.resolvedBy ? { resolvedBy: wire.resolvedBy } : {}),
+		};
+	}
 	await cli.post(`/issues/${wire.id}/state-transitions`, {
 		state: toState,
 		fields: {},
 		...(comment ? { comment } : {}),
 	});
-	return { number: wire.number, fromState: wire.state, toState };
+	// #5 unified brief: state/title reflect the issue AFTER the transition.
+	const brief = await issueOpBrief(cli, { ...wire, state: toState }, { fromState: wire.state });
+	return {
+		number: wire.number,
+		fromState: wire.state,
+		toState,
+		ref: brief.ref,
+		id: brief.id,
+		state: toState,
+		title: brief.title,
+		urlHint: brief.urlHint,
+		webUrl: brief.webUrl,
+		oneLiner: brief.oneLiner,
+		...(wire.resolvedBy ? { resolvedBy: wire.resolvedBy } : {}),
+	};
 }
 
 export function closeIssue(

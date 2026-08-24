@@ -77,6 +77,40 @@ function truncate(s: string, n: number): string {
 	return t.length > n ? `${t.slice(0, n)}…` : t;
 }
 
+// ---------------------------------------------------------------------------
+// Issue-reference copy (Issue #4: dual-space resolution + error tiers).
+// All human-facing ref wording is constructed HERE so it lives in one place;
+// callers throw OneDevError(<text>) directly. Avoid English "not found"/
+// "issue" markers so translateError passes these through untouched.
+// ---------------------------------------------------------------------------
+
+/** Tier 1 — malformed reference grammar. */
+export function invalidIssueRefText(ref: string): string {
+	return `工单引用格式非法：「${truncate(ref, 60)}」。正确格式为 "projectPath#number"（如 "my-group/my-project#12"）、"#number" 或 "number"（后两者需配合 project 参数）`;
+}
+
+/** Tier 2 — well-formed number, absent from this project AND not a global internal id. */
+export function issueNotInProjectText(projectPath: string, number: number): string {
+	return `工单未找到：编号 ${number} 在项目 ${projectPath} 中不存在。请用 onedev_issues action=list(project="${projectPath}") 确认真实编号；注意项目内编号(number)与全局内部 id(id)是两个编号空间，create/get 响应中的 id 字段是全局内部 id。原始引用: ${projectPath}#${number}`;
+}
+
+/** Tier 3a — number miss, internal-id hit, but the id belongs to ANOTHER project: refuse silent retarget. */
+export function suspectedInternalIdText(
+	ref: string,
+	wantedProject: string,
+	realProject: string,
+	realNumber: number
+): string {
+	return `疑似误用全局内部 id：引用 ${truncate(ref, 80)} 在项目 ${wantedProject} 中查无此编号，但该数字作为全局内部 id 对应 ${realProject}#${realNumber}（属于另一个项目）。为防误改/误关，不自动改写目标；确认后请使用 "${realProject}#${realNumber}"，或核对 projectPath 是否写错`;
+}
+
+/** Tier 3b — bare "#N"/"N" without any project context: list candidate projects carrying that number. */
+export function bareRefAmbiguousText(number: number, candidates: string[]): string {
+	if (candidates.length === 0)
+		return `引用 "${number}" 或 "#${number}" 未指定 project，无法唯一定位工单；所有可见项目中都没有编号 ${number}（也非有效的全局内部 id）。请先用 onedev_issues action=list 找到目标工单的项目路径与编号`;
+	return `引用 "${number}" 或 "#${number}" 未指定 project，无法唯一定位工单。候选：${candidates.join("、")} — 请用完整的 "projectPath#number" 重试`;
+}
+
 /** Wrap an async op, rethrowing with a translated message as OneDevError. */
 export async function withFoolproof<T>(fn: () => Promise<T>): Promise<T> {
 	try {

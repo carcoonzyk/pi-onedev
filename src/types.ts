@@ -174,6 +174,27 @@ export interface IssueBrief {
 	urlHint: string;
 }
 
+/**
+ * #5 unified single-operation brief: every single/mutating op (issues
+ * create/get/update/close/reopen, comments add) carries this so callers can
+ * chain update/close/comment with ZERO follow-up lookups. Batch `results[]`
+ * success elements carry the same fields (batch/single isomorphic).
+ */
+export interface OpBrief {
+	/** Canonical ref "projectPath#number" (identical string to urlHint). */
+	ref: string;
+	number: number;
+	id: number;
+	/** Issue state after the operation (omitted only when unknown). */
+	state?: string;
+	title?: string;
+	urlHint: string;
+	/** Absolute clickable URL derived from the account's server base; null when server/path unknown. */
+	webUrl: string | null;
+	/** Rendered one-line markdown summary, e.g. `[demo#3 ✅ Open->Closed] 标题`. */
+	oneLiner: string;
+}
+
 export interface ProjectBrief {
 	id: number;
 	path: string;

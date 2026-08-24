@@ -192,7 +192,7 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_issues",
 		label: "OneDev Issues",
 		description:
-			'OneDev issues. actions: list(filters: project/state/query), get(ref), create(project,title[,description] OR batch issues:[{title,description,project?}]), update(ref,[title],[description] OR batch updates:[{ref,title?,description?}]), close(ref[,comment]), reopen(ref[,comment]). refs use "projectPath#number". Batch returns {total,succeeded,failed,results}傻瓜化. Custom fields ride along on get.',
+			'OneDev issues. actions: list(filters: project/state/query), get(ref), create(project,title[,description] OR batch issues:[{title,description,project?}]), update(ref,[title],[description] OR batch updates:[{ref,title?,description?}]), close(ref[,comment]), reopen(ref[,comment]). refs use "projectPath#number". Batch returns {total,succeeded,failed,results}傻瓜化. Custom fields ride along on get. close/reopen 幂等：目标态已是当前态时返回 {ref, noop: true, state, title, urlHint} 成功（不发请求，聚合计入 succeeded）。',
 		promptSnippet: "OneDev issues: list / get / create / update / close / reopen (batch-aware)",
 		parameters: Type.Object({
 			action: StringEnum(["list", "get", "create", "update", "close", "reopen"], {
@@ -268,8 +268,25 @@ export default function register(api: ExtensionAPI): void {
 						if (!params.ref) return "error: action=get requires ref";
 						const cli = await makeClient(params.account);
 						const full = await issuesOps.getIssue(cli, params.ref, params.project);
-						if (!params.verbose)
-							return JSON.stringify(briefIssue(full, { project: params.project }), null, 2);
+						if (!params.verbose) {
+							const brief = briefIssue(full, { project: params.project });
+							// #5 unified brief: canonical ref/urlHint/webUrl/oneLiner on top of the list-style brief.
+							const op = await issuesOps.issueOpBrief(cli, full, {
+								projectPath: params.project,
+							});
+							return JSON.stringify(
+								{
+									...brief,
+									ref: op.ref,
+									urlHint: op.urlHint,
+									webUrl: op.webUrl,
+									oneLiner: op.oneLiner,
+									...(full.resolvedBy ? { resolvedBy: full.resolvedBy } : {}),
+								},
+								null,
+								2
+							);
+						}
 						return JSON.stringify(full, null, 2);
 					}
 					case "create": {
@@ -303,13 +320,17 @@ export default function register(api: ExtensionAPI): void {
 							title: params.title,
 							description: params.description,
 						});
-						const out: Record<string, unknown> = {
-							id: created.id,
-							project: proj.path,
-							title: params.title,
-						};
-						if (created.hygiene) out.hygiene = created.hygiene;
-						return JSON.stringify(out, null, 2);
+						// #5 unified brief passthrough: legacy {id, hygiene} kept, ref/number/
+						// state/title/urlHint/webUrl/oneLiner added (undefined keys dropped by JSON).
+						return JSON.stringify(
+							{
+								...created,
+								project: proj.path,
+								title: created.title ?? params.title,
+							},
+							null,
+							2
+						);
 					}
 					case "update": {
 						const cli = await makeClient(params.account);
@@ -331,23 +352,14 @@ export default function register(api: ExtensionAPI): void {
 						if (!params.ref) return "error: action=update requires ref (或批量 updates:[{ref}])";
 						if (!params.title && !params.description)
 							return "error: action=update requires title and/or description";
-						const wire = await issuesOps.resolveIssue(cli, params.ref, params.project);
-						const changed: string[] = [];
-						const hygieneLists: string[][] = [];
-						if (params.title !== undefined) {
-							hygieneLists.push(await issuesOps.updateIssueTitle(cli, wire.id, params.title));
-							changed.push("title");
-						}
-						if (params.description !== undefined) {
-							hygieneLists.push(
-								await issuesOps.updateIssueDescription(cli, wire.id, params.description)
-							);
-							changed.push("description");
-						}
-						const hygiene = hygieneLists.flat().filter((s) => s.length > 0);
-						const out: Record<string, unknown> = { number: wire.number, updated: changed };
-						if (hygiene.length > 0) out.hygiene = hygiene;
-						return JSON.stringify(out, null, 2);
+						// #5 unified brief: single update returns the standard op brief (+updated/hygiene).
+						const r = await issuesOps.updateIssue(
+							cli,
+							params.ref,
+							{ title: params.title, description: params.description },
+							params.project
+						);
+						return JSON.stringify(r, null, 2);
 					}
 					case "close":
 					case "reopen": {

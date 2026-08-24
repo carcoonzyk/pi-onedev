@@ -11,6 +11,13 @@
 
 ## 操作指引
 
+### 工单引用解析（双空间回退 #4）
+
+- 引用首选完整格式 `projectPath#number`；编号在该项目查不到时，扩展自动按**全局内部 id** 反查一次（create/get 响应里的 `id` 字段就是全局内部 id），命中同项目则换算真实编号继续执行，响应附 `resolvedBy: "id 97 -> pi-graphmem#31"`
+- 反查命中的工单若属于**另一个项目**，不会静默改写目标（防误改/误关），改报「疑似误用全局内部 id」并给出映射建议
+- 裸 `#N`/裸数字且未给 project 时：先试内部 id 空间，否则列出携带该编号的候选项目（而非只教格式）
+- 三类报错文案（格式非法 / 编号在该项目不存在 / 疑似误用内部 id）集中在 `src/errors.ts` 构造
+
 ### 验证插件健康
 
 ```bash
@@ -27,6 +34,17 @@ dist 可加载、pi.extensions 目标存在、exports 与 extensions 一致。
 - 新工具遵循单参 `registerTool({name,label,description,promptSnippet?,parameters,execute})`，
   `label` 必填，返回 TextResult 形状；
 - 机密走环境变量，不写入任何文件。
+
+### 统一单操作 brief（#5）
+
+- issues 的 create/get/update/close/reopen 与 comments add 单操作均返回统一 brief：
+  `{ref, number, id, state?, title?, urlHint, webUrl, oneLiner}`；batch 成功元素同构。
+- 调用方拿到返回即可直接链式操作：`ref` 可直接传给 update/close/comment，无需二次查询。
+- `oneLiner` 状态符号（唯一定义在 `src/format.ts statusSymbol()`）：🔵 Open、✅ Closed、
+  🟣 Merged、❌ Rejected、⚪ 未知；变更态格式 `[ref 符号 from->to] 标题`。
+- `webUrl` 为可点击绝对地址；旧字段全部保留（create `{id, hygiene?}` 等），只增不删。
+- close/reopen 幂等（#6）：目标态已是当前态时返回 `noop: true` 成功简报（不发
+  POST、comment 不投递）；批处理聚合中 noop 计入 succeeded；真异常沿用 #4 文案。
 
 ## 故障排查
 

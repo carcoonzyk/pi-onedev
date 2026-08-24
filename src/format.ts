@@ -3,11 +3,13 @@
  * Also hosts the issue-reference grammar and OneDev query-value quoting.
  */
 
+import { invalidIssueRefText } from "./errors.js";
 import type {
 	Build,
 	Issue,
 	IssueBrief,
 	IssueComment,
+	OpBrief,
 	Project,
 	ProjectBrief,
 	PullRequest,
@@ -29,7 +31,68 @@ export function parseIssueRef(ref: string): { projectPath: string | null; number
 		return { projectPath: m[1] && m[1].length > 0 ? m[1] : null, number: Number(m[2]) };
 	}
 	if (/^\d+$/.test(trimmed)) return { projectPath: null, number: Number(trimmed) };
-	throw new Error(`invalid issue reference "${ref}" — use "projectPath#123", "#123" or "123"`);
+	throw new Error(invalidIssueRefText(ref));
+}
+
+// ---------------------------------------------------------------------------
+// #5 unified single-op brief (status symbols + one-liner + webUrl)
+// ---------------------------------------------------------------------------
+
+/** Single source of truth for issue-state symbols across the whole plugin. */
+const STATE_SYMBOLS: Record<string, string> = {
+	open: "🔵",
+	closed: "✅",
+	merged: "🟣",
+	rejected: "❌",
+};
+const UNKNOWN_STATE_SYMBOL = "⚪";
+
+/** Symbol for a state name (case-insensitive); ⚪ for unknown/missing states. */
+function statusSymbol(state?: string | null): string {
+	if (!state) return UNKNOWN_STATE_SYMBOL;
+	return STATE_SYMBOLS[state.toLowerCase()] ?? UNKNOWN_STATE_SYMBOL;
+}
+
+/** Render the one-line markdown summary: `[ref ✅ Open->Closed] title` / `[ref 🔵] title`. */
+function opOneLiner(params: {
+	ref: string;
+	title?: string | null;
+	state?: string | null;
+	fromState?: string | null;
+}): string {
+	const arrow =
+		params.fromState != null && params.state ? ` ${params.fromState}->${params.state}` : "";
+	return `[${params.ref} ${statusSymbol(params.state)}${arrow}] ${params.title ?? ""}`.trimEnd();
+}
+
+/** Build the unified single-op brief (webUrl via projectUrls, same server-base rule as briefProject). */
+export function buildOpBrief(params: {
+	server?: string | null;
+	projectPath?: string | null;
+	number: number;
+	id: number;
+	title?: string | null;
+	state?: string | null;
+	fromState?: string | null;
+}): OpBrief {
+	const path = params.projectPath ? normalizeProjectPath(params.projectPath) : null;
+	const ref = path ? `${path}#${params.number}` : `#${params.number}`;
+	const urls = projectUrls(params.server ?? null, path ?? "");
+	return {
+		ref,
+		number: params.number,
+		id: params.id,
+		...(params.state !== undefined && params.state !== null ? { state: params.state } : {}),
+		...(params.title !== undefined && params.title !== null ? { title: params.title } : {}),
+		urlHint: ref,
+		webUrl: urls.webUrl,
+		oneLiner: opOneLiner({
+			ref,
+			title: params.title,
+			state: params.state,
+			fromState: params.fromState,
+		}),
+	};
 }
 
 export interface IssueBriefOpts {
