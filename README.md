@@ -1,7 +1,21 @@
 # pi-onedev
 
-OneDev integration for the Pi coding agent（v1）：context/projects/issues/comments/assignees/links/pulls/builds/search/ready。
-由 [pi-ts-toolkit](https://www.onedev.test/pi-ts-toolkit) 模板生成。
+OneDev 集成扩展 for [Pi](https://pi.dev/) —— 11 个工具覆盖身份、项目、issue 全生命周期、PR、构建、搜索与 wayfinder frontier 查询。
+
+[![Pi Package](https://img.shields.io/badge/Pi-Package-blue)](https://pi.dev/packages)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+![Node](https://img.shields.io/badge/node-%E2%89%A522-brightgreen)
+
+## Features
+
+- **11 工具全家桶**：`onedev_context` / `projects` / `issues` / `comments` / `assignees` / `links` / `pulls` / `builds` / `search` / `ready` / `iterations`（v2 候选，只读）
+- **认领防竞争**：`onedev_assignees claim` 走 check→set→verify 三步，争用时返回持有人而非静默失败
+- **frontier 查询**：`onedev_ready` 直达 open + 未指派 + 无开放阻塞的工单前沿（wayfinder 核心操作）
+- **批量感知**：issues / comments / links 批量接口返回逐项成败清单
+- **阻塞语义**：Blocks N:N link spec（specId 见各仓 `docs/agents/issue-tracker.md`），对称计数
+- **懒加载文档**：`docs/agents/onedev.md` 由工具 description 指路，agent 按需读取不常驻上下文
+- **技能随包**：`skills/onedev/SKILL.md`（≤100 行 L1 入口 + references 分层）
+- **符合 pi-ts-toolkit 标准**：verify L1 PASS，toolkit-guard 三断言守卫
 
 ## 安装（本地路径包）
 
@@ -13,17 +27,49 @@ OneDev integration for the Pi coding agent（v1）：context/projects/issues/com
 }
 ```
 
-## 开发
+## Quick Start
+
+凭据二选一：
 
 ```bash
-npm install
-npm run gate        # build → check(biome+tsc+md-links) → test
-npm run check:deep  # knip(死代码) + dpdm(循环依赖)
-npm run gate && npm run check:deep   # 发布前完整门禁
+# 方式一：配置文件（权限必须 0600）
+mkdir -p ~/.config/pi-onedev && cat > ~/.config/pi-onedev/config.json <<'EOF'
+{ "defaultAccount": "carcoonzyk", "accounts": { "carcoonzyk": { "server": "https://www.onedev.test", "token": "…" } } }
+EOF
+chmod 600 ~/.config/pi-onedev/config.json
+
+# 方式二：环境变量（合成临时账号）
+export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 ```
 
-命令阶梯固定为 build / check / test / check:deep / gate / prepare，
-与 CI 完全同源（见 `.github/workflows/`）。
+然后直接对话调用，例如：`onedev_issues({action:"list", project:"infra", state:"Open"})`。
+
+## 工具面
+
+| 工具 | 用途 |
+| --- | --- |
+| `onedev_context` | whoami / health / config 连接上下文 |
+| `onedev_projects` | list / get / create（返回 cloneUrl） |
+| `onedev_issues` | list / get / create / update / close / reopen（批量感知） |
+| `onedev_comments` | add / list（批量感知） |
+| `onedev_assignees` | get / set / clear / **claim**（防竞争） |
+| `onedev_links` | add / list / remove（Sub Issues / Related / Blocks） |
+| `onedev_pulls` | list / get（v1 只读） |
+| `onedev_builds` | list / get / logs |
+| `onedev_search` | OneDev 查询语言全文搜 |
+| `onedev_ready` | open + unassigned + 无阻塞的 frontier |
+| `onedev_iterations` | 迭代只读 list/get（v2 候选；startDay/dueDay 为 epoch days） |
+
+查询语言注意：项目路径必须全路径加引号（`"Project" is "infra"`），裸名匹配不到。
+
+## 配置
+
+| 凭据来源 | 优先级 | 说明 |
+| --- | --- | --- |
+| 环境变量 `PI_ONEDEV_TOKEN` | 高 | 合成临时账号，可选 `PI_ONEDEV_SERVER` |
+| `~/.config/pi-onedev/config.json` | 低 | 多账号 + defaultAccount；权限 0600 |
+
+`accounts[*].vaultKey` 为 v2 预留字段（pi-vault-rust 接线），当前遇到即忽略。
 
 ## 目录导览
 
@@ -34,6 +80,12 @@ npm run gate && npm run check:deep   # 发布前完整门禁
 | [test/toolkit-guard.test.ts](test/toolkit-guard.test.ts) | 三断言加载守卫（retrofit 强制恢复集） |
 | [skills/onedev/SKILL.md](skills/onedev/SKILL.md) | 技能 L1 入口（≤100 行硬规则） |
 | [docs/agents/onedev.md](docs/agents/onedev.md) | agent 操作手册 |
+
+## Troubleshooting
+
+- **`no config file at … and no PI_ONEDEV_TOKEN set`**：按 Quick Start 二选一配凭据。
+- **查询匹配不到任何项目**：项目路径要用全路径且值加引号。
+- **claim 报 contention**：工单已被他人持有，返回值里带持有人和时间，勿重试循环。
 
 ## 升级与迁移
 
