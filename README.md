@@ -62,6 +62,8 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 
 查询语言注意：项目路径必须全路径加引号（`"Project" is "infra"`），裸名匹配不到。
 
+写入防呆：`onedev_issues` / `onedev_comments` 的 create/update/comment 在发 REST 前自动把字面转义（`\\n`、`\\t` 等，代码段内除外）修复为真实字符；疑似乱码（U+FFFD、双重编码）只告警不阻断，提示经结果里的 `hygiene` 字段返回。
+
 ## 配置
 
 | 凭据来源 | 优先级 | 说明 |

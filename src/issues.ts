@@ -21,6 +21,7 @@
 import { type OneDevClient, OneDevError } from "./client.js";
 import { translateError } from "./errors.js";
 import { parseIssueRef, qv } from "./format.js";
+import { analyzeAndFix, combineHygiene } from "./text-hygiene.js";
 import type { Issue, IssueFields } from "./types.js";
 
 export interface ListIssuesOpts {
@@ -108,19 +109,28 @@ export async function getIssue(
 	return { ...wire, fields };
 }
 
+/**
+ * Create an issue. Title AND description pass through text-hygiene first:
+ * literal escapes are auto-fixed, mojibake suspects only warned about
+ * (notices ride back as `hygiene`, omitted when clean).
+ */
 export async function createIssue(
 	cli: OneDevClient,
 	params: { projectId: number; title: string; description?: string }
-): Promise<number> {
+): Promise<{ id: number; hygiene?: string[] }> {
 	try {
+		const titleH = analyzeAndFix(params.title);
+		const descH = params.description !== undefined ? analyzeAndFix(params.description) : null;
 		const body: Record<string, unknown> = {
 			projectId: params.projectId,
-			title: params.title,
+			title: titleH.fixed,
 		};
-		if (params.description !== undefined && params.description.length > 0)
-			body.description = params.description;
+		if (descH !== null && descH.fixed.length > 0) body.description = descH.fixed;
 		const created = await cli.post("/issues", body);
-		return Number(created);
+		return {
+			id: Number(created),
+			hygiene: combineHygiene(titleH.notices, descH?.notices),
+		};
 	} catch (err) {
 		throw new OneDevError(translateError(err), (err as { status?: number })?.status);
 	}
@@ -136,6 +146,7 @@ export interface BatchIssueResult {
 	title: string;
 	id?: number;
 	project?: string;
+	hygiene?: string[];
 	error?: string;
 }
 /** #2 batch-compatible: create many issues sequentially with per-item error capture. */
@@ -158,12 +169,18 @@ export async function createIssuesBatch(
 		}
 		try {
 			const proj = await resolveProject(projRef);
-			const id = await createIssue(cli, {
+			const created = await createIssue(cli, {
 				projectId: proj.id,
 				title: it.title,
 				description: it.description,
 			});
-			results.push({ ok: true, title: it.title, id, project: proj.path });
+			results.push({
+				ok: true,
+				title: it.title,
+				id: created.id,
+				project: proj.path,
+				hygiene: created.hygiene,
+			});
 		} catch (err) {
 			results.push({ ok: false, title: it.title, error: translateError(err) });
 		}
@@ -185,6 +202,7 @@ export interface BatchUpdateResult {
 	ok: boolean;
 	ref: string;
 	updated?: string[];
+	hygiene?: string[];
 	error?: string;
 }
 export async function updateIssuesBatch(
@@ -197,16 +215,22 @@ export async function updateIssuesBatch(
 		try {
 			const wire = await resolveIssue(cli, it.ref, defaultProject);
 			const changed: string[] = [];
+			const hygieneLists: string[][] = [];
 			if (it.title !== undefined) {
-				await updateIssueTitle(cli, wire.id, it.title);
+				hygieneLists.push(await updateIssueTitle(cli, wire.id, it.title));
 				changed.push("title");
 			}
 			if (it.description !== undefined) {
-				await updateIssueDescription(cli, wire.id, it.description);
+				hygieneLists.push(await updateIssueDescription(cli, wire.id, it.description));
 				changed.push("description");
 			}
 			if (changed.length === 0) throw new Error("batch update 项需提供 title 和/或 description");
-			results.push({ ok: true, ref: it.ref, updated: changed });
+			results.push({
+				ok: true,
+				ref: it.ref,
+				updated: changed,
+				hygiene: combineHygiene(...hygieneLists),
+			});
 		} catch (err) {
 			results.push({ ok: false, ref: it.ref, error: translateError(err) });
 		}
@@ -219,20 +243,26 @@ export async function updateIssuesBatch(
 	};
 }
 
+/** Update title; returns hygiene notices ([] when clean). Text sanitized pre-REST. */
 export async function updateIssueTitle(
 	cli: OneDevClient,
 	internalId: number,
 	title: string
-): Promise<void> {
-	await cli.post(`/issues/${internalId}/title`, title);
+): Promise<string[]> {
+	const h = analyzeAndFix(title);
+	await cli.post(`/issues/${internalId}/title`, h.fixed);
+	return h.notices;
 }
 
+/** Update description; returns hygiene notices ([] when clean). Sanitized pre-REST. */
 export async function updateIssueDescription(
 	cli: OneDevClient,
 	internalId: number,
 	description: string
-): Promise<void> {
-	await cli.post(`/issues/${internalId}/description`, description);
+): Promise<string[]> {
+	const h = analyzeAndFix(description);
+	await cli.post(`/issues/${internalId}/description`, h.fixed);
+	return h.notices;
 }
 
 export interface TransitionResult {

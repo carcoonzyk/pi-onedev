@@ -298,12 +298,18 @@ export default function register(api: ExtensionAPI): void {
 						if (!params.project || !params.title)
 							return "error: action=create requires project + title (或批量 issues:[{title}])";
 						const proj = await projectsOps.resolveProject(cli, params.project);
-						const id = await issuesOps.createIssue(cli, {
+						const created = await issuesOps.createIssue(cli, {
 							projectId: proj.id,
 							title: params.title,
 							description: params.description,
 						});
-						return JSON.stringify({ id, project: proj.path, title: params.title }, null, 2);
+						const out: Record<string, unknown> = {
+							id: created.id,
+							project: proj.path,
+							title: params.title,
+						};
+						if (created.hygiene) out.hygiene = created.hygiene;
+						return JSON.stringify(out, null, 2);
 					}
 					case "update": {
 						const cli = await makeClient(params.account);
@@ -327,15 +333,21 @@ export default function register(api: ExtensionAPI): void {
 							return "error: action=update requires title and/or description";
 						const wire = await issuesOps.resolveIssue(cli, params.ref, params.project);
 						const changed: string[] = [];
+						const hygieneLists: string[][] = [];
 						if (params.title !== undefined) {
-							await issuesOps.updateIssueTitle(cli, wire.id, params.title);
+							hygieneLists.push(await issuesOps.updateIssueTitle(cli, wire.id, params.title));
 							changed.push("title");
 						}
 						if (params.description !== undefined) {
-							await issuesOps.updateIssueDescription(cli, wire.id, params.description);
+							hygieneLists.push(
+								await issuesOps.updateIssueDescription(cli, wire.id, params.description)
+							);
 							changed.push("description");
 						}
-						return JSON.stringify({ number: wire.number, updated: changed }, null, 2);
+						const hygiene = hygieneLists.flat().filter((s) => s.length > 0);
+						const out: Record<string, unknown> = { number: wire.number, updated: changed };
+						if (hygiene.length > 0) out.hygiene = hygiene;
+						return JSON.stringify(out, null, 2);
 					}
 					case "close":
 					case "reopen": {
@@ -671,7 +683,7 @@ export default function register(api: ExtensionAPI): void {
 			blockingSpecIds: Type.Optional(
 				Type.Array(Type.Number(), {
 					description:
-						'link spec ids treated as "blocking" (checked symmetrically); omit to skip blocking filter',
+						'link spec ids treated as "blocking" (directional: only incoming edges block — an open SOURCE-side neighbor never blocks); omit to skip blocking filter',
 				})
 			),
 			limit: Type.Optional(Type.Number({ description: "max ready issues returned", default: 50 })),

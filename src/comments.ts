@@ -9,20 +9,27 @@ import { type OneDevClient, OneDevError } from "./client.js";
 import { translateError } from "./errors.js";
 import { type CommentBrief, briefComment } from "./format.js";
 import { resolveIssue } from "./issues.js";
+import { analyzeAndFix, combineHygiene } from "./text-hygiene.js";
 
+/**
+ * Add a comment. Content passes through text-hygiene before the REST call:
+ * literal escapes auto-fixed (code spans untouched), mojibake only warned
+ * about. Notices ride back as `hygiene` (omitted when clean).
+ */
 export async function addComment(
 	cli: OneDevClient,
 	params: { ref: string; content: string; defaultProject?: string }
-): Promise<{ id: number; issue: number }> {
+): Promise<{ id: number; issue: number; hygiene?: string[] }> {
 	try {
 		const me = await cli.me();
 		const wire = await resolveIssue(cli, params.ref, params.defaultProject);
+		const h = analyzeAndFix(params.content);
 		const created = await cli.post("/issue-comments", {
 			issueId: wire.id,
 			userId: me.id,
-			content: params.content,
+			content: h.fixed,
 		});
-		return { id: Number(created), issue: wire.number };
+		return { id: Number(created), issue: wire.number, hygiene: combineHygiene(h.notices) };
 	} catch (err) {
 		throw new OneDevError(translateError(err), (err as { status?: number })?.status);
 	}
@@ -37,6 +44,7 @@ export interface BatchCommentResult {
 	ref: string;
 	id?: number;
 	issue?: number;
+	hygiene?: string[];
 	error?: string;
 }
 export async function addCommentsBatch(
@@ -48,7 +56,7 @@ export async function addCommentsBatch(
 	for (const it of inputs) {
 		try {
 			const r = await addComment(cli, { ref: it.ref, content: it.content, defaultProject });
-			results.push({ ok: true, ref: it.ref, id: r.id, issue: r.issue });
+			results.push({ ok: true, ref: it.ref, id: r.id, issue: r.issue, hygiene: r.hygiene });
 		} catch (err) {
 			results.push({ ok: false, ref: it.ref, error: translateError(err) });
 		}
