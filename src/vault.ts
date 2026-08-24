@@ -13,7 +13,7 @@ import type { ResolvedAccount } from "./types.js";
 
 export type VaultFetcher = (key: string) => Promise<string>;
 
-export function defaultVaultFetcher(): VaultFetcher {
+function defaultVaultFetcher(): VaultFetcher {
 	const bin = process.env.PI_VAULT_BIN ?? "pi-vault-rust";
 	return (key) =>
 		new Promise((resolve, reject) => {

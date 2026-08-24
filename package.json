@@ -1,39 +1,37 @@
 {
 	"name": "pi-onedev",
 	"version": "0.1.0",
-	"description": "A Pi Coding Agent extension",
+	"description": "OneDev integration for the Pi coding agent (v1)",
 	"license": "MIT",
-	"repository": {
-		"type": "git",
-		"url": "git+https://github.com/kylebrodeur/pi-tools.git"
-	},
-	"bugs": {
-		"url": "https://github.com/kylebrodeur/pi-tools/issues"
-	},
-	"homepage": "https://github.com/kylebrodeur/pi-tools#readme",
+	"type": "module",
 	"engines": {
-		"node": ">=22.0.0"
+		"node": ">=22"
 	},
 	"keywords": ["pi-package", "pi-extension"],
-	"type": "module",
+	"repository": {
+		"type": "git",
+		"url": "git+https://www.onedev.test/pi-onedev.git"
+	},
+	"homepage": "https://www.onedev.test/pi-onedev",
+	"bugs": {
+		"url": "https://www.onedev.test/pi-onedev/issues"
+	},
 	"main": "./dist/index.js",
 	"exports": {
-		".": {
-			"import": "./dist/index.js",
-			"require": "./dist/index.js",
-			"types": "./dist/index.d.ts"
-		}
+		".": "./dist/index.js"
 	},
-	"files": ["dist", "README.md", "CHANGELOG.md"],
+	"files": ["dist", "README.md", "CHANGELOG.md", "LICENSE"],
 	"pi": {
-		"extensions": ["./dist"]
+		"extensions": ["./dist"],
+		"skills": ["./skills"]
 	},
 	"scripts": {
-		"prepare": "husky",
-		"check": "biome check --write . && tsc --noEmit",
 		"build": "tsc",
-		"dev": "tsc --watch",
-		"test": "node --test tests/*.test.mjs"
+		"check": "biome check . && tsc --noEmit && node scripts/check-md-links.mjs",
+		"test": "vitest run",
+		"check:deep": "knip && dpdm \"src/**/*.ts\" --circular --exit-code circular:1",
+		"gate": "npm run build && npm run check && npm run test && npm run check:deep",
+		"prepare": "husky"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": ">=0.78.1 <1.0.0"
@@ -41,9 +39,12 @@
 	"devDependencies": {
 		"@biomejs/biome": "^1.9.0",
 		"@earendil-works/pi-coding-agent": "^0.79.0",
-		"typebox": "^1.1.0",
 		"@types/node": "^22.0.0",
+		"dpdm": "^3.14.0",
 		"husky": "^9.0.0",
-		"typescript": "^5.7.0"
+		"knip": "^6.0.0",
+		"typebox": "^1.1.0",
+		"typescript": "^5.7.0",
+		"vitest": "^3.0.0"
 	}
 }

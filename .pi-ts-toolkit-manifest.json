@@ -1,0 +1,86 @@
+{
+	"toolkit": "pi-ts-toolkit",
+	"version": "0.1.0",
+	"installedAt": "2026-08-24T03:02:08.419Z",
+	"operation": "retrofit",
+	"name": "pi-onedev",
+	"flavors": [],
+	"files": [
+		{
+			"path": ".github/workflows/ci.yml",
+			"hash": "3abf030233922efaa2f05d38b88239a0b28df8316181b9120baed509e7daa79e"
+		},
+		{
+			"path": ".github/workflows/release.yml",
+			"hash": "5acf04c592f9e5b78479c08a3028989b5005486039619d29879a17c25fcdb992"
+		},
+		{
+			"path": ".gitignore",
+			"hash": "0361beedf841fa9f8f65dd824f1d5d2a6e9cf352ca10bdb24dc3c82ef75d26e8"
+		},
+		{
+			"path": ".husky/pre-commit",
+			"hash": "29b1a09197a367e18a392d0d06560d44e28faf7898a5591ee960a41bfd8798d8"
+		},
+		{
+			"path": "biome.json",
+			"hash": "5dcb8f23c6effc462e54b34b42561e48de80dec9280a460a5656bc5503785850"
+		},
+		{
+			"path": "CHANGELOG.md",
+			"hash": "ccd7184a2444a1c96e9bd5ea3078508854dcb8d96b4805c394fa06de5ca011c2"
+		},
+		{
+			"path": "docs/agents/onedev.md",
+			"hash": "448874d6fc3e172bbcf758f9f6f4e980ef3fd96ec665c34718707f5fd852e096"
+		},
+		{
+			"path": "knip.json",
+			"hash": "f2d43cf898d4c8ec927a2de2e46d12ff83a0e8082f313653cb06827584141bc0"
+		},
+		{
+			"path": "LICENSE",
+			"hash": "abbbe50acf99bba00e78e28af496526ad746e3ee520132521e08ff1d6783b9c3"
+		},
+		{
+			"path": "package.json",
+			"hash": "f93f4a1ed9a00fbd4441d8eb3af63858f43794b75e2c067ead49fe220b7a5411"
+		},
+		{
+			"path": "README.md",
+			"hash": "5fb149013a8f7b6a7ae06ded4f7553888596780e77de93619805da7640ded537"
+		},
+		{
+			"path": "RETROFIT.md",
+			"hash": "8fc91c3932116fb66a7cc0da68b92668bbe759872e36e0513ebbc13ae88d7dd6"
+		},
+		{
+			"path": "scripts/check-md-links.mjs",
+			"hash": "e314ba18a938b7c47adc37703f999c71b2a226a95decae602f6d6d795882338a"
+		},
+		{
+			"path": "skills/onedev/references/architecture.md",
+			"hash": "ba919af1ca76bc9d9ebb6d0b95f32a8d4eccd4058fab555786c968aae45cf7cb"
+		},
+		{
+			"path": "skills/onedev/SKILL.md",
+			"hash": "a8e88b072fd9924d505d4f937c0c07c60107c607ec0c72523cc3243cd0565635"
+		},
+		{
+			"path": "src/index.ts",
+			"hash": "3aaa4cf7a3c1b9917784a66105732486d14e4d0ff9985b2279f819cf88f3736a"
+		},
+		{
+			"path": "test/smoke.test.ts",
+			"hash": "6b8eb7631adde9f772ade5f20a06c322332ead1acba6693a2b1134386ff108f2"
+		},
+		{
+			"path": "test/toolkit-guard.test.ts",
+			"hash": "ca39dc268bf808891b3fbae37186e22a7e59efec0b02cf63e0865b808e853e1f"
+		},
+		{
+			"path": "tsconfig.json",
+			"hash": "a22c685b5407cf35333627b46da19c2254407c58641ef38f1ebbe93fa497cc34"
+		}
+	]
+}

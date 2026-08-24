@@ -7,21 +7,23 @@
  *   GET  /~api/issues/{id}/changes     (conflict provenance)
  * Runs against built dist/ (`npm run build` first).
  */
-import assert from "node:assert/strict";
 import http from "node:http";
-import test from "node:test";
+import { describe, expect, it } from "vitest";
 
 const { OneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
 const { claimIssue } = await import(new URL("../dist/assignees.js", import.meta.url).pathname);
 
-/**
- * Build a mock OneDev server. `state` is shared and mutable:
- * { assignees: string[]|null, flipOnPost: string[]|null }
- */
-function makeMock(state) {
+interface MockState {
+	assignees: string[] | null;
+	flipOnPost?: string[];
+	lastAssigneeChanger?: string;
+}
+
+/** Build a mock OneDev server. `state` is shared and mutable. */
+function makeMock(state: MockState): Promise<{ server: http.Server }> {
 	const server = http.createServer((req, res) => {
-		const url = new URL(req.url, "http://mock");
-		const reply = (code, body) => {
+		const url = new URL(req.url ?? "/", "http://mock");
+		const reply = (code: number, body: unknown) => {
 			res.writeHead(code, { "content-type": "application/json" });
 			res.end(JSON.stringify(body));
 		};
@@ -58,7 +60,7 @@ function makeMock(state) {
 					body += c;
 				});
 				req.on("end", () => {
-					const parsed = JSON.parse(body || "{}");
+					const parsed = JSON.parse(body || "{}") as { Assignees?: string[] | null };
 					if ("Assignees" in parsed) {
 						if (state.flipOnPost) {
 							// simulate a racing actor winning between our check and readback
@@ -89,13 +91,17 @@ function makeMock(state) {
 	return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server })));
 }
 
-async function withMock(state, fn) {
+async function withMock<T>(
+	state: MockState,
+	fn: (cli: InstanceType<typeof OneDevClient>) => Promise<T>
+): Promise<T> {
 	const { server } = await makeMock(state);
 	try {
-		const port = server.address().port;
+		const address = server.address();
+		if (address === null || typeof address === "string") throw new Error("mock server not ready");
 		const cli = new OneDevClient({
 			name: "tester",
-			server: `http://127.0.0.1:${port}`,
+			server: `http://127.0.0.1:${address.port}`,
 			token: "mock-token-abcdef123456",
 		});
 		return await fn(cli);
@@ -104,44 +110,46 @@ async function withMock(state, fn) {
 	}
 }
 
-test("claim succeeds on an unassigned issue (set + verified readback)", async () => {
-	const result = await withMock({ assignees: null }, (cli) => claimIssue(cli, { ref: "proj#1" }));
-	assert.equal(result.claimed, true);
-	assert.equal(result.reason, "assigned");
-	assert.equal(result.user, "alice");
-});
+describe("claimIssue anti-race path", () => {
+	it("succeeds on an unassigned issue (set + verified readback)", async () => {
+		const result = await withMock({ assignees: null }, (cli) => claimIssue(cli, { ref: "proj#1" }));
+		expect(result.claimed).toBe(true);
+		expect(result.reason).toBe("assigned");
+		expect(result.user).toBe("alice");
+	});
 
-test("claim is idempotent when already assigned to yourself", async () => {
-	const result = await withMock({ assignees: ["alice"] }, (cli) =>
-		claimIssue(cli, { ref: "proj#1" })
-	);
-	assert.equal(result.claimed, true);
-	assert.equal(result.reason, "already-yours");
-});
+	it("is idempotent when already assigned to yourself", async () => {
+		const result = await withMock({ assignees: ["alice"] }, (cli) =>
+			claimIssue(cli, { ref: "proj#1" })
+		);
+		expect(result.claimed).toBe(true);
+		expect(result.reason).toBe("already-yours");
+	});
 
-test("claim reports conflict (holder + since) when someone else holds it", async () => {
-	const result = await withMock({ assignees: ["bob"], lastAssigneeChanger: "bob" }, (cli) =>
-		claimIssue(cli, { ref: "proj#1" })
-	);
-	assert.equal(result.claimed, false);
-	assert.equal(result.reason, "conflict");
-	assert.equal(result.conflict.holder, "bob");
-	assert.equal(result.conflict.since, "2026-08-22T09:30:00Z");
-});
+	it("reports conflict (holder + since) when someone else holds it", async () => {
+		const result = await withMock({ assignees: ["bob"], lastAssigneeChanger: "bob" }, (cli) =>
+			claimIssue(cli, { ref: "proj#1" })
+		);
+		expect(result.claimed).toBe(false);
+		expect(result.reason).toBe("conflict");
+		expect(result.conflict.holder).toBe("bob");
+		expect(result.conflict.since).toBe("2026-08-22T09:30:00Z");
+	});
 
-test("claim detects the race lost between check and verify (readback mismatch)", async () => {
-	const result = await withMock({ assignees: null, flipOnPost: ["carol"] }, (cli) =>
-		claimIssue(cli, { ref: "proj#1" })
-	);
-	assert.equal(result.claimed, false);
-	assert.equal(result.reason, "conflict");
-	assert.match(result.conflict.holder, /carol/);
-});
+	it("detects the race lost between check and verify (readback mismatch)", async () => {
+		const result = await withMock({ assignees: null, flipOnPost: ["carol"] }, (cli) =>
+			claimIssue(cli, { ref: "proj#1" })
+		);
+		expect(result.claimed).toBe(false);
+		expect(result.reason).toBe("conflict");
+		expect(String(result.conflict.holder)).toMatch(/carol/);
+	});
 
-test("claim supports an explicit user override", async () => {
-	const result = await withMock({ assignees: null }, (cli) =>
-		claimIssue(cli, { ref: "proj#1", user: "dave" })
-	);
-	assert.equal(result.claimed, true);
-	assert.equal(result.user, "dave");
+	it("supports an explicit user override", async () => {
+		const result = await withMock({ assignees: null }, (cli) =>
+			claimIssue(cli, { ref: "proj#1", user: "dave" })
+		);
+		expect(result.claimed).toBe(true);
+		expect(result.user).toBe("dave");
+	});
 });

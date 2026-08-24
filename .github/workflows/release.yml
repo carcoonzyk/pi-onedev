@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write # required for --provenance
+      id-token: write # --provenance 需要
 
     steps:
       - uses: actions/checkout@v4
@@ -22,9 +22,18 @@ jobs:
 
       - run: npm ci
 
-      - run: npm run check
+      # 双闸第一道：tag 与 package.json 版本不一致立即失败（fail fast）
+      - name: Verify tag matches package.json version
+        run: |
+          PKG_VERSION="v$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "$PKG_VERSION" ]; then
+            echo "::error::tag $GITHUB_REF_NAME != package.json version $PKG_VERSION"
+            echo "::error::对齐 tag 与版本号后重新打 tag"
+            exit 1
+          fi
 
-      - run: npm run build
+      # 双闸第二道：与本地/CI 完全同源的全量门禁（build→check→test→check:deep）
+      - run: npm run gate
 
       - run: npm publish --provenance --access public
         env:

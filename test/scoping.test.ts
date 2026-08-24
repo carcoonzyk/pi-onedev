@@ -16,16 +16,22 @@
  *   - onedev_ready checks scoped open issues only
  * Runs against built dist/ (`npm run build` first).
  */
-import assert from "node:assert/strict";
 import http from "node:http";
-import test from "node:test";
+import { describe, expect, it } from "vitest";
 
 const { OneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
 const { listIssues } = await import(new URL("../dist/issues.js", import.meta.url).pathname);
 const { readyIssues } = await import(new URL("../dist/ready.js", import.meta.url).pathname);
 
+interface MockState {
+	queries: string[];
+	rawUrls: string[];
+	nameStyleQueries: number;
+	malformedProjectQueries: number;
+}
+
 const PATH_R2 = "trial-import-issue2-r2/carcoonzyk/pi-inject";
-const PROJECTS = [
+const PROJECTS: { id: number; path: string }[] = [
 	{ id: 9, path: PATH_R2 },
 	{ id: 1, path: "pi-onedev-smoke" },
 ];
@@ -42,7 +48,7 @@ const ISSUES = [
 ];
 
 /** Emulate ProjectCriteria.matchPath: full-path match with `*`/`**` wildcards. */
-function matchPath(pattern, path) {
+function matchPath(pattern: string, path: string): boolean {
 	const re = new RegExp(
 		`^${pattern
 			.replace(/[.+?^${}()|[\]\\]/g, "\\$&")
@@ -53,11 +59,11 @@ function matchPath(pattern, path) {
 	return re.test(path);
 }
 
-function makeMock(state) {
+function makeMock(state: MockState): Promise<{ server: http.Server }> {
 	const server = http.createServer((req, res) => {
-		const url = new URL(req.url, "http://mock");
-		state.rawUrls.push(req.url);
-		const reply = (code, body) => {
+		const url = new URL(req.url ?? "/", "http://mock");
+		state.rawUrls.push(req.url ?? "");
+		const reply = (code: number, body: unknown) => {
 			res.writeHead(code, { "content-type": "application/json" });
 			res.end(JSON.stringify(body));
 		};
@@ -106,14 +112,22 @@ function makeMock(state) {
 	return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server })));
 }
 
-async function withMock(fn) {
-	const state = { queries: [], rawUrls: [], nameStyleQueries: 0, malformedProjectQueries: 0 };
+async function withMock<T>(
+	fn: (cli: InstanceType<typeof OneDevClient>, state: MockState) => Promise<T>
+): Promise<T> {
+	const state: MockState = {
+		queries: [],
+		rawUrls: [],
+		nameStyleQueries: 0,
+		malformedProjectQueries: 0,
+	};
 	const { server } = await makeMock(state);
 	try {
-		const port = server.address().port;
+		const address = server.address();
+		if (address === null || typeof address === "string") throw new Error("mock server not ready");
 		const cli = new OneDevClient({
 			name: "tester",
-			server: `http://127.0.0.1:${port}`,
+			server: `http://127.0.0.1:${address.port}`,
 			token: "mock-token-abcdef123456",
 		});
 		return await fn(cli, state);
@@ -122,68 +136,61 @@ async function withMock(fn) {
 	}
 }
 
-test("listIssues scopes by full-path Project criterion, %2F-encoded on the wire", async () => {
-	await withMock(async (cli, state) => {
-		const rows = await listIssues(cli, { project: PATH_R2, limit: 50 });
-		assert.deepEqual(
-			rows.map((i) => i.id),
-			[101, 102, 103, 104]
-		);
-		assert.equal(state.queries.length, 1);
-		assert.match(state.queries[0], /"Project" is "trial-import-issue2-r2\/carcoonzyk\/pi-inject"/);
-		// the slash inside the path value must be %2F in the raw request target
-		assert.ok(
-			state.rawUrls.every((u) => !/query=[^&]*pi-inject/.test(u) || u.includes("%2F")),
-			`slashes not %2F-encoded: ${state.rawUrls.join(" | ")}`
-		);
+describe("listIssues scoping via Project criterion", () => {
+	it("scopes by full-path Project criterion, %2F-encoded on the wire", async () => {
+		await withMock(async (cli, state) => {
+			const rows = await listIssues(cli, { project: PATH_R2, limit: 50 });
+			expect(rows.map((i) => i.id)).toEqual([101, 102, 103, 104]);
+			expect(state.queries.length).toBe(1);
+			expect(state.queries[0]).toMatch(
+				/"Project" is "trial-import-issue2-r2\/carcoonzyk\/pi-inject"/
+			);
+			// the slash inside the path value must be %2F in the raw request target
+			expect(state.rawUrls.every((u) => !/query=[^&]*pi-inject/.test(u) || u.includes("%2F"))).toBe(
+				true
+			);
+		});
+	});
+
+	it("project NAME alone never matches (OneDev full-path semantics)", async () => {
+		await withMock(async (cli, state) => {
+			const rows = await listIssues(cli, { project: "pi-inject", limit: 50 });
+			expect(rows.length, "bare name must return empty, like live OneDev").toBe(0);
+			expect(state.nameStyleQueries).toBe(1);
+		});
+	});
+
+	it("combines state filter with project scope", async () => {
+		await withMock(async (cli) => {
+			const open = await listIssues(cli, { project: PATH_R2, state: "Open", limit: 50 });
+			expect(open.map((i) => i.id)).toEqual([101, 102, 103]);
+		});
+	});
+
+	it("offset/limit page the scoped result server-side", async () => {
+		await withMock(async (cli, state) => {
+			const page2 = await listIssues(cli, { project: PATH_R2, offset: 2, limit: 2 });
+			expect(page2.map((i) => i.id)).toEqual([103, 104]);
+			const lastUrl = state.rawUrls.at(-1) ?? "";
+			expect(lastUrl).toMatch(/offset=2/);
+		});
 	});
 });
 
-test("project NAME alone never matches (OneDev full-path semantics)", async () => {
-	await withMock(async (cli, state) => {
-		const rows = await listIssues(cli, { project: "pi-inject", limit: 50 });
-		assert.equal(rows.length, 0, "bare name must return empty, like live OneDev");
-		assert.equal(state.nameStyleQueries, 1);
+describe("readyIssues / resolveIssue", () => {
+	it("readyIssues checks only scoped open issues and skips assigned ones", async () => {
+		await withMock(async (cli) => {
+			const r = await readyIssues(cli, { project: PATH_R2 });
+			expect(r.checked).toBe(3);
+			expect(r.issues.map((i) => i.number)).toEqual([1, 3]);
+		});
 	});
-});
 
-test("listIssues combines state filter with project scope", async () => {
-	await withMock(async (cli) => {
-		const open = await listIssues(cli, { project: PATH_R2, state: "Open", limit: 50 });
-		assert.deepEqual(
-			open.map((i) => i.id),
-			[101, 102, 103]
-		);
-	});
-});
-
-test("offset/limit page the scoped result server-side", async () => {
-	await withMock(async (cli, state) => {
-		const page2 = await listIssues(cli, { project: PATH_R2, offset: 2, limit: 2 });
-		assert.deepEqual(
-			page2.map((i) => i.id),
-			[103, 104]
-		);
-		const lastUrl = state.rawUrls.at(-1);
-		assert.match(lastUrl, /offset=2/, "offset travels to the server");
-	});
-});
-
-test("readyIssues checks only scoped open issues and skips assigned ones", async () => {
-	await withMock(async (cli) => {
-		const r = await readyIssues(cli, { project: PATH_R2 });
-		assert.equal(r.checked, 3);
-		assert.deepEqual(
-			r.issues.map((i) => i.number),
-			[1, 3]
-		);
-	});
-});
-
-test("resolveIssue resolves projectPath#number through the Project criterion", async () => {
-	const { resolveIssue } = await import(new URL("../dist/issues.js", import.meta.url).pathname);
-	await withMock(async (cli) => {
-		const wire = await resolveIssue(cli, `${PATH_R2}#2`);
-		assert.equal(wire.id, 102);
+	it("resolveIssue resolves projectPath#number through the Project criterion", async () => {
+		const { resolveIssue } = await import(new URL("../dist/issues.js", import.meta.url).pathname);
+		await withMock(async (cli) => {
+			const wire = await resolveIssue(cli, `${PATH_R2}#2`);
+			expect(wire.id).toBe(102);
+		});
 	});
 });

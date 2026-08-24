@@ -67,7 +67,7 @@ export interface Project {
 	codeManagement?: boolean;
 }
 
-export interface IssueLastActivity {
+interface IssueLastActivity {
 	date?: string;
 	description?: string;
 	userId?: number;
@@ -90,7 +90,7 @@ export interface Issue {
 
 export type IssueFields = Record<string, SerializableValue | null>;
 
-export type SerializableValue = string | number | boolean | SerializableValue[];
+type SerializableValue = string | number | boolean | SerializableValue[];
 
 export interface IssueComment {
 	id: number;
