@@ -187,7 +187,10 @@ describe("#5 unified single-op brief", () => {
 
 	it("closeIssue: oneLiner [ref ✅ Open->Closed] + brief.state=Closed", async () => {
 		await withMock(async (cli, base) => {
-			const r = (await issuesOps.closeIssue(cli, "demo/proj#3", "done")) as Record<string, unknown>;
+			// vNext D.2: batch signature — the success element keeps the #5 brief shape.
+			const batch = await issuesOps.closeIssue(cli, ["demo/proj#3"], { comment: "done" });
+			expect(batch.succeeded).toBe(1);
+			const r = batch.results[0] as Record<string, unknown>;
 			expect(r.fromState).toBe("Open"); // legacy
 			expect(r.toState).toBe("Closed"); // legacy
 			expect(r.number).toBe(3); // legacy

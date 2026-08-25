@@ -19,9 +19,12 @@
  */
 
 import { type OneDevClient, OneDevError } from "./client.js";
+import type { ErrorCode } from "./client.js";
+import { DEFAULT_CLOSED_STATES, DEFAULT_REOPEN_STATE } from "./config.js";
 import {
 	bareRefAmbiguousText,
 	batchItemError,
+	classifyErrorCode,
 	issueNotInProjectText,
 	suspectedInternalIdText,
 	translateError,
@@ -466,7 +469,8 @@ export interface BatchUpdateResult extends Partial<OpBrief> {
 export async function updateIssuesBatch(
 	cli: OneDevClient,
 	inputs: BatchUpdateInput[],
-	defaultProject?: string
+	defaultProject?: string,
+	opts: { descriptionMode?: "replace" | "append" } = {}
 ): Promise<{ total: number; succeeded: number; failed: number; results: BatchUpdateResult[] }> {
 	const results: BatchUpdateResult[] = [];
 	for (const it of inputs) {
@@ -479,7 +483,13 @@ export async function updateIssuesBatch(
 				changed.push("title");
 			}
 			if (it.description !== undefined) {
-				hygieneLists.push(await updateIssueDescription(cli, wire.id, it.description));
+				const payload = await resolveDescriptionPayload(
+					cli,
+					wire.id,
+					it.description,
+					opts.descriptionMode
+				);
+				hygieneLists.push(await updateIssueDescription(cli, wire.id, payload));
 				changed.push("description");
 			}
 			if (changed.length === 0) throw new Error("batch update 项需提供 title 和/或 description");
@@ -536,9 +546,37 @@ export async function updateIssueDescription(
 	return h.notices;
 }
 
+/**
+ * vNext D.4: description payload resolution for descriptionMode.
+ * - "replace" (default): write the new description verbatim.
+ * - "append": GET the CURRENTLY STORED description first and concatenate the
+ *   new text after it (separated by a blank line).
+ *
+ * NOT ATOMIC: this is read-modify-write. A concurrent edit between the read
+ * here and the POST below is silently lost — prefer replace when racing
+ * writers are possible.
+ */
+async function resolveDescriptionPayload(
+	cli: OneDevClient,
+	internalId: number,
+	description: string,
+	mode?: "replace" | "append"
+): Promise<string> {
+	if (mode !== "append") return description;
+	const fresh = await cli.get<Issue>(`/issues/${internalId}`);
+	const current = typeof fresh.description === "string" ? fresh.description : "";
+	return current.length > 0 ? `${current}\n\n${description}` : description;
+}
+
 export interface UpdateIssueInput {
 	title?: string;
 	description?: string;
+	/**
+	 * vNext D.4: "replace" (default) writes description verbatim; "append"
+	 * concatenates after the CURRENT stored description (GET-modify-write).
+	 * NOT atomic — see resolveDescriptionPayload.
+	 */
+	descriptionMode?: "replace" | "append";
 }
 
 /**
@@ -561,7 +599,13 @@ export async function updateIssue(
 			changed.push("title");
 		}
 		if (input.description !== undefined) {
-			hygieneLists.push(await updateIssueDescription(cli, wire.id, input.description));
+			const payload = await resolveDescriptionPayload(
+				cli,
+				wire.id,
+				input.description,
+				input.descriptionMode
+			);
+			hygieneLists.push(await updateIssueDescription(cli, wire.id, payload));
 			changed.push("description");
 		}
 		if (changed.length === 0) throw new Error("update 需提供 title 和/或 description");
@@ -604,18 +648,37 @@ function sameState(a?: string | null, b?: string | null): boolean {
 }
 
 /**
- * R3 补验 B: close/reopen targets are the STOCK state names ("Closed"/"Open",
- * GlobalIssueSetting.java ~L193-210 StateSpec defaults) — but states are fully
- * customizable per project/instance (Project.getManualSpec validates the name
- * against hierarchy TransitionSpecs; IssueResource.transitState answers HTTP
- * 406 "No applicable manual transition spec found" otherwise). OneDev exposes
- * NO non-admin endpoint to LIST a project's state names (the only one,
- * SettingResource GET /settings/issue, requires administrator), so dynamic
- * resolution is impossible without over-engineering: keep the stock names and
- * make the failure text say so.
+ * Stock issue state names (GlobalIssueSetting.java StateSpec defaults;
+ * Open/Closed live-verified in pi-onedev#7, Released/Discarded per upstream
+ * defaults — wayfinder vNext decision). Instances may customize freely: these
+ * are HINT CANDIDATES only, never implicit transition targets (config drives
+ * targets via closedStates/reopenState).
  */
-const CUSTOM_STATE_HINT =
-	"提示：close/reopen 目标态按 stock 工作流为 Closed/Open；实例可能自定义状态名（OneDev REST 无非 admin 的状态名查询端点：SettingResource GET /settings/issue 需管理员权限），请在实例 UI 确认实际状态名。";
+export const STOCK_ISSUE_STATES = ["Open", "Closed", "Released", "Discarded"] as const;
+
+/** Dedupe candidate state names (case-insensitive), stock names first, order-stable (vNext D.5). */
+export function stateCandidateNames(extra: readonly string[] = []): string[] {
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const s of [...STOCK_ISSUE_STATES, ...extra]) {
+		if (typeof s !== "string" || s.trim().length === 0) continue;
+		const key = s.trim().toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out.push(s.trim());
+	}
+	return out;
+}
+
+/**
+ * vNext D.5: custom-state rejection hint upgraded to list the candidate state
+ * names (stock 四态 + config closedStates/reopenState) so agents can retry with
+ * a valid target without admin access to the instance UI.
+ */
+export function customStateHintText(candidates: readonly string[]): string {
+	const names = candidates.length > 0 ? candidates.join("、") : "<未知>";
+	return `提示：close/reopen 目标态按 stock 工作流为 Closed/Open；实例可能自定义状态名（OneDev REST 无非 admin 的状态名查询端点：SettingResource GET /settings/issue 需管理员权限）。候选状态名（stock 四态 + 配置 closedStates/reopenState）：${names}`;
+}
 
 function isCustomStateRejection(err: unknown): boolean {
 	const msg = err instanceof Error ? err.message : String(err);
@@ -627,7 +690,8 @@ export async function transitionIssue(
 	ref: string,
 	toState: string,
 	comment?: string,
-	defaultProject?: string
+	defaultProject?: string,
+	stateCandidates?: readonly string[]
 ): Promise<TransitionResult> {
 	const wire = await resolveIssue(cli, ref, defaultProject);
 	// #6 idempotent no-op: target state already current -> skip the POST entirely.
@@ -659,12 +723,13 @@ export async function transitionIssue(
 		});
 	} catch (err) {
 		if (isCustomStateRejection(err)) {
+			const status = err instanceof OneDevError ? err.status : undefined;
+			const candidates = stateCandidateNames(stateCandidates);
 			const msg = err instanceof Error ? err.message : String(err);
-			throw new OneDevError(
-				`${msg} ${CUSTOM_STATE_HINT}`,
-				(err as { status?: number }).status,
-				true
-			);
+			throw new OneDevError(`${msg} ${customStateHintText(candidates)}`, status, true, {
+				code: "STATE_TRANSITION",
+				hint: `目标态「${toState}」被服务端拒绝(406)：不是本实例的有效状态名。候选状态名：${candidates.join("、")}`,
+			});
 		}
 		throw err;
 	}
@@ -685,20 +750,99 @@ export async function transitionIssue(
 	};
 }
 
-export function closeIssue(
-	cli: OneDevClient,
-	ref: string,
-	comment?: string,
-	defaultProject?: string
-): Promise<TransitionResult> {
-	return transitionIssue(cli, ref, "Closed", comment, defaultProject);
+export interface CloseOptions {
+	/** Transition comment delivered on real transitions (not on idempotent no-ops). */
+	comment?: string;
+	defaultProject?: string;
+	/** vNext C: terminal states from config; target = closedStates[0]. Default ["Closed"]. */
+	closedStates?: string[];
+	/** Full candidate list for the 406 hint; derived from closedStates when omitted. */
+	stateCandidates?: readonly string[];
 }
 
+/** vNext D.2: failure element of the close aggregate — {ref, code?, message} 傻瓜化. */
+export interface BatchTransitionFailure {
+	ref: string;
+	/** Stable machine-readable classification (parity with the tool error envelope). */
+	code?: ErrorCode;
+	message: string;
+}
+
+export type CloseBatchResultItem = TransitionResult | BatchTransitionFailure;
+
+export interface CloseBatchResult {
+	total: number;
+	succeeded: number;
+	failed: number;
+	results: CloseBatchResultItem[];
+}
+
+/** Type guard distinguishing failure elements inside close results[]. */
+export function isBatchTransitionFailure(r: CloseBatchResultItem): r is BatchTransitionFailure {
+	return typeof (r as BatchTransitionFailure).message === "string";
+}
+
+/**
+ * vNext D.2: close is BATCH and BREAKING — refs:string[] in, foolproof
+ * aggregate {total,succeeded,failed,results} out. Success elements are the
+ * standard op briefs (TransitionResult incl. noop:true idempotent hits, which
+ * count as succeeded); failure elements are {ref, code?, message}. A partial
+ * failure NEVER aborts the remaining refs.
+ */
+export async function closeIssue(
+	cli: OneDevClient,
+	refs: string[],
+	opts: CloseOptions = {}
+): Promise<CloseBatchResult> {
+	if (!Array.isArray(refs) || refs.length === 0)
+		throw new OneDevError(
+			'close 需要 refs:string[]（批量破坏式签名）；单个引用也请传 refs:["path#number"]'
+		);
+	const closedStates = opts.closedStates?.length ? opts.closedStates : DEFAULT_CLOSED_STATES;
+	const targetState = closedStates[0];
+	const candidates = opts.stateCandidates ?? stateCandidateNames(closedStates);
+	const results: CloseBatchResultItem[] = [];
+	for (const ref of refs) {
+		try {
+			results.push(
+				await transitionIssue(cli, ref, targetState, opts.comment, opts.defaultProject, candidates)
+			);
+		} catch (err) {
+			results.push({ ref, code: classifyErrorCode(err), message: batchItemError(err) });
+		}
+	}
+	return {
+		total: refs.length,
+		succeeded: results.filter((r) => !isBatchTransitionFailure(r)).length,
+		failed: results.filter((r) => isBatchTransitionFailure(r)).length,
+		results,
+	};
+}
+
+export interface ReopenOptions {
+	/** vNext C: target state from config. Default "Open". */
+	reopenState?: string;
+	/** Full candidate list for the 406 hint. */
+	stateCandidates?: readonly string[];
+}
+
+/**
+ * vNext D.3: thin shell over transitionIssue targeting the configured
+ * reopenState（默认 "Open"）. Singular signature + idempotent noop kept.
+ */
 export function reopenIssue(
 	cli: OneDevClient,
 	ref: string,
 	comment?: string,
-	defaultProject?: string
+	defaultProject?: string,
+	opts: ReopenOptions = {}
 ): Promise<TransitionResult> {
-	return transitionIssue(cli, ref, "Open", comment, defaultProject);
+	return transitionIssue(
+		cli,
+		ref,
+		opts.reopenState ?? DEFAULT_REOPEN_STATE,
+		comment,
+		defaultProject,
+		opts.stateCandidates
+	);
 }

@@ -61,11 +61,12 @@ await onedev_links({action:"add", source:`infra#${m.number}`, target:`infra#${t1
 
 - **List / get projects**: `onedev_projects({action:"list"})`, `onedev_projects({action:"get", ref:"infra"})`
 - **Create project**: `onedev_projects({action:"create", name:"...", description:"..."})` — grant group `pi-agents` Code Writer auto.
-- **Issues**: `onedev_issues({action:"list", project:"infra", query:'"State" is "Open"'})`, `get/create/update/close/reopen`
+- **Issues**: `onedev_issues({action:"list", project:"infra", query:'"State" is "Open"'})`, `get/create/update/close/reopen`; update accepts optional `descriptionMode:"append"` to concatenate after the current description (GET-modify-write, not atomic)
+- **Close (batch, vNext)**: `onedev_issues({action:"close", refs:["infra#42","infra#43"], comment:"..."})` → `{total,succeeded,failed,results}`（成功项=op brief，失败项={ref,code,message}；部分失败不中断）。Transitions go through POST `/issues/{id}/state-transitions`; idempotent when already in target state (`noop:true`). Targets from config `closedStates`/`reopenState`; a 406 custom-state rejection lists candidate state names in the hint. Reopen stays singular: `onedev_issues({action:"reopen", ref:"infra#42"})`
 - **Comments**: `onedev_comments({action:"add", ref:"infra#42", content:"..."})`
 - **Assignees / claim**: `onedev_assignees({action:"claim", ref:"infra#42"})` — anti-race: check→set→verify
 - **Links**: `onedev_links({action:"add", source:"infra#1", target:"infra#2", specId:3})`, `list`, `remove`
-- **Ready (frontier)**: `onedev_ready({project:"infra", blockingSpecIds:[3]})` — open + unassigned + no open Blocks neighbor
+- **Ready (frontier)**: `onedev_ready({project:"infra", blockingSpecIds:[3]})` — non-terminal (closedStates) + unassigned + no open Blocks neighbor; vNext adds optional `titlePrefix` (`"Title" contains`), raw `query` passthrough, and per-call `closedStates` override
 - **Search**: `onedev_search({q:'"State" is "Open" and "Title" contains "fix"', project:"infra"})`
 
 ## Wayfinding operations
@@ -77,7 +78,7 @@ Used by `/wayfinder`. The **map** is an issue labelled `wayfinder:map`; **ticket
 - **Blocking**: `onedev_links({action:"add", source:blockerRef, target:blockedRef, specId:3})` — wayfinder:blocks N:N. Both directions block symmetrically; `onedev_ready` filters by `blockingSpecIds:[3]`.
 - **Frontier query**: `onedev_ready({project:"infra", blockingSpecIds:[3]})` — unblocked, unassigned open children of the map.
 - **Claim**: `onedev_assignees({action:"claim", ref:"infra#N"})`
-- **Resolve**: `onedev_comments({action:"add", ref:"...", content:"resolution"})` + `onedev_issues({action:"close", ref:"..."})` + append pointer to map Decisions-so-far.
+- **Resolve**: `onedev_comments({action:"add", ref:"...", content:"resolution"})` + `onedev_issues({action:"close", refs:["..."]})` + append pointer to map Decisions-so-far.
 
 ## Setup / verification
 

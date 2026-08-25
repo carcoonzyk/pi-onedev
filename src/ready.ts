@@ -1,24 +1,31 @@
 /**
  * onedev_ready: frontier composite query for wayfinder.
  *
- * ready = open AND no unclosed blocking dependencies AND unassigned.
+ * ready = not-in-any-terminal-state AND no unclosed blocking dependencies AND
+ * unassigned.
  *
  * Implementation over live-verified endpoints:
- * 1. page GET /issues with query `"Project" is "<full path>" and "State" is
- *    "Open"` (project value must be the full path — see issues.ts)
+ * 1. page GET /issues with query `"Project" is "<full path>"` + a `"State" is
+ *    not "<X>"` and-chain over closedStates (vNext E; default ["Closed"],
+ *    multi-terminal instance states configurable) + optional `"Title" contains
+ *    "<titlePrefix>"` + optional caller query passthrough — values escaped via
+ *    qv() (project value must be the full path — see issues.ts)
  * 2. per candidate: GET /issues/{id}/fields -> "Assignees" must be empty
  * 3. optional blocking filter: blockingSpecIds (OneDev link specs are
  *    instance-configured and NOT enumerable via REST, so the caller supplies
  *    them). Blocking is DIRECTIONAL: only INCOMING edges count — an issue is
  *    blocked when it is the TARGET of a link via those specs whose SOURCE
- *    issue is still Open. Being the SOURCE of such a link (this issue blocks
- *    others) never makes it not-ready.
+ *    issue is still open (NOT in any configured terminal state). Being the
+ *    SOURCE of such a link (this issue blocks others) never makes it not-ready.
  */
 
 import type { OneDevClient } from "./client.js";
-import { briefIssue } from "./format.js";
+import { briefIssue, qv } from "./format.js";
 import { listIssues } from "./issues.js";
 import type { IssueBrief, IssueLink } from "./types.js";
+
+/** vNext E fallback when the tool layer passes no config-derived list. */
+export const DEFAULT_READY_CLOSED_STATES = ["Closed"];
 
 export interface ReadyIssue extends IssueBrief {
 	blockedBy?: number[];
@@ -35,6 +42,25 @@ export interface ReadyResult {
 
 const MAX_SCAN = 500;
 
+/**
+ * vNext E: compose the non-Project part of the ready query.
+ * Per-terminal-state `"State" is not "<X>"` and-chain, then the optional title
+ * prefix filter, then any raw caller query verbatim (last, wins precedence on
+ * collision). All injected values pass through qv() escaping.
+ */
+export function buildReadyQuery(params: {
+	closedStates: readonly string[];
+	titlePrefix?: string;
+	query?: string;
+}): string {
+	const parts: string[] = [];
+	for (const cs of params.closedStates) parts.push(`"State" is not ${qv(cs)}`);
+	if (params.titlePrefix && params.titlePrefix.length > 0)
+		parts.push(`"Title" contains ${qv(params.titlePrefix)}`);
+	if (params.query && params.query.length > 0) parts.push(params.query);
+	return parts.join(" and ");
+}
+
 export async function readyIssues(
 	cli: OneDevClient,
 	params: {
@@ -42,12 +68,30 @@ export async function readyIssues(
 		blockingSpecIds?: number[];
 		limit?: number;
 		verbose?: boolean;
+		/** vNext E: terminal state names to EXCLUDE (tool layer injects from config). Default ["Closed"]. */
+		closedStates?: string[];
+		/** vNext E: optional `"Title" contains "…"` prefix filter. */
+		titlePrefix?: string;
+		/** vNext E: extra raw OneDev query criteria (and-appended last). */
+		query?: string;
 	}
 ): Promise<ReadyResult> {
 	const limit = Math.max(1, params.limit ?? 50);
 	const specIds = params.blockingSpecIds ?? null;
+	const closedStates = params.closedStates?.length
+		? params.closedStates
+		: DEFAULT_READY_CLOSED_STATES;
 
-	const open = await listIssues(cli, { project: params.project, state: "Open", limit: MAX_SCAN });
+	const readyQuery = buildReadyQuery({
+		closedStates,
+		titlePrefix: params.titlePrefix,
+		query: params.query,
+	});
+	const open = await listIssues(cli, {
+		project: params.project,
+		...(readyQuery.length > 0 ? { query: readyQuery } : {}),
+		limit: MAX_SCAN,
+	});
 
 	const issues: ReadyIssue[] = [];
 	let note: string | null = null;
@@ -64,7 +108,7 @@ export async function readyIssues(
 
 		let blockedBy: number[] | undefined;
 		if (specIds && specIds.length > 0) {
-			blockedBy = await findOpenBlockers(cli, wire.id, specIds);
+			blockedBy = await findOpenBlockers(cli, wire.id, specIds, closedStates);
 			if (blockedBy.length > 0) continue;
 		}
 
@@ -88,16 +132,20 @@ function normalizeAssigneeField(value: unknown): string[] {
 }
 
 /**
- * Return internal ids of OPEN issues that BLOCK `issueId` via any of specIds.
- * Incoming edges only: the issue must be link.targetId and the open neighbor
- * is link.sourceId. A source-side edge means this issue blocks someone else
- * and must never mark it not-ready (issue pi-onedev#2).
+ * Return internal ids of STILL-OPEN issues that BLOCK `issueId` via any of
+ * specIds. Incoming edges only: the issue must be link.targetId and the
+ * neighbor is link.sourceId. A source-side edge means this issue blocks
+ * someone else and must never mark it not-ready (issue pi-onedev#2).
+ * vNext E: "open" = neighbor state NOT in closedStates (case-insensitive), so
+ * custom terminal states stop blocking once configured.
  */
 async function findOpenBlockers(
 	cli: OneDevClient,
 	issueId: number,
-	specIds: number[]
+	specIds: number[],
+	closedStates: readonly string[]
 ): Promise<number[]> {
+	const closedSet = new Set(closedStates.map((s) => s.trim().toLowerCase()));
 	const links = await cli.get<IssueLink[]>(`/issues/${issueId}/links`);
 	if (!Array.isArray(links)) return [];
 
@@ -114,7 +162,8 @@ async function findOpenBlockers(
 	for (const id of neighborIds) {
 		try {
 			const other = await cli.get<{ id: number; state: string }>(`/issues/${id}`);
-			if (other.state === "Open") openBlockers.push(id);
+			// vNext E: multi-terminal — any non-closedStates state still blocks.
+			if (!closedSet.has(other.state.trim().toLowerCase())) openBlockers.push(id);
 		} catch {
 			// Neighbor unreadable (permissions/deleted) — treat as not blocking.
 		}

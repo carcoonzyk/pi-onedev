@@ -17,16 +17,86 @@
 
 import type { ResolvedAccount, User } from "./types.js";
 
+/**
+ * Stable machine-readable error classification (wayfinder vNext contract).
+ * Surfaced in every tool-layer error envelope so callers can branch without
+ * parsing Chinese prose:
+ * - AUTH / NOT_FOUND / VALIDATION / STATE_TRANSITION / CONFLICT / UPSTREAM map
+ *   from HTTP status (see errors.ts errorCodeFromStatus)
+ * - REF_AMBIGUOUS: bare/ambiguous issue ref cannot be uniquely located
+ * - WIRE_HYGIENE: request body rejected client-side (corruption guard, B)
+ * - UNKNOWN: everything else
+ */
+export type ErrorCode =
+	| "AUTH"
+	| "NOT_FOUND"
+	| "REF_AMBIGUOUS"
+	| "VALIDATION"
+	| "STATE_TRANSITION"
+	| "CONFLICT"
+	| "WIRE_HYGIENE"
+	| "UPSTREAM"
+	| "UNKNOWN";
+
 export class OneDevError extends Error {
 	readonly status: number | undefined;
 	/** R2 #14: true when `message` is already foolproof-translated — batch paths must not run translateError again. */
 	readonly translated: boolean;
+	/** vNext: machine-readable classification (optional; derived from status at envelope time when absent). */
+	readonly code?: ErrorCode;
+	/** vNext: actionable follow-up hint, surfaced alongside message in tool envelopes. */
+	readonly hint?: string;
 
-	constructor(message: string, status?: number, translated = false) {
+	constructor(
+		message: string,
+		status?: number,
+		translated = false,
+		opts?: { code?: ErrorCode; hint?: string }
+	) {
 		super(message);
 		this.name = "OneDevError";
 		this.status = status;
 		this.translated = translated;
+		this.code = opts?.code;
+		this.hint = opts?.hint;
+	}
+}
+
+/**
+ * Encode a request body for the wire.
+ *
+ * Scalar endpoints (POST /issues/{id}/title|/description) store the request
+ * body VERBATIM — JSON.stringify-ing a string would double-encode it (literal
+ * \\n sequences plus wrapping quotes corrupted stored markdown; wayfinder wf-G1).
+ * String bodies therefore go out as-is; object bodies are JSON-encoded.
+ */
+export function encodeRequestBody(body: unknown): string {
+	if (typeof body === "string") return body;
+	return JSON.stringify(body);
+}
+
+/**
+ * B (vNext): reject string bodies shaped like double-encoded JSON.
+ *
+ * The wf-G1 corruption incident stored literal `\n` sequences plus wrapping
+ * quotes on scalar endpoints. Text-hygiene fixes the common escape forms
+ * upstream; a body that STILL starts with a quote AND carries a literal
+ * backslash-n sequence downstream of that is treated as re-corrupted wire
+ * input and refused before it can reach the server.
+ */
+const DOUBLE_ENCODED_BODY_RE = /^\s*"/;
+
+function assertCleanStringBody(body: string): void {
+	if (DOUBLE_ENCODED_BODY_RE.test(body) && body.includes("\\n")) {
+		throw new OneDevError(
+			"blocked corrupted string body: double-encoded JSON shape detected",
+			undefined,
+			true,
+			{
+				code: "WIRE_HYGIENE",
+				hint: "字符串体疑似二次 JSON 编码（历史腐蚀形态），已拒发；请检查调用方是否重复序列化",
+			}
+		);
 	}
 }
 
@@ -117,13 +187,14 @@ export class OneDevClient {
 	}
 
 	async request(method: string, path: string, opts: RequestOptions = {}): Promise<unknown> {
+		if (typeof opts.body === "string") assertCleanStringBody(opts.body);
 		const requestUrl = this.url(path, opts.query);
 		let res: Response;
 		try {
 			res = await fetch(requestUrl, {
 				method,
 				headers: this.headers(opts.body !== undefined),
-				body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+				body: opts.body === undefined ? undefined : encodeRequestBody(opts.body),
 			});
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);

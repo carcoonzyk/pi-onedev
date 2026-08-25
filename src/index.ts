@@ -17,8 +17,9 @@ import * as assigneesOps from "./assignees.js";
 import * as buildsOps from "./builds.js";
 import { OneDevClient } from "./client.js";
 import * as commentsOps from "./comments.js";
-import { resolveAccount } from "./config.js";
+import { loadConfig, readStateConfig, resolveAccount } from "./config.js";
 import * as contextOps from "./context.js";
+import { errorEnvelope } from "./errors.js";
 import { briefIssue } from "./format.js";
 import * as issuesOps from "./issues.js";
 import * as iterationsOps from "./iterations.js";
@@ -59,14 +60,25 @@ async function makeClient(account: string | undefined): Promise<OneDevClient> {
 	return new OneDevClient(acc);
 }
 
-/** Run an op and convert any throw into a readable tool result. */
+/** Run an op and convert any throw into the structured vNext error envelope. */
 async function run(fn: () => Promise<string>): Promise<TextResult> {
 	try {
 		return toolResult(await fn());
 	} catch (err) {
-		const msg = err instanceof Error ? err.message : String(err);
-		return toolResult(`pi-onedev error: ${msg}`);
+		// F (vNext): unified structured exit — {status:"error", code, message, hint?}
+		// instead of a bare string, so callers branch on code without parsing prose.
+		return toolResult(JSON.stringify(errorEnvelope(err), null, 2));
 	}
+}
+
+/**
+ * F (vNext): read closedStates/reopenState from the active config (defaults
+ * applied + validated in readStateConfig). Called AFTER account resolution
+ * succeeded, so a readable config is guaranteed.
+ */
+function stateConfig(): { closedStates: string[]; reopenState: string } {
+	const { config } = loadConfig();
+	return readStateConfig(config);
 }
 
 const accountParam = () =>
@@ -201,7 +213,7 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_issues",
 		label: "OneDev Issues",
 		description:
-			'OneDev issues. actions: list(filters: project/state/query), get(ref), create(project,title[,description] OR batch issues:[{title,description,project?}]), update(ref,[title],[description] OR batch updates:[{ref,title?,description?}]), close(ref[,comment]), reopen(ref[,comment]). refs use "projectPath#number". Batch returns {total,succeeded,failed,results}傻瓜化. Custom fields ride along on get. close/reopen 幂等：目标态已是当前态时返回 {ref, noop: true, state, title, urlHint} 成功（不发请求，聚合计入 succeeded）。',
+			'OneDev issues. actions: list(filters: project/state/query), get(ref), create(project,title[,description] OR batch issues:[{title,description,project?}]), update(ref,[title],[description],[descriptionMode] OR batch updates), close(refs:string[],[comment]) batch-aggregated, reopen(ref,[comment]). refs use "projectPath#number". Batch returns {total,succeeded,failed,results}傻瓜化. close is batch-breaking: pass refs:["a#1","b#2"], success items are op briefs, failure items are {ref,code,message}; partial failure never aborts the rest. Custom fields ride along on get. close/reopen 幂等：目标态已是当前态时返回 {ref, noop: true, state, title, urlHint} 成功（不发请求，聚合计入 succeeded）。',
 		promptSnippet: "OneDev issues: list / get / create / update / close / reopen (batch-aware)",
 		parameters: Type.Object({
 			action: StringEnum(["list", "get", "create", "update", "close", "reopen"], {
@@ -228,6 +240,18 @@ export default function register(api: ExtensionAPI): void {
 			title: Type.Optional(Type.String({ description: "create/update: issue title (single)" })),
 			description: Type.Optional(
 				Type.String({ description: "create/update: issue description (single)" })
+			),
+			descriptionMode: Type.Optional(
+				StringEnum(["replace", "append"], {
+					description:
+						'update: "replace" (default) writes description verbatim; "append" concatenates after the CURRENT description (GET-modify-write, NOT atomic)',
+				})
+			),
+			refs: Type.Optional(
+				Type.Array(Type.String(), {
+					description:
+						'close: issue refs to close in batch, e.g. ["proj#12", "proj#13"] (breaking: close no longer takes singular ref); each ref "projectPath#12" form',
+				})
 			),
 			comment: Type.Optional(Type.String({ description: "close/reopen: transition comment" })),
 			limit: Type.Optional(
@@ -369,7 +393,9 @@ export default function register(api: ExtensionAPI): void {
 					case "update": {
 						const cli = await makeClient(params.account);
 						if (params.updates && params.updates.length > 0) {
-							const batch = await issuesOps.updateIssuesBatch(cli, params.updates, params.project);
+							const batch = await issuesOps.updateIssuesBatch(cli, params.updates, params.project, {
+								descriptionMode: params.descriptionMode,
+							});
 							return JSON.stringify(
 								{
 									batch: true,
@@ -390,19 +416,40 @@ export default function register(api: ExtensionAPI): void {
 						const r = await issuesOps.updateIssue(
 							cli,
 							params.ref,
-							{ title: params.title, description: params.description },
+							{
+								title: params.title,
+								description: params.description,
+								descriptionMode: params.descriptionMode,
+							},
 							params.project
 						);
 						return JSON.stringify(r, null, 2);
 					}
 					case "close":
 					case "reopen": {
-						if (!params.ref) return `error: action=${params.action} requires ref`;
+						const cfg = stateConfig();
 						const cli = await makeClient(params.account);
-						const r =
-							params.action === "close"
-								? await issuesOps.closeIssue(cli, params.ref, params.comment, params.project)
-								: await issuesOps.reopenIssue(cli, params.ref, params.comment, params.project);
+						const candidates = issuesOps.stateCandidateNames([
+							...cfg.closedStates,
+							cfg.reopenState,
+						]);
+						if (params.action === "close") {
+							// vNext D.2: batch-breaking signature — refs:string[], aggregate result.
+							if (!params.refs || params.refs.length === 0)
+								return 'error: action=close requires refs:string[]（批量破坏式），如 refs:["proj#12","proj#13"]；单个引用也请包成数组';
+							const r = await issuesOps.closeIssue(cli, params.refs, {
+								comment: params.comment,
+								defaultProject: params.project,
+								closedStates: cfg.closedStates,
+								stateCandidates: candidates,
+							});
+							return JSON.stringify(r, null, 2);
+						}
+						if (!params.ref) return "error: action=reopen requires ref";
+						const r = await issuesOps.reopenIssue(cli, params.ref, params.comment, params.project, {
+							reopenState: cfg.reopenState,
+							stateCandidates: candidates,
+						});
 						return JSON.stringify(r, null, 2);
 					}
 					default:
@@ -743,7 +790,7 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_ready",
 		label: "OneDev Ready",
 		description:
-			"Frontier query for wayfinder: issues in a project that are Open, UNASSIGNED and (when blockingSpecIds given) have no OPEN linked blocker via those specs. Returns ready issues with number/title/urlHint. blockingSpecIds are instance-configured link spec ids (stock OneDev ships none dedicated to blocking).",
+			'Frontier query for wayfinder: issues in a project that are NOT in any terminal state (closedStates, default ["Closed"] from config), UNASSIGNED and (when blockingSpecIds given) have no open linked blocker via those specs. Optional titlePrefix (Title contains) and raw query passthrough. Returns ready issues with number/title/urlHint. blockingSpecIds are instance-configured link spec ids (stock OneDev ships none dedicated to blocking).',
 		promptSnippet: "OneDev ready: open+unassigned+unblocked frontier",
 		parameters: Type.Object({
 			project: Type.String({ description: "project path to scan" }),
@@ -754,6 +801,18 @@ export default function register(api: ExtensionAPI): void {
 				})
 			),
 			limit: Type.Optional(Type.Number({ description: "max ready issues returned", default: 50 })),
+			titlePrefix: Type.Optional(
+				Type.String({ description: 'ready: optional `"Title" contains "<prefix>"` filter' })
+			),
+			query: Type.Optional(
+				Type.String({ description: "ready: extra raw OneDev query criteria (and-appended last)" })
+			),
+			closedStates: Type.Optional(
+				Type.Array(Type.String(), {
+					description:
+						'ready: terminal state names to exclude (defaults from config closedStates, ["Closed"])',
+				})
+			),
 			verbose: verboseParam(),
 			account: accountParam(),
 		}),
@@ -765,6 +824,12 @@ export default function register(api: ExtensionAPI): void {
 					blockingSpecIds: params.blockingSpecIds,
 					limit: params.limit,
 					verbose: params.verbose,
+					// F (vNext): config-injected terminal states when not overridden per call.
+					...(params.closedStates
+						? { closedStates: params.closedStates }
+						: { closedStates: stateConfig().closedStates }),
+					...(params.titlePrefix ? { titlePrefix: params.titlePrefix } : {}),
+					...(params.query ? { query: params.query } : {}),
 				});
 				return JSON.stringify(r, null, 2);
 			});

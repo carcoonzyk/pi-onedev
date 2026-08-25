@@ -175,7 +175,10 @@ describe("dual-space reference resolution (#4)", () => {
 
 	it("closeIssue through the fallback reports the REAL number plus resolvedBy", async () => {
 		await withMock(async (cli) => {
-			const r = await closeIssue(cli, "pi-graphmem#97");
+			// vNext D.2: batch close — the single ref's brief rides results[0].
+			const batch = await closeIssue(cli, ["pi-graphmem#97"]);
+			expect(batch.succeeded).toBe(1);
+			const r = batch.results[0] as Record<string, unknown>;
 			expect(r.number).toBe(31);
 			expect(r.toState).toBe("Closed");
 			expect(r.resolvedBy).toBe("id 97 -> pi-graphmem#31");

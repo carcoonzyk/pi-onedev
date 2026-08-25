@@ -3,6 +3,26 @@
 本仓库遵循 [Keep a Changelog](https://keepachangelog.com/) 格式；
 版本号通过手动编辑此处 + 打 tag 发布（单包仓库，不引入 changesets）。
 
+## [vNext-unreleased]
+
+wayfinder「pi-onedev vNext」决议实施（契约 A–H）：
+
+### Added
+
+- 结构化错误信封（F/A）：所有工具错误出口统一为 `{status:"error", code, message, hint?}`（不再是裸字符串）；`OneDevError` 新增 `code?: ErrorCode` 与 `hint?` 字段，导出 `ErrorCode` 联合类型（AUTH/NOT_FOUND/REF_AMBIGUOUS/VALIDATION/STATE_TRANSITION/CONFLICT/WIRE_HYGIENE/UPSTREAM/UNKNOWN）；`translateError` 管线按状态映射 code（401→AUTH、404→NOT_FOUND、400→VALIDATION、406→STATE_TRANSITION、409→CONFLICT、≥500→UPSTREAM、其余 UNKNOWN），中文翻译行为不变
+- 发送前腐蚀断言（B）：`request()` 对 string 体做二次 JSON 编码检测（起始引号 + 字面 `\n` 序列），命中即拒发并抛 WIRE_HYGIENE 错误附修复提示；正常 markdown 与对象体不受影响
+- 配置项 closedStates/reopenState（C，types/config）：默认 `["Closed"]`/`"Open"`，非空字符串数组/字符串校验，loadConfig 阶段 fail-fast
+- close 批量破坏式（D.2）：`closeIssue(cli, refs:string[])` 返回傻瓜化聚合 `{total, succeeded, failed, results}`——成功项=OpBrief（含幂等 noop，计入 succeeded）、失败项=`{ref, code?, message}`；部分失败不中断其余
+- transition 406 候选状态名提示（D.1/D.5）：目标态被服务端拒绝时抛 STATE_TRANSITION 错误，hint 列出候选状态名（stock 四态 Open/Closed/Released/Discarded + config closedStates/reopenState）；CUSTOM_STATE_HINT 升级为 `customStateHintText(candidates)`
+- update descriptionMode（D.4）：`"replace"`(默认)|`"append"`；append 先 GET 当前描述再拼接写回（读改写，非原子，JSDoc 明示并发编辑可能丢失）
+- onedev_ready 新参数（E）：`titlePrefix`（Title contains）、`query`（原始查询透传）、`closedStates`（多终态排除链，工具层从 config 注入）；阻塞者判定从 `state==="Open"` 改为「不在 closedStates 中」（大小写不敏感）
+
+### Changed
+
+- **BREAKING** `onedev_issues action=close` 参数 `ref:string` 改 `refs:string[]`（D.2/F）；reopen 保持单数签名，薄壳化到配置的 reopenState（D.3）
+- onedev_ready 主查询从 `"State" is "Open"` 改为每终态 `"State" is not "<X>"` 的 and 链 + 可选 titlePrefix/query 子句（复用 qv() 转义）（E）
+- SKILL.md / docs/agents/issue-tracker.md 同步 close refs[] 示例、transition 用法与 ready 新参数说明（G）
+
 ## [Unreleased]
 
 ### Added

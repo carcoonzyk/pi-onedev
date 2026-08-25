@@ -112,14 +112,21 @@ async function withMock<T>(
 describe("#6 close/reopen idempotent no-op", () => {
 	it("close×2: first migrates Open->Closed (1 POST), second is a no-op (still 1 POST)", async () => {
 		await withMock(async (cli, m) => {
-			const first = (await issuesOps.closeIssue(cli, "demo/proj#3")) as TransitionResult;
+			// vNext D.2: close takes refs:string[] and answers the foolproof aggregate.
+			const firstBatch = await issuesOps.closeIssue(cli, ["demo/proj#3"]);
+			expect(firstBatch.total).toBe(1);
+			expect(firstBatch.succeeded).toBe(1);
+			expect(firstBatch.failed).toBe(0);
+			const first = firstBatch.results[0] as TransitionResult;
 			expect(first.noop).toBeUndefined();
 			expect(first.toState).toBe("Closed");
 			expect(first.fromState).toBe("Open");
 			expect(m.currentState()).toBe("Closed");
 			expect(m.postCount()).toBe(1);
 
-			const second = (await issuesOps.closeIssue(cli, "demo/proj#3")) as TransitionResult;
+			const secondBatch = await issuesOps.closeIssue(cli, ["demo/proj#3"]);
+			expect(secondBatch.succeeded).toBe(1); // idempotent noop counts as succeeded
+			const second = secondBatch.results[0] as TransitionResult;
 			expect(second.noop).toBe(true);
 			expect(second.ref).toBe("demo/proj#3");
 			expect(second.state).toBe("Closed");
@@ -157,11 +164,10 @@ describe("#6 close/reopen idempotent no-op", () => {
 
 	it("close on an OPEN issue still performs the real migration (comment delivered)", async () => {
 		await withMock(async (cli, m) => {
-			const r = (await issuesOps.closeIssue(
-				cli,
-				"demo/proj#3",
-				"done for now"
-			)) as TransitionResult;
+			// vNext C: the target state rides opts.closedStates[0]; the comment rides
+			// opts.comment and is delivered on real transitions only.
+			const r = (await issuesOps.closeIssue(cli, ["demo/proj#3"], { comment: "done for now" }))
+				.results[0] as TransitionResult;
 			expect(r.noop).toBeUndefined();
 			expect(r.toState).toBe("Closed");
 			expect(r.oneLiner).toContain("Open->Closed");
@@ -182,19 +188,23 @@ describe("#6 close/reopen idempotent no-op", () => {
 	// R3 补验 B: stock state names are hardcoded (no non-admin endpoint lists a
 	// project's states), so a custom-state instance must fail with a hint that
 	// says exactly that — flat, translated, batch-safe.
-	it("close against a custom-state instance (406) fails with the custom-state hint", async () => {
+	it("close against a custom-state instance (406): STATE_TRANSITION failure item carries the hint", async () => {
 		await withMock(
 			async (cli) => {
-				let caught: unknown;
-				try {
-					await issuesOps.closeIssue(cli, "demo/proj#3");
-				} catch (err) {
-					caught = err;
-				}
-				expect(caught).toBeInstanceOf(Error);
-				const msg = caught instanceof Error ? caught.message : String(caught);
+				// vNext D.2: a per-ref failure neither throws nor aborts — it lands in
+				// results[] as {ref, code, message}. Assert the STABLE code plus the
+				// D.5 candidate-name hint instead of parsing prose alone.
+				const batch = await issuesOps.closeIssue(cli, ["demo/proj#3"]);
+				expect(batch.total).toBe(1);
+				expect(batch.succeeded).toBe(0);
+				expect(batch.failed).toBe(1);
+				const f = batch.results[0] as Record<string, unknown>;
+				expect(f.ref).toBe("demo/proj#3");
+				expect(f.code).toBe("STATE_TRANSITION");
+				const msg = String(f.message);
 				expect(msg).toContain("实例可能自定义状态名");
 				expect(msg).toContain("No applicable manual transition spec");
+				expect(msg).toContain("候选状态名"); // D.5: candidate state names listed
 				// translated=true -> batch paths must pass it through verbatim (flat error)
 				expect(msg.split("原始错误").length - 1).toBeLessThanOrEqual(1);
 			},

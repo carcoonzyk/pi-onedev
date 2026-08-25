@@ -23,6 +23,48 @@ import type { AccountCfg, ConfigSummary, RawConfig, ResolvedAccount } from "./ty
 export const DEFAULT_CONFIG_PATH = join(homedir(), ".config", "pi-onedev", "config.json");
 export const ENV_ACCOUNT_NAME = "env";
 
+// ---------------------------------------------------------------------------
+// vNext wayfinder state config: closedStates / reopenState
+// ---------------------------------------------------------------------------
+
+/** Terminal state names treated as "closed" by onedev_ready + close. */
+export const DEFAULT_CLOSED_STATES = ["Closed"];
+/** Target state name for reopen. */
+export const DEFAULT_REOPEN_STATE = "Open";
+
+export interface StateConfig {
+	closedStates: string[];
+	reopenState: string;
+}
+
+/**
+ * Read closedStates/reopenState from the raw config with defaults applied and
+ * validated (vNext). Throws with an actionable message on invalid shapes so
+ * misconfiguration fails fast instead of silently matching nothing.
+ */
+export function readStateConfig(raw: RawConfig | null | undefined): StateConfig {
+	let closedStates = DEFAULT_CLOSED_STATES;
+	if (raw?.closedStates !== undefined) {
+		const cs = raw.closedStates;
+		const valid =
+			Array.isArray(cs) &&
+			cs.length > 0 &&
+			cs.every((s) => typeof s === "string" && s.trim().length > 0);
+		if (!valid)
+			throw new Error(
+				'pi-onedev: config "closedStates" must be a non-empty array of non-empty strings (e.g. ["Closed", "Discarded"])'
+			);
+		closedStates = cs.map((s) => s.trim());
+	}
+	let reopenState = DEFAULT_REOPEN_STATE;
+	if (raw?.reopenState !== undefined) {
+		if (typeof raw.reopenState !== "string" || raw.reopenState.trim().length === 0)
+			throw new Error('pi-onedev: config "reopenState" must be a non-empty string (e.g. "Open")');
+		reopenState = raw.reopenState.trim();
+	}
+	return { closedStates, reopenState };
+}
+
 export interface LoadOptions {
 	/** Override config file location (tests). Defaults to env PI_ONEDEV_CONFIG_FILE or ~/.config/pi-onedev/config.json */
 	configPath?: string;
@@ -82,6 +124,7 @@ export function loadConfig(opts: LoadOptions = {}): {
 				throw new Error("top-level JSON must be an object");
 			raw = parsed;
 			for (const [name, acc] of Object.entries(raw.accounts ?? {})) validateAccount(name, acc);
+			readStateConfig(raw); // fail fast on invalid closedStates/reopenState
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
 			throw new Error(`pi-onedev: cannot parse config file ${path}: ${msg}`);

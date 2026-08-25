@@ -6,6 +6,42 @@
  */
 
 import { OneDevError } from "./client.js";
+import type { ErrorCode } from "./client.js";
+
+/** Re-export the machine-readable classification so consumers import it from here (vNext contract). */
+export type { ErrorCode } from "./client.js";
+
+/**
+ * vNext: map an HTTP status to its stable error code.
+ * 401→AUTH、404→NOT_FOUND、400→VALIDATION、406→STATE_TRANSITION、409→CONFLICT、
+ * ≥500→UPSTREAM、其余（含 undefined）→UNKNOWN。
+ */
+export function errorCodeFromStatus(status: number | undefined): ErrorCode {
+	switch (status) {
+		case 401:
+			return "AUTH";
+		case 404:
+			return "NOT_FOUND";
+		case 400:
+			return "VALIDATION";
+		case 406:
+			return "STATE_TRANSITION";
+		case 409:
+			return "CONFLICT";
+		default:
+			return status !== undefined && status >= 500 ? "UPSTREAM" : "UNKNOWN";
+	}
+}
+
+/**
+ * vNext: unified code resolution for the tool-layer error envelope.
+ * An explicit code set at throw time wins (REF_AMBIGUOUS / WIRE_HYGIENE /
+ * STATE_TRANSITION …); otherwise the HTTP-status mapping applies.
+ */
+export function classifyErrorCode(err: unknown): ErrorCode {
+	if (err instanceof OneDevError) return err.code ?? errorCodeFromStatus(err.status);
+	return "UNKNOWN";
+}
 
 /** Translate a raw OneDev/HTTP error into a foolproof human message. */
 export function translateError(err: unknown): string {
@@ -135,9 +171,11 @@ export async function withFoolproof<T>(fn: () => Promise<T>): Promise<T> {
 		return await fn();
 	} catch (err) {
 		const msg = translateError(err);
-		// Preserve original status when available for callers that branch on it
+		// Preserve original status when available for callers that branch on it.
+		// vNext: carry the stable ErrorCode on the wrapped error so batch items
+		// and tool envelopes expose {code} without re-parsing the message.
 		const status = err instanceof OneDevError ? err.status : undefined;
-		throw new OneDevError(msg, status, true);
+		throw new OneDevError(msg, status, true, { code: classifyErrorCode(err) });
 	}
 }
 
@@ -149,4 +187,31 @@ export async function withFoolproof<T>(fn: () => Promise<T>): Promise<T> {
 export function batchItemError(err: unknown): string {
 	if (err instanceof OneDevError && err.translated) return err.message;
 	return translateError(err);
+}
+
+// ---------------------------------------------------------------------------
+// Tool-layer structured error envelope (wayfinder vNext, item F).
+// Every registered tool funnels throws through this shape instead of emitting
+// a bare string, so agents can branch on {status, code} and read {hint}.
+// ---------------------------------------------------------------------------
+
+export interface ErrorEnvelope {
+	status: "error";
+	code: ErrorCode;
+	message: string;
+	hint?: string;
+}
+
+/** Shape any thrown value into the structured error envelope. */
+export function errorEnvelope(err: unknown): ErrorEnvelope {
+	if (err instanceof OneDevError) {
+		return {
+			status: "error",
+			code: classifyErrorCode(err),
+			message: err.message,
+			...(err.hint ? { hint: err.hint } : {}),
+		};
+	}
+	const raw = err instanceof Error ? err.message : String(err);
+	return { status: "error", code: "UNKNOWN", message: `pi-onedev error: ${raw}` };
 }

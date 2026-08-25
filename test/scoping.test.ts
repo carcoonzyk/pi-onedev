@@ -81,6 +81,11 @@ function makeMock(state: MockState): Promise<{ server: http.Server }> {
 
 			// Parse criteria like OneDev's IssueQuery would: "Field" op "value"
 			let rows = ISSUES;
+			// vNext E: non-terminal chain — "State" is not "<X>" (and-combined).
+			for (const m of q.matchAll(/"([A-Za-z]+)"\s+is\s+not\s+"((?:[^"\\]|\\.)*)"/g)) {
+				const [, field, value] = m;
+				if (field === "State") rows = rows.filter((i) => i.state !== value);
+			}
 			for (const m of q.matchAll(/"([A-Za-z]+)"\s+(is)\s+"((?:[^"\\]|\\.)*)"/g)) {
 				const [, field, , value] = m;
 				if (field === "Project") {
@@ -178,9 +183,15 @@ describe("listIssues scoping via Project criterion", () => {
 });
 
 describe("readyIssues / resolveIssue", () => {
-	it("readyIssues checks only scoped open issues and skips assigned ones", async () => {
-		await withMock(async (cli) => {
+	it("readyIssues checks only scoped non-terminal issues and skips assigned ones", async () => {
+		await withMock(async (cli, state) => {
 			const r = await readyIssues(cli, { project: PATH_R2 });
+			// vNext E contract: readiness rides a per-terminal-state "State" is not
+			// chain over closedStates — NOT a hardcoded "State" is "Open".
+			expect(state.queries.length).toBe(1);
+			expect(state.queries[0]).toContain(`"Project" is "${PATH_R2}"`);
+			expect(state.queries[0]).toContain('"State" is not "Closed"');
+			expect(state.queries[0]).not.toContain('"State" is "Open"');
 			expect(r.checked).toBe(3);
 			expect(r.issues.map((i) => i.number)).toEqual([1, 3]);
 		});

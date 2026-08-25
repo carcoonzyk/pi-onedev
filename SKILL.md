@@ -35,6 +35,15 @@ await onedev_links({action:"add", source:"infra#2", target:"infra#3", specId:3})
 await onedev_links({action:"add", source:"infra#4", target:"infra#5", specId:2}); // Related
 ```
 
+### Close is batch + state transitions (vNext)
+
+`close` takes `refs:string[]` (breaking) and returns `{total, succeeded, failed, results}` — success items are op briefs, failure items `{ref, code?, message}`; partial failure never aborts the rest. close/reopen ride POST `/issues/{id}/state-transitions {state, fields:{}, comment}` with client-side idempotent noop; targets come from config `closedStates`/`reopenState`, and a 406 rejection lists candidate state names in the error hint.
+
+```javascript
+await onedev_issues({action:"close", refs:["infra#10","infra#11"], comment:"done"});
+await onedev_issues({action:"reopen", ref:"infra#10"});
+```
+
 ### Blocks provisioning
 
 Stock OneDev ships `spec 1 = Sub Issues` and `spec 2 = Related`. Wayfinder needs `spec 3 = Blocks` (`multiple:true` N:N). Script `scripts/setup-blocks.mjs` is idempotent:
