@@ -50,19 +50,38 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 | --- | --- |
 | `onedev_context` | whoami / health / config 连接上下文 |
 | `onedev_projects` | list / get / create（返回 cloneUrl） |
-| `onedev_issues` | list / get / create / update / close / reopen（批量感知） |
+| `onedev_issues` | list / get / create / update / **transition** / close（批量 `refs[]`）/ reopen |
 | `onedev_comments` | add / list（批量感知） |
 | `onedev_assignees` | get / set / clear / **claim**（防竞争） |
 | `onedev_links` | add / list / remove（Sub Issues / Related / Blocks） |
 | `onedev_pulls` | list / get（v1 只读） |
 | `onedev_builds` | list / get / logs |
 | `onedev_search` | OneDev 查询语言全文搜 |
-| `onedev_ready` | open + unassigned + 无阻塞的 frontier |
+| `onedev_ready` | 非终态＋unassigned＋无阻塞 frontier；支持 `titlePrefix` / `query` 服务端过滤 |
 | `onedev_iterations` | 迭代只读 list/get（v2 候选；startDay/dueDay 为 epoch days） |
 
 查询语言注意：项目路径必须全路径加引号（`"Project" is "infra"`），裸名匹配不到。
 
-写入防呆：`onedev_issues` / `onedev_comments` 的 create/update/comment 在发 REST 前自动把字面转义（`\\n`、`\\t` 等，代码段内除外）修复为真实字符；疑似乱码（U+FFFD、双重编码）只告警不阻断，提示经结果里的 `hygiene` 字段返回。
+## 傻瓜化设计（面向 LLM）
+
+本扩展的返回消息以大语言模型为一等读者：能结构化的不靠散文，让 LLM 一读就知道「发生了什么、下一步做什么」。
+
+### 傻瓜化操作
+
+- **统一操作简报（OpBrief）**：单操作成功即返 `ref/number/state/title/urlHint/webUrl/oneLiner`，调用方零回查续链。
+- **批量聚合三件套**：issues.close 接受 `refs[]`、comments/links 批量感知——统一返 `{total, succeeded, failed, results}`，部分失败不中断其余，失败项自带 `{ref, code?, message}`。
+- **幂等 noop**：close/reopen/transition 目标态已是当前态时直接成功返 `{noop: true, ...}`（不发请求），聚合计入 succeeded——重试安全。
+- **认领防竞争**：claim 走 check→set→verify 三步，争用时返回持有人与时间而非静默覆盖。
+- **写入卫生（text-hygiene）**：create/update/comment 发 REST 前自动把字面转义（字面反斜杠 n、t 等，代码段内除外）修复为真实字符，提示经结果的 `hygiene` 字段回报；疑似乱码只告警不阻断。
+- **标量体直发＋WIRE_HYGIENE 断言**：description/title 等标量端点字符串体原样上送（OneDev 逐字存储）；发送前检测到二次 JSON 编码特征（引号开头＋字面转义换行）即拒发报 `WIRE_HYGIENE`——bug 级异常绝不静默修。
+- **状态流转防呆**：`transition` 在目标态未命中转换规则（HTTP 406）时，错误 hint 列出候选状态名，LLM 无需瞎猜。
+
+### 傻瓜化通知
+
+- **错误结构化信封**：所有工具失败统一输出 `{status, code, message, hint?}`——按 code 字段可靠分支，message 人读中文，hint 给下一步建议。
+- **九枚举 code**：`AUTH` / `NOT_FOUND` / `REF_AMBIGUOUS` / `VALIDATION` / `STATE_TRANSITION` / `CONFLICT` / `WIRE_HYGIENE` / `UPSTREAM` / `UNKNOWN`。
+- **hint 必配五场景**：ref 解析失败附正确形状示例；STATE_TRANSITION 附候选状态名；AUTH 指向凭据检查路径；VALIDATION 附修正后的调用示例；批量部分失败每项自带原因（不让 LLM 反推）。
+- **成功侧三约定**：单操作＝OpBrief、批量＝聚合三件套、幂等＝noop 标记——不加全局信封包裹（嵌套噪音反而伤 LLM）。
 
 ## 配置
 
