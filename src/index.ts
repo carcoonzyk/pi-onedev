@@ -117,7 +117,7 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_context",
 		label: "OneDev Context",
 		description:
-			"OneDev identity/connection context. actions: whoami (current user+server), health (connectivity self-check), config (resolved account config, no tokens). Optional account selects a configured account.",
+			"onedev_context(action[, account]) — OneDev 连接自检。触发：开工前确认 server 可达/账号可用、排查连接问题。config 回显解析后配置（不回显 token）。失败：health 失败返原因；401 → 凭证问题，提示用户检查配置。",
 		promptSnippet: "OneDev context: whoami / health / config",
 		parameters: Type.Object({
 			action: StringEnum(["whoami", "health", "config"], {
@@ -146,7 +146,7 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_projects",
 		label: "OneDev Projects",
 		description:
-			"OneDev projects. actions: list (paged briefs with cloneUrl/sshUrl/webUrl), get (by numeric id or flat projectPath), create (name [+description] -> cloneUrl/sshUrl/webUrl). OneDev uses flat projectPath (e.g. a/b/c), not Gitea owner/repo; derive cloneUrl as <server>/<path>.git. Gitea path maps 1:1 to OneDev path.",
+			"onedev_projects(action[, ...]) — OneDev 项目。list（分页 brief，含 cloneUrl/sshUrl/webUrl）/ get（数字 id 或扁平路径）/ create（name→返回 cloneUrl）。触发：要 clone 仓库、找项目、新建项目。关键契约：OneDev 用扁平 projectPath（a/b/c），非 Gitea owner/repo；cloneUrl 直接用返回值，勿手拼。失败：404 → 路径不存在。",
 		promptSnippet: "OneDev projects: list / get / create (returns cloneUrl)",
 		parameters: Type.Object({
 			action: StringEnum(["list", "get", "create"], { description: "Projects action" }),
@@ -213,7 +213,7 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_issues",
 		label: "OneDev Issues",
 		description:
-			'OneDev issues. actions: list(filters: project/state/query), get(ref), create(project,title[,description] OR batch issues:[{title,description,project?}]), update(ref,[title],[description],[descriptionMode] OR batch updates), close(refs:string[],[comment]) batch-aggregated, reopen(ref,[comment]). refs use "projectPath#number". Batch returns {total,succeeded,failed,results}傻瓜化. close is batch-breaking: pass refs:["a#1","b#2"], success items are op briefs, failure items are {ref,code,message}; partial failure never aborts the rest. Custom fields ride along on get. close/reopen 幂等：目标态已是当前态时返回 {ref, noop: true, state, title, urlHint} 成功（不发请求，聚合计入 succeeded）。',
+			'onedev_issues(action[, ...]) — OneDev issue 全操作：list（project/state/query 过滤）/ get（ref）/ create（单条或批量 issues:[]）/ update（单条或批量）/ close（批量 refs:[]）/ reopen。触发：issue 增删改查、批量关闭、状态流转。关键契约：引用一律 "path#N"；close 批量返 {total,succeeded,failed,results}，部分失败不中断；close/reopen 幂等（已是目标态返 noop 计 succeeded）；update 可 descriptionMode append；get 带 custom fields。失败：结构化信封 {status,code,message,hint?} 按 code 分支，406 时 hint 附候选状态名。',
 		promptSnippet: "OneDev issues: list / get / create / update / close / reopen (batch-aware)",
 		parameters: Type.Object({
 			action: StringEnum(["list", "get", "create", "update", "close", "reopen"], {
@@ -466,7 +466,7 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_comments",
 		label: "OneDev Comments",
 		description:
-			"OneDev issue comments. actions: add(ref, content) OR batch comments:[{ref,content}], list(ref [,limit]). Single and batch both work (batch returns {total,succeeded,failed,results}傻瓜化). Posted as the authenticated account user.",
+			"onedev_comments(action[, ...]) — OneDev issue 评论：add（单条或批量 comments:[]）/ list（ref[, limit]）。触发：补讨论、读 issue 讨论串。关键契约：批量返 {total,succeeded,failed,results}；以登录账号身份发布；裸引用（#12/12）需配 project 参数。失败：结构化信封按 code 分支。",
 		promptSnippet: "OneDev comments: add / list (batch-aware)",
 		parameters: Type.Object({
 			action: StringEnum(["add", "list"], { description: "Comments action" }),
@@ -537,7 +537,7 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_assignees",
 		label: "OneDev Assignees",
 		description:
-			"OneDev issue assignees. actions: get(ref), set(ref,users[]), clear(ref), claim(ref[,user]) — claim checks unassigned, re-checks a fresh snapshot right before writing (concurrent claim -> contention report, never overwrites), sets, then re-reads to verify; contention returns who holds it and since when instead of failing silently.",
+			"onedev_assignees(action, ref[, ...]) — OneDev issue 指派：get（查当前）/ set（替换为 users[]）/ clear（清空）/ claim（认领，可指定 user）。触发：指派/认领 issue、查谁负责。关键契约：claim 防竞争——写前复查未指派 + 写后回读校验，并发争用返持有人（不覆盖、不静默失败）。失败：结构化信封按 code 分支。",
 		promptSnippet: "OneDev assignees: set / clear / claim (anti-race)",
 		parameters: Type.Object({
 			action: StringEnum(["get", "set", "clear", "claim"], { description: "Assignees action" }),
@@ -602,7 +602,7 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_links",
 		label: "OneDev Issue Links",
 		description:
-			'OneDev issue links. actions: add(source,target[,specId] OR batch links:[{source,target,specId?}]), list(ref), remove(linkId). Batch returns {total,succeeded,failed,results}傻瓜化. Stock link specs (DefaultDataService.java): 1="Sub Issues"/"Parent Issue" source=parent side 1:N; 2="Related" symmetric. specId>2 = instance-customized spec — real id/direction per docs/agents/issue-tracker.md (there is NO stock "Blocks" spec).',
+			"onedev_links(action[, ...]) — OneDev issue 链接：add（source,target[,specId] 或批量 links:[]）/ list（ref）/ remove（linkId）。触发：建父子/相关关系、查 issue 关系网。关键契约：stock 仅 spec 1=Sub Issues（source=父侧 1:N）、2=Related（对称）；specId>2 = 实例定制——真实 id/方向以各仓 docs/agents/issue-tracker.md 为准，**勿硬编码**（无 stock Blocks spec）。批量返 {total,succeeded,failed,results}。失败：结构化信封按 code 分支。",
 		promptSnippet: "OneDev links: add / list / remove (batch-aware, foolproof)",
 		parameters: Type.Object({
 			action: StringEnum(["add", "list", "remove"], { description: "Links action" }),
@@ -688,7 +688,7 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_pulls",
 		label: "OneDev Pull Requests",
 		description:
-			"OneDev pull requests (read-only in v1). actions: list([query]), get(pullId). Query uses OneDev syntax; pull ids are internal ids (resolve via list).",
+			"onedev_pulls(action[, ...]) — OneDev PR（v1 只读）：list（query 可选）/ get（pullId）。触发：查 PR 列表/详情、找 review 目标。关键契约：pullId 是内部 id，需先 list 解析；query 用 OneDev 语法。失败：结构化信封按 code 分支；404 → id 无效。",
 		promptSnippet: "OneDev pulls: list / get",
 		parameters: Type.Object({
 			action: StringEnum(["list", "get"], { description: "Pulls action" }),
@@ -720,7 +720,7 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_builds",
 		label: "OneDev Builds",
 		description:
-			"OneDev CI builds. actions: list([query]), get(buildId), logs(buildId). Logs stream GET /streaming/build-logs/{buildId} (OneDev 16.5.x source: BuildLogStreamResource.java) decoded to text by the plugin; offset/count slicing is NOT supported (server streams whole log for finished builds, last ~1000 entries).",
+			"onedev_builds(action[, ...]) — OneDev CI 构建：list（query 可选）/ get（buildId）/ logs（buildId，流式解码为文本）。触发：查构建状态/结果/日志、PR 构建搜索迭代。关键契约：logs 是流式全量（finished 构建整段 + 末 ~1000 条），**不支持 offset/count 切片**——要截取需自己对文本切片。失败：结构化信封按 code 分支；404 → buildId 无效。",
 		promptSnippet: "OneDev builds: list / get / logs",
 		parameters: Type.Object({
 			action: StringEnum(["list", "get", "logs"], { description: "Builds action" }),
@@ -761,7 +761,7 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_search",
 		label: "OneDev Search",
 		description:
-			'Search OneDev issues with the OneDev query language. q example: `"State" is "Open" and "Title" contains "fix"` (field names AND values need double quotes). Optional project scope.',
+			'onedev_search(q[, project][, limit]) — OneDev issue 查询语言搜索。触发：复杂筛选（状态+标题+字段组合）单次拿结果。关键契约：字段名**和**值都要双引号（例：`"State" is "Open"`）；可选 project 限定范围。失败：结构化信封按 code 分支；语法错 → VALIDATION。',
 		promptSnippet: "OneDev search: issue query language",
 		parameters: Type.Object({
 			q: Type.String({ description: "Raw OneDev query criteria" }),
@@ -790,7 +790,7 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_ready",
 		label: "OneDev Ready",
 		description:
-			'Frontier query for wayfinder: issues in a project that are NOT in any terminal state (closedStates, default ["Closed"] from config), UNASSIGNED and (when blockingSpecIds given) have no open linked blocker via those specs. Optional titlePrefix (Title contains) and raw query passthrough. Returns ready issues with number/title/urlHint. blockingSpecIds are instance-configured link spec ids (stock OneDev ships none dedicated to blocking).',
+			'onedev_ready(project[, ...]) — wayfinder frontier：非终态（closedStates 配置，默认 ["Closed"]）+ 未指派 + （blockingSpecIds 给定时）无开放阻塞链。触发：wayfinder 地图推进——找可认领 ticket、查 ready frontier；支持 titlePrefix/query 服务端过滤。关键契约：blockingSpecIds 是实例配置的 link spec id（stock OneDev 无专门 blocking），方向性——仅入边阻塞，SOURCE 侧开放邻居不阻塞。失败：结构化信封按 code 分支。',
 		promptSnippet: "OneDev ready: open+unassigned+unblocked frontier",
 		parameters: Type.Object({
 			project: Type.String({ description: "project path to scan" }),
@@ -843,7 +843,7 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_iterations",
 		label: "OneDev Iterations",
 		description:
-			"OneDev iterations/board read-only query (v2 candidate, infra#12). actions: list(project-scoped; optional name/closed/startBefore/startAfter/dueBefore/dueAfter filters), get(iterationId). REST: GET /projects/{projectId}/iterations and GET /iterations/{id}. startDay/dueDay are epoch days (not millis). Useful for wayfinder to discover iterations and inspect one by id.",
+			"onedev_iterations(action[, ...]) — OneDev 迭代/看板（只读，v2 candidate）：list（project 作用域，可选 name/closed/startBefore/startAfter/dueBefore/dueAfter 过滤）/ get（iterationId）。触发：wayfinder 发现迭代、按迭代查进度。关键契约：startDay/dueDay 是 epoch **天**（非毫秒）；REST GET /projects/{projectId}/iterations。失败：结构化信封按 code 分支。",
 		promptSnippet: "OneDev iterations: list / get (read-only)",
 		parameters: Type.Object({
 			action: StringEnum(["list", "get"], { description: "Iterations action" }),
