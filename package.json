@@ -22,8 +22,7 @@
 	},
 	"files": ["dist", "README.md", "CHANGELOG.md", "LICENSE"],
 	"pi": {
-		"extensions": ["./dist"],
-		"skills": ["./skills"]
+		"extensions": ["./dist"]
 	},
 	"scripts": {
 		"build": "tsc",

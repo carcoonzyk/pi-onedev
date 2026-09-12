@@ -14,7 +14,6 @@ OneDev 集成扩展 for [Pi](https://pi.dev/) —— 11 个工具覆盖身份、
 - **批量感知**：issues / comments / links 批量接口返回逐项成败清单
 - **阻塞语义**：Blocks N:N link spec（specId 见各仓 `docs/agents/issue-tracker.md`），对称计数
 - **懒加载文档**：`docs/agents/onedev.md` 由工具 description 指路，agent 按需读取不常驻上下文
-- **技能随包**：`skills/onedev/SKILL.md`（≤100 行 L1 入口 + references 分层）
 - **符合 pi-ts-toolkit 标准**：verify L1 PASS，toolkit-guard 三断言守卫
 
 ## 安装（本地路径包）
@@ -103,7 +102,6 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 | [src/index.ts](src/index.ts) | register(api) 接线；onedev_* 工具注册面 |
 | [SPEC.md](SPEC.md) | 工具面规格与验收标准 |
 | [test/toolkit-guard.test.ts](test/toolkit-guard.test.ts) | 三断言加载守卫（retrofit 强制恢复集） |
-| [skills/onedev/SKILL.md](skills/onedev/SKILL.md) | 技能 L1 入口（≤100 行硬规则） |
 | [docs/agents/onedev.md](docs/agents/onedev.md) | agent 操作手册 |
 
 ## Troubleshooting

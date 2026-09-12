@@ -1,7 +1,6 @@
 # onedev — Agent 操作手册（L3 懒加载）
 
-> 本手册供 agent 在需要深入操作本插件时阅读。L1 入口见技能文件
-> [skills/onedev/SKILL.md](../../skills/onedev/SKILL.md)。
+> 本手册供 agent 在需要深入操作本插件时按需阅读。
 
 ## 能力总览
 
