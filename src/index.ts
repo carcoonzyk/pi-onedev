@@ -797,7 +797,7 @@ export default function register(api: ExtensionAPI): void {
 		name: "onedev_ready",
 		label: "OneDev Ready",
 		description:
-			'onedev_ready(project[, ...]) — wayfinder frontier：非终态（closedStates 配置，默认 ["Closed"]）+ 未指派 + （blockingSpecIds 给定时）无开放阻塞链。触发：wayfinder 地图推进——找可认领 ticket、查 ready frontier；支持 titlePrefix/query 服务端过滤。关键契约：blockingSpecIds 是实例配置的 link spec id（stock OneDev 无专门 blocking），方向性——仅入边阻塞，SOURCE 侧开放邻居不阻塞。失败：结构化信封按 code 分支。',
+			'onedev_ready(project[, ...]) — wayfinder frontier：非终态（closedStates 配置，默认 ["Closed"]）+ 未指派 + （blockingSpecIds 给定时）无开放阻塞链。排除 wayfinder:map 根工单及有 Sub Issues 的父工单，仅返可认领的叶子工单。触发：wayfinder 地图推进——找可认领 ticket、查 ready frontier；支持 titlePrefix/query 服务端过滤。关键契约：blockingSpecIds 是实例配置的 link spec id（stock OneDev 无专门 blocking），方向性——仅入边阻塞，SOURCE 侧开放邻居不阻塞。失败：结构化信封按 code 分支。',
 		promptSnippet: "OneDev ready: open+unassigned+unblocked frontier",
 		parameters: Type.Object({
 			project: Type.String({ description: "project path to scan" }),

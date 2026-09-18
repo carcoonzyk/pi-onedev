@@ -46,6 +46,7 @@
   （对称）。没有 stock "Blocks(3)"；`specId>2` 为实例自定义 spec，真实 id/方向以
   [issue-tracker.md](./issue-tracker.md) 为准，相关失败信息会自动附此提示。
 - **Blocks 方向性约定**：实例配置的 Blocks（如 spec 3）在 `onedev_ready` 过滤中为**方向性入边阻断 (directional incoming-only)**，建图严格遵循「blocker 恒置 source，blocked 恒置 target」；仅当当前 issue 作为 target 且 source 邻居未关闭时才阻塞，source 侧开放邻居不阻断自身。
+- **Frontier 叶子工单保证**：`onedev_ready` 自动排除 wayfinder:map 根工单（标题含 `wayfinder:map`）以及拥有 spec 1 Sub Issues 子边的主工单，确保 frontier 仅包含可供开发者/代理认领施工的叶子工单。
 
 ### 构建日志语义（R3 补验 A）
 

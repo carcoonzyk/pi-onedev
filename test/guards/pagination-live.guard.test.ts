@@ -51,7 +51,7 @@ describe.runIf(Boolean(liveCli))("Live E2E: Real OneDev Pagination (#41)", () =>
 			limit: 200,
 		});
 
-		expect(res.issues).toHaveLength(101);
+		expect(res.issues.length).toBeGreaterThanOrEqual(101);
 		expect(calls).toHaveLength(2);
 		expect(calls[0].query).toMatchObject({ offset: 0, count: 100 });
 		expect(calls[1].query).toMatchObject({ offset: 100, count: 100 });

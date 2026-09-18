@@ -17,6 +17,10 @@ wayfinder「pi-onedev vNext」决议实施（契约 A–H）：
 - update descriptionMode（D.4）：`"replace"`(默认)|`"append"`；append 先 GET 当前描述再拼接写回（读改写，非原子，JSDoc 明示并发编辑可能丢失）
 - onedev_ready 新参数（E）：`titlePrefix`（Title contains）、`query`（原始查询透传）、`closedStates`（多终态排除链，工具层从 config 注入）；阻塞者判定从 `state==="Open"` 改为「不在 closedStates 中」（大小写不敏感）
 
+### Fixed
+
+- `onedev_ready` 排除 map 自身及父工单（pi-onedev#32）：在 frontier 扫描过滤中，排除 wayfinder:map 根工单（标题含 `wayfinder:map`）以及拥有 spec 1 Sub Issues 子边的主工单，确保 frontier 纯粹返回可认领施工的叶子工单；同步核验 blocking 入边方向性文档。
+
 ### Changed
 
 - **BREAKING** `onedev_issues action=close` 参数 `ref:string` 改 `refs:string[]`（D.2/F）；reopen 保持单数签名，薄壳化到配置的 reopenState（D.3）
@@ -30,6 +34,9 @@ wayfinder「pi-onedev vNext」决议实施（契约 A–H）：
 - `onedev_iterations` 工具（R3 #8，第 11 个工具；v2 候选 infra#12 提前落地）：迭代只读 `list`（project-scoped，可选 name/closed/startBefore/startAfter/dueBefore/dueAfter 过滤）/`get(iterationId)`，REST `GET /projects/{projectId}/iterations` 与 `GET /iterations/{id}`；startDay/dueDay 为 epoch days（非毫秒）。SPEC/SKILL/README 工具清单同步补齐，冒烟测试加全量工具面守卫（精确集合匹配，防漂移）
 - 批处理逐项成败测试（R3 #9）：issues create/update batch、comments add batch、links add batch 各含「部分失败」路径，断言 `{total, succeeded, failed, results}` 聚合准确且 `results[].error` 不嵌套（OneDevError.translated 已翻译错误透传、原始 Error 只翻译一次）
 - close/reopen 自定义状态名失败提示（R3 补验 B）：目标态固定为 stock 名 Closed/Open（GlobalIssueSetting.java 默认 StateSpecs）；实例自定义状态名时服务端回 406 No applicable manual transition spec（IssueResource.transitState → Project.getManualSpec），错误文案附「实例可能自定义状态名」提示。不做动态解析：OneDev REST 无非 admin 的状态名查询端点（唯一候选 GET /settings/issue 需管理员权限），SPEC/docs 同步标注限制
+- 写入防呆（text-hygiene）：`onedev_issues` / `onedev_comments` 所有 create/update/comment 路径在发 REST 前自动修复字面转义（`\n`/`\r\n`/`\r`/`\t` → 真实字符，代码段内保持原样，双写 `\\n` 不动）；U+FFFD 与双重编码乱码仅中文告警不阻断，notices 经结果的 `hygiene` 字段返回
+- 统一单操作 brief 契约（#5）：issues create/get/update/close/reopen 与 comments add 单操作返回 `{ref, number, id, state?, title?, urlHint, webUrl, oneLiner}`；`webUrl` 为账号 server base 推导的可点击绝对地址；`oneLiner` 为渲染好的单行 markdown（如 `[pi-graphmem#31 ✅ Open->Closed] 标题`），状态符号（🔵/✅/🟣/❌/⚪）全插件唯一源 `src/format.ts statusSymbol()`；create 原 `{id, hygiene}`、close 原 `{number, fromState, toState}` 等旧字段全部保留（只增不删）；batch `results[]` 成功元素同构；create 后零二次查询即可链式 update/close/comment
+- close/reopen 幂等语义（#6）：目标态与当前态一致（大小写不敏感）时跳过 state-transitions POST、comment 不投递，返回 `noop: true` 的成功简报（OpBrief 同形状，含 `ref/state/title/urlHint`）；任何批处理聚合计入 succeeded 而非 failed；仅真异常（权限不足/工单不存在等）报错，文案沿用 #4 三级分类。实测依据：OneDev 服务端对同态重复迁移回 HTTP 200+空 body，幂等判定须在客户端做
 
 ### Fixed
 
@@ -47,12 +54,6 @@ wayfinder「pi-onedev vNext」决议实施（契约 A–H）：
 
 - `onedev_issues action=list` 分页傻瓜化（#18）：`limit` 超过服务端上限 100（RestConstants.MAX_PAGE_SIZE，非 admin 账号超限直接被拒）时客户端钳制并在响应 `hint` 说明「limit 已钳制到服务端上限 100」；返回形状从裸数组改为 `{total, issues, hint?}`；带 `offset` 时为单页窗口语义（一次 GET 无续页循环），已在 docs 写清
 - 全局 list urlHint 补全（R2 #15）：不带 project 的全局 list 用一次 projects.list 按 projectId 把 `"#N"` 补全为完整 `"path#N"`（消除 #4 事故的歧义形状）；映射失败降级并在 `hint` 说明
-
-### Added
-
-- 写入防呆（text-hygiene）：`onedev_issues` / `onedev_comments` 所有 create/update/comment 路径在发 REST 前自动修复字面转义（`\n`/`\r\n`/`\r`/`\t` → 真实字符，代码段内保持原样，双写 `\\n` 不动）；U+FFFD 与双重编码乱码仅中文告警不阻断，notices 经结果的 `hygiene` 字段返回
-- 统一单操作 brief 契约（#5）：issues create/get/update/close/reopen 与 comments add 单操作返回 `{ref, number, id, state?, title?, urlHint, webUrl, oneLiner}`；`webUrl` 为账号 server base 推导的可点击绝对地址；`oneLiner` 为渲染好的单行 markdown（如 `[pi-graphmem#31 ✅ Open->Closed] 标题`），状态符号（🔵/✅/🟣/❌/⚪）全插件唯一源 `src/format.ts statusSymbol()`；create 原 `{id, hygiene}`、close 原 `{number, fromState, toState}` 等旧字段全部保留（只增不删）；batch `results[]` 成功元素同构；create 后零二次查询即可链式 update/close/comment
-- close/reopen 幂等语义（#6）：目标态与当前态一致（大小写不敏感）时跳过 state-transitions POST、comment 不投递，返回 `noop: true` 的成功简报（OpBrief 同形状，含 `ref/state/title/urlHint`）；任何批处理聚合计入 succeeded 而非 failed；仅真异常（权限不足/工单不存在等）报错，文案沿用 #4 三级分类。实测依据：OneDev 服务端对同态重复迁移回 HTTP 200+空 body，幂等判定须在客户端做
 
 ## [0.1.0] - 2026
 

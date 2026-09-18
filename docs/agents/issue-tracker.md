@@ -66,7 +66,7 @@ await onedev_links({action:"add", source:`infra#${m.number}`, target:`infra#${t1
 - **Comments**: `onedev_comments({action:"add", ref:"infra#42", content:"..."})`
 - **Assignees / claim**: `onedev_assignees({action:"claim", ref:"infra#42"})` — anti-race: check→set→verify
 - **Links**: `onedev_links({action:"add", source:"infra#1", target:"infra#2", specId:3})`, `list`, `remove`
-- **Ready (frontier)**: `onedev_ready({project:"infra", blockingSpecIds:[3]})` — non-terminal (closedStates) + unassigned + no open incoming blockers (directional incoming-only via `blockingSpecIds`: target-side with open source blocker); vNext adds optional `titlePrefix` (`"Title" contains`), raw `query` passthrough, and per-call `closedStates` override
+- **Ready (frontier)**: `onedev_ready({project:"infra", blockingSpecIds:[3]})` — non-terminal (closedStates) + unassigned + no open incoming blockers (directional incoming-only via `blockingSpecIds`: target-side with open source blocker); 自动排除 wayfinder:map 根工单及有 Sub Issues 的父工单，仅返可认领叶子工单；vNext adds optional `titlePrefix` (`"Title" contains`), raw `query` passthrough, and per-call `closedStates` override
 - **Search**: `onedev_search({q:'"State" is "Open" and "Title" contains "fix"', project:"infra"})`
 
 ## Wayfinding operations

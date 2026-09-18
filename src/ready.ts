@@ -2,7 +2,7 @@
  * onedev_ready: frontier composite query for wayfinder.
  *
  * ready = not-in-any-terminal-state AND no unclosed blocking dependencies AND
- * unassigned.
+ * unassigned AND leaf-only (excludes wayfinder maps / parent issues with Sub Issues).
  *
  * Implementation over live-verified endpoints:
  * 1. page GET /issues with query `"Project" is "<full path>"` + a `"State" is
@@ -10,7 +10,10 @@
  *    multi-terminal instance states configurable) + optional `"Title" contains
  *    "<titlePrefix>"` + optional caller query passthrough — values escaped via
  *    qv() (project value must be the full path — see issues.ts)
- * 2. per candidate: GET /issues/{id}/fields -> "Assignees" must be empty
+ * 2. per candidate:
+ *    - exclude wayfinder maps by title (e.g. "wayfinder:map")
+ *    - GET /issues/{id}/fields -> "Assignees" must be empty
+ *    - GET /issues/{id}/links -> exclude parent issues with spec 1 Sub Issues child edges
  * 3. optional blocking filter: blockingSpecIds (OneDev link specs are
  *    instance-configured and NOT enumerable via REST, so the caller supplies
  *    them). Blocking is DIRECTIONAL: only INCOMING edges count — an issue is
@@ -26,6 +29,36 @@ import type { IssueBrief, IssueLink } from "./types.js";
 
 /** vNext E fallback when the tool layer passes no config-derived list. */
 export const DEFAULT_READY_CLOSED_STATES = ["Closed"];
+
+/** Stock OneDev spec 1: Sub Issues (source=parent, target=child) */
+export const SPEC_SUB_ISSUES = 1;
+
+/**
+ * Check whether an issue title identifies it as a wayfinder map root issue.
+ * Matches `wayfinder:map`, `[wayfinder:map]`, `wayfinder: map`, etc. (case-insensitive).
+ */
+export function isWayfinderMapTitle(title: string): boolean {
+	return /(?:^|\[|\b)wayfinder:\s*map(?:\b|\]|\s|$)/i.test(title);
+}
+
+/**
+ * Check whether links indicate this issue is a parent with Sub Issues child edges.
+ * In OneDev spec 1, source is parent and target is child.
+ */
+export function hasSubIssueChildren(links: IssueLink[], issueId: number): boolean {
+	return links.some(
+		(l) => l?.specId === SPEC_SUB_ISSUES && l?.sourceId === issueId && l?.targetId !== issueId
+	);
+}
+
+async function fetchIssueLinks(cli: OneDevClient, issueId: number): Promise<IssueLink[]> {
+	try {
+		const links = await cli.get<IssueLink[]>(`/issues/${issueId}/links`);
+		return Array.isArray(links) ? links : [];
+	} catch {
+		return [];
+	}
+}
 
 export interface ReadyIssue extends IssueBrief {
 	blockedBy?: number[];
@@ -102,13 +135,22 @@ export async function readyIssues(
 	for (const wire of open) {
 		if (issues.length >= limit) break;
 
+		// Exclude map root issues by title
+		if (isWayfinderMapTitle(wire.title)) continue;
+
 		const fields = await cli.get<Record<string, unknown>>(`/issues/${wire.id}/fields`);
 		const assignees = normalizeAssigneeField(fields.Assignees);
 		if (assignees.length > 0) continue; // assigned -> not ready
 
+		// Fetch links to check for Sub Issues child edges and blockers
+		const links = await fetchIssueLinks(cli, wire.id);
+
+		// Exclude parent issues with Sub Issues child edges (non-leaf issues)
+		if (hasSubIssueChildren(links, wire.id)) continue;
+
 		let blockedBy: number[] | undefined;
 		if (specIds && specIds.length > 0) {
-			blockedBy = await findOpenBlockers(cli, wire.id, specIds, closedStates);
+			blockedBy = await findOpenBlockers(cli, wire.id, specIds, closedStates, links);
 			if (blockedBy.length > 0) continue;
 		}
 
@@ -143,10 +185,11 @@ async function findOpenBlockers(
 	cli: OneDevClient,
 	issueId: number,
 	specIds: number[],
-	closedStates: readonly string[]
+	closedStates: readonly string[],
+	cachedLinks?: IssueLink[]
 ): Promise<number[]> {
 	const closedSet = new Set(closedStates.map((s) => s.trim().toLowerCase()));
-	const links = await cli.get<IssueLink[]>(`/issues/${issueId}/links`);
+	const links = cachedLinks ?? (await fetchIssueLinks(cli, issueId));
 	if (!Array.isArray(links)) return [];
 
 	const neighborIds = new Set<number>();
