@@ -261,6 +261,12 @@ export default function register(api: ExtensionAPI): void {
 					default: 50,
 				})
 			),
+			offset: Type.Optional(
+				Type.Number({
+					description:
+						"list: 0-based offset for single-page windowing (when provided, bypasses continuation loop; count is clamped to <=100)",
+				})
+			),
 			verbose: verboseParam(),
 			issues: Type.Optional(
 				Type.Array(
@@ -298,6 +304,7 @@ export default function register(api: ExtensionAPI): void {
 							state: params.state,
 							query: params.query,
 							limit: params.limit,
+							offset: params.offset,
 						});
 						// R2 #15: global (no-project) list completes "#N" urlHints to
 						// "path#N" via ONE projects.list keyed by projectId; degradation

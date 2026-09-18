@@ -22,10 +22,10 @@
 - `onedev_comments` / `onedev_links` / `onedev_assignees` 均有可选 `project` 参数（默认项目作用域）；
   裸引用（`"#12"` 或 `"12"`）**必须**配合 `project`，否则无法唯一定位；完整 `"projectPath#12"` 引用可省略。
 
-### 分页语义（#18 / #39）
+### 分页语义（#18 / #39 / #40）
 
-- `onedev_issues action=list` 单批 count 与调用方期望条数 `limit` 解耦（#39）：未传 `offset` 时客户端自动翻页拉满 `limit`（单批请求 count 限制在服务端上限 100，跨页无缝拼接）；
-- 带 `offset` 时为**单页窗口**语义：只发一次 GET（offset+count），单页 count 依然安全钳制在 <= 100，超限时在响应 `hint` 字段说明；不做续页循环。list 返回形状为 `{total, issues, hint?}`。
+- `onedev_issues action=list` 单批 count 与调用方期望条数 `limit` 解耦（#39 / #40）：未传 `offset` 时客户端自动翻页拉满 `limit`（单批请求 count 限制在服务端上限 100，跨页无缝拼接）；
+- `onedev_issues` 工具参数显式暴露可选的 `offset` 参数（0-based）；传入 `offset` 时为**单页窗口**语义：只发一次 GET（offset+count），单页 count 依然安全钳制在 <= 100，超限时在响应 `hint` 字段说明；不做续页循环。list 返回形状为 `{total, issues, hint?}`。
 
 ### 全局 list 的 urlHint（R2 #15）
 

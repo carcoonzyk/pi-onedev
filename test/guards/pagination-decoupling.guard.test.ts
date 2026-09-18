@@ -11,9 +11,13 @@
  * 3. Calling getPaged with limit omitted (undefined) pulls across pages until end.
  * 4. listIssuesDetailed does NOT clamp total limit on the paged path.
  * 5. listIssuesDetailed DOES clamp single-page count when offset is present.
+ * 6. onedev_issues tool registration schema exposes offset and routes to single-page windowing (#40).
  */
 import { describe, expect, it } from "vitest";
 
+const { default: register } = await import(
+	new URL("../../dist/index.js", import.meta.url).pathname
+);
 const { OneDevClient, PAGE_SIZE } = await import(
 	new URL("../../dist/client.js", import.meta.url).pathname
 );
@@ -130,5 +134,26 @@ describe("Regression Guard: Pagination Decoupling (#39)", () => {
 		expect(res.hint).toBeDefined();
 		expect(res.hint).toContain("100");
 		expect(res.hint).toContain("单页窗口");
+	});
+
+	it("guard: onedev_issues tool registration exposes offset parameter (#40)", () => {
+		interface ToolDef {
+			name: string;
+			parameters?: { properties?: Record<string, { description?: string }> };
+		}
+		const defs: ToolDef[] = [];
+		register({
+			on() {},
+			registerTool(def: ToolDef) {
+				defs.push(def);
+			},
+			registerCommand() {},
+			async notify() {},
+		} as never);
+		const issuesDef = defs.find((d) => d.name === "onedev_issues");
+		expect(issuesDef).toBeDefined();
+		const offsetProp = issuesDef?.parameters?.properties?.offset;
+		expect(offsetProp).toBeDefined();
+		expect(offsetProp?.description).toContain("0-based offset for single-page windowing");
 	});
 });
