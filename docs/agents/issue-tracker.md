@@ -22,7 +22,7 @@ Wayfinder Blocks spec: N:N link spec named "Blocks" (multiple:true). Use for blo
 | **cloneUrl from create** | `onedev_projects create` returns `{id, project:{path, ...}, cloneUrl}` (HTTP clone root + path) | Do not construct URL manually — use returned `cloneUrl`/`httpCloneUrl` | `onedev_projects({action:"create", name:"my-proj"})` → use `project.cloneUrl` for `git clone` |
 | **Issue refs** | `projectPath#number` or `#number` with scope | Number is per-project, REST uses internal `id` | `infra#42`, `pi-ultra-compact#7` |
 | **Batch usage** | Single object vs array both accepted by OneDev fields endpoint where relevant | `Assignees` expects array; single string is coerced | Single: `{"Assignees":["alice"]}`  Array: `{"Assignees":["alice","bob"]}` — always send array for assignees |
-| **Links: parent vs blocks vs related** | `specId 1 = Sub Issues / Parent Issue` (hierarchical), `specId 2 = Related` (symmetric non-blocking), `specId 3 = Blocks` (N:N blocking for wayfinder) | Stock instance only has 1 & 2 — Blocks is provisioned by `scripts/setup-blocks.mjs` | Parent: `onedev_links({action:"add", source:"map#1", target:"ticket#2", specId:1})`  Blocking: `specId:3`  Related: `specId:2` |
+| **Links: parent vs blocks vs related** | `specId 1 = Sub Issues / Parent Issue` (hierarchical: source=parent, target=child), `specId 2 = Related` (symmetric non-blocking), `specId 3 = Blocks` (directional incoming-only blocking for wayfinder: source=blocker, target=blocked) | Stock instance only has 1 & 2 — Blocks is provisioned by `scripts/setup-blocks.mjs` | Parent: `onedev_links({action:"add", source:"map#1", target:"ticket#2", specId:1})`  Blocking: `onedev_links({action:"add", source:blockerRef, target:blockedRef, specId:3})`  Related: `specId:2` |
 
 ### Project flat path — detail
 
@@ -53,7 +53,7 @@ await onedev_links({action:"add", source:`infra#${m.number}`, target:`infra#${t1
 
 ### Blocks vs Related — guidance
 
-- **Blocks (spec 3, N:N, multiple:true)** — wayfinder blocking edges. A ticket with an open Blocks neighbor is *blocked* (excluded from frontier). Checked symmetrically: open neighbor on either side counts as blocking. Use exclusively for dependencies that gate readiness.
+- **Blocks (spec 3, N:N, multiple:true)** — wayfinder blocking edges. Blocking is **directional incoming-only**: an issue is *blocked* (excluded from frontier) only when it is the link's `target` and its `source` neighbor is open (not in any configured terminal state). Graph convention: **blocker 恒置 source，blocked 恒置 target** (`source: blockerRef, target: blockedRef`). Having outgoing blocking edges (being `source`) never blocks this issue from readiness. Use exclusively for dependencies that gate readiness.
 - **Related (spec 2, N:N, symmetric)** — non-blocking associations. Visible in UI but ignored by `onedev_ready` blocking filter. Use for "see also" links.
 - **Sub Issues / Parent Issue (spec 1, 1:N via opposite)** — hierarchy: source = parent (Sub Issues), target = child (Parent Issue). Use for map→tickets parent edges. Do NOT use for blocking — use Blocks instead.
 
@@ -66,7 +66,7 @@ await onedev_links({action:"add", source:`infra#${m.number}`, target:`infra#${t1
 - **Comments**: `onedev_comments({action:"add", ref:"infra#42", content:"..."})`
 - **Assignees / claim**: `onedev_assignees({action:"claim", ref:"infra#42"})` — anti-race: check→set→verify
 - **Links**: `onedev_links({action:"add", source:"infra#1", target:"infra#2", specId:3})`, `list`, `remove`
-- **Ready (frontier)**: `onedev_ready({project:"infra", blockingSpecIds:[3]})` — non-terminal (closedStates) + unassigned + no open Blocks neighbor; vNext adds optional `titlePrefix` (`"Title" contains`), raw `query` passthrough, and per-call `closedStates` override
+- **Ready (frontier)**: `onedev_ready({project:"infra", blockingSpecIds:[3]})` — non-terminal (closedStates) + unassigned + no open incoming blockers (directional incoming-only via `blockingSpecIds`: target-side with open source blocker); vNext adds optional `titlePrefix` (`"Title" contains`), raw `query` passthrough, and per-call `closedStates` override
 - **Search**: `onedev_search({q:'"State" is "Open" and "Title" contains "fix"', project:"infra"})`
 
 ## Wayfinding operations
@@ -75,7 +75,7 @@ Used by `/wayfinder`. The **map** is an issue labelled `wayfinder:map`; **ticket
 
 - **Map**: `onedev_issues({action:"create", project:"infra", title:"Map: <destination>"})` + label `wayfinder:map` via issue fields.
 - **Child ticket**: `onedev_issues({action:"create", project:"infra", title:"Ticket: <question>"})` then `onedev_links({action:"add", source:mapRef, target:ticketRef, specId:1})`. Label `wayfinder:<type>`.
-- **Blocking**: `onedev_links({action:"add", source:blockerRef, target:blockedRef, specId:3})` — wayfinder:blocks N:N. Both directions block symmetrically; `onedev_ready` filters by `blockingSpecIds:[3]`.
+- **Blocking**: `onedev_links({action:"add", source:blockerRef, target:blockedRef, specId:3})` — wayfinder:blocks N:N (directional incoming-only: blocker 恒置 source，blocked 恒置 target). Only incoming open source neighbors block; `onedev_ready` filters by `blockingSpecIds:[3]`.
 - **Frontier query**: `onedev_ready({project:"infra", blockingSpecIds:[3]})` — unblocked, unassigned open children of the map.
 - **Claim**: `onedev_assignees({action:"claim", ref:"infra#N"})`
 - **Resolve**: `onedev_comments({action:"add", ref:"...", content:"resolution"})` + `onedev_issues({action:"close", refs:["..."]})` + append pointer to map Decisions-so-far.

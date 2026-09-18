@@ -45,6 +45,7 @@
 - stock OneDev 仅内置两个 spec：`1="Sub Issues"/"Parent Issue"`（source=父侧，1:N）、`2="Related"`
   （对称）。没有 stock "Blocks(3)"；`specId>2` 为实例自定义 spec，真实 id/方向以
   [issue-tracker.md](./issue-tracker.md) 为准，相关失败信息会自动附此提示。
+- **Blocks 方向性约定**：实例配置的 Blocks（如 spec 3）在 `onedev_ready` 过滤中为**方向性入边阻断 (directional incoming-only)**，建图严格遵循「blocker 恒置 source，blocked 恒置 target」；仅当当前 issue 作为 target 且 source 邻居未关闭时才阻塞，source 侧开放邻居不阻断自身。
 
 ### 构建日志语义（R3 补验 A）
 

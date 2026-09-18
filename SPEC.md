@@ -37,11 +37,11 @@ pi 编码代理的 OneDev 集成扩展（TypeScript）。工具面对标 `pi-git
 | onedev_issues | list(filters[, offset])/get/create/update/close/reopen | 注意 custom fields 即标签体系；list 暴露 offset 用于单页视窗 |
 | onedev_comments | add/list | |
 | onedev_assignees | set/clear | **claim 语义**见下 |
-| onedev_links | add/list/remove | parent-child 与 blocking 两类方向需实测确认 |
+| onedev_links | add/list/remove | parent-child（spec 1: source=父侧, target=子侧）与 blocking（spec 3: 方向性入边阻断 incoming-only, source=blocker, target=blocked）已实测确认 |
 | onedev_pulls | list/get | |
 | onedev_builds | list/get/logs | OneDev 特有，gitea 版无此工具；logs 走 `/streaming/build-logs/{id}` 二进制帧流解帧为文本，不支持 offset/count，服务端只保留最后 ~1000 条（BuildLogStreamResource.MAX_LOG_ENTRIES） |
 | onedev_search | issue query（OneDev 查询语言） | |
-| onedev_ready | **frontier 组合查询** | open + 无未关 blocking 依赖 + 未指派；wayfinder 核心操作 |
+| onedev_ready | **frontier 组合查询** | open + 无未关 blocking 依赖（方向性入边 incoming-only，source 侧不阻断）+ 未指派；wayfinder 核心操作 |
 | onedev_iterations | 迭代只读 list/get | v2 候选提前落地；startDay/dueDay 为 epoch days |
 
 ## 关键语义
@@ -50,7 +50,7 @@ pi 编码代理的 OneDev 集成扩展（TypeScript）。工具面对标 `pi-git
 - **project 参数与裸引用（#11）**: `onedev_comments` / `onedev_links` / `onedev_assignees` 注册面均有可选 `project` 参数并透传给 ops 层 defaultProject；裸引用（`"#12"`/`"12"`）必须配合 `project` 才能定位
 - **分页语义（#18 / #39 / #40）**: 单批 count 与总 limit 解耦。onedev_issues 工具暴露可选 `offset` 参数。不带 `offset` 时自动跨页连续翻页拉取目标 `limit` 条（单批 <= 100，跨页无缝拼接）；带 `offset` 为单页窗口语义（一次 GET，count 钳制到服务端上限 100 并附 hint 说明，跳过跨页循环）
 - **全局 list urlHint 补全（R2 #15）**: 不带 project 的全局 list 按响应 projectId 收集去重，用一次 projects.list 建 projectId→path 映射，把每个 brief 的 urlHint 从歧义的 `"#N"` 补全为完整 `"path#N"`；映射构建失败时降级为 `"#N"` 并在 `hint` 明确说明
-- **链接 spec 文案（#16）**: stock 仅内置 `1="Sub Issues"`（source=父侧，1:N）与 `2="Related"`（对称）（DefaultDataService.java）；不存在 stock "Blocks(3)"；specId>2 为实例自定义 spec，失败信息指向 docs/agents/issue-tracker.md；查询值转义 `qv()` 同时处理反斜杠与双引号（IssueQuery.g4 Quoted 规则）
+- **链接 spec 文案（#16）与方向性约定**: stock 仅内置 `1="Sub Issues"`（source=父侧，1:N）与 `2="Related"`（对称）（DefaultDataService.java）；不存在 stock "Blocks(3)"；specId>2 为实例自定义 spec（Blocks 为方向性入边阻断 incoming-only，blocker 恒置 source，blocked 恒置 target），失败信息指向 docs/agents/issue-tracker.md；查询值转义 `qv()` 同时处理反斜杠与双引号（IssueQuery.g4 Quoted 规则）
 - **认领(claim)（R2 #12）**: 先 GET 校验未指派 → **写前快照复查**（再 GET 一次，若已被并发指派则拒绝写入并返回冲突信息，绝不覆盖他人）→ 设置 → 回读校验是自己；冲突时返回明确冲突信息（谁在何时占的）。OneDev REST 对 Assignees 字段无条件更新端点（IssueResource.setFields 无 If-Match/版本前置条件），快照与设置之间的残余竞态由回读校验兜底
 - **close/reopen 状态名限制（R3 补验 B）**: 目标态固定为 stock 名 `Closed` / `Open`（GlobalIssueSetting.java 默认 StateSpecs）；实例可自定义状态名时操作收 HTTP 406（No applicable manual transition spec，IssueResource.transitState → Project.getManualSpec）；OneDev REST 无非 admin 的状态名查询端点（唯一候选 GET /settings/issue 需管理员），故不做动态解析，失败文案附「实例可能自定义状态名」提示
 - 写操作尽量幂等友好；错误消息含 HTTP 状态码 + 响应体摘要

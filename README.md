@@ -12,7 +12,7 @@ OneDev 集成扩展 for [Pi](https://pi.dev/) —— 11 个工具覆盖身份、
 - **认领防竞争**：`onedev_assignees claim` 走 check→set→verify 三步，争用时返回持有人而非静默失败
 - **frontier 查询**：`onedev_ready` 直达 open + 未指派 + 无开放阻塞的工单前沿（wayfinder 核心操作）
 - **批量感知**：issues / comments / links 批量接口返回逐项成败清单
-- **阻塞语义**：Blocks N:N link spec（specId 见各仓 `docs/agents/issue-tracker.md`），对称计数
+- **阻塞语义**：Blocks N:N link spec（specId 见各仓 `docs/agents/issue-tracker.md`），方向性入边阻断（blocker 恒置 source，blocked 恒置 target）
 - **懒加载文档**：`docs/agents/onedev.md` 由工具 description 指路，agent 按需读取不常驻上下文
 - **符合 pi-ts-toolkit 标准**：verify L1 PASS，toolkit-guard 三断言守卫
 
