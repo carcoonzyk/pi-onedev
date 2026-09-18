@@ -253,6 +253,12 @@ export default function register(api: ExtensionAPI): void {
 						'close: issue refs to close in batch, e.g. ["proj#12", "proj#13"] (breaking: close no longer takes singular ref); each ref "projectPath#12" form',
 				})
 			),
+			closeMap: Type.Optional(
+				Type.Boolean({
+					description:
+						"close: allow closing wayfinder:map issues without triggering Map Guard auto-reopen (default: false)",
+				})
+			),
 			comment: Type.Optional(Type.String({ description: "close/reopen: transition comment" })),
 			limit: Type.Optional(
 				Type.Number({
@@ -449,6 +455,8 @@ export default function register(api: ExtensionAPI): void {
 								defaultProject: params.project,
 								closedStates: cfg.closedStates,
 								stateCandidates: candidates,
+								closeMap: params.closeMap,
+								reopenState: cfg.reopenState,
 							});
 							return JSON.stringify(r, null, 2);
 						}

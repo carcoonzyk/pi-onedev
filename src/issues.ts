@@ -30,6 +30,7 @@ import {
 	translateError,
 } from "./errors.js";
 import { briefIssue, buildOpBrief, parseIssueRef, qv } from "./format.js";
+import { guardWayfinderMaps } from "./map-guard.js";
 import { listProjects, resolveProject } from "./projects.js";
 import { analyzeAndFix, combineHygiene } from "./text-hygiene.js";
 import type { Issue, IssueFields, OpBrief } from "./types.js";
@@ -756,6 +757,10 @@ export interface CloseOptions {
 	closedStates?: string[];
 	/** Full candidate list for the 406 hint; derived from closedStates when omitted. */
 	stateCandidates?: readonly string[];
+	/** Map Guard: allow closing wayfinder maps without auto-reopening. Default false. */
+	closeMap?: boolean;
+	/** Map Guard: target state for reopening maps. Default "Open". */
+	reopenState?: string;
 }
 
 /** vNext D.2: failure element of the close aggregate — {ref, code?, message} 傻瓜化. */
@@ -773,6 +778,8 @@ export interface CloseBatchResult {
 	succeeded: number;
 	failed: number;
 	results: CloseBatchResultItem[];
+	/** Map Guard: hint describing revived wayfinder maps if any were auto-reopened. */
+	hint?: string;
 }
 
 /** Type guard distinguishing failure elements inside close results[]. */
@@ -809,11 +816,35 @@ export async function closeIssue(
 			results.push({ ref, code: classifyErrorCode(err), message: batchItemError(err) });
 		}
 	}
+
+	const closedIssues = results.filter(
+		(r): r is TransitionResult & { id: number } =>
+			!isBatchTransitionFailure(r) && typeof (r as TransitionResult).id === "number"
+	);
+
+	let hint: string | undefined;
+	if (closedIssues.length > 0 && !opts.closeMap) {
+		try {
+			const guard = await guardWayfinderMaps(cli, closedIssues, refs, {
+				closeMap: opts.closeMap,
+				reopenState: opts.reopenState,
+				closedStates,
+				defaultProject: opts.defaultProject,
+			});
+			if (guard.hint) {
+				hint = guard.hint;
+			}
+		} catch {
+			// Map Guard degradation: failures in guard check must never break the core close operation
+		}
+	}
+
 	return {
 		total: refs.length,
 		succeeded: results.filter((r) => !isBatchTransitionFailure(r)).length,
 		failed: results.filter((r) => isBatchTransitionFailure(r)).length,
 		results,
+		...(hint ? { hint } : {}),
 	};
 }
 

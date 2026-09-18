@@ -25,21 +25,13 @@
 import type { OneDevClient } from "./client.js";
 import { briefIssue, qv } from "./format.js";
 import { listIssues } from "./issues.js";
+import { SPEC_SUB_ISSUES, isWayfinderMapTitle } from "./map-guard.js";
 import type { IssueBrief, IssueLink } from "./types.js";
+
+export { isWayfinderMapTitle, SPEC_SUB_ISSUES };
 
 /** vNext E fallback when the tool layer passes no config-derived list. */
 export const DEFAULT_READY_CLOSED_STATES = ["Closed"];
-
-/** Stock OneDev spec 1: Sub Issues (source=parent, target=child) */
-export const SPEC_SUB_ISSUES = 1;
-
-/**
- * Check whether an issue title identifies it as a wayfinder map root issue.
- * Matches `wayfinder:map`, `[wayfinder:map]`, `wayfinder: map`, etc. (case-insensitive).
- */
-export function isWayfinderMapTitle(title: string): boolean {
-	return /(?:^|\[|\b)wayfinder:\s*map(?:\b|\]|\s|$)/i.test(title);
-}
 
 /**
  * Check whether links indicate this issue is a parent with Sub Issues child edges.

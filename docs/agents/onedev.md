@@ -65,6 +65,15 @@
 - OneDev REST **无非 admin 的状态名查询端点**（唯一候选 `GET /settings/issue`
   需管理员权限），因此不做动态解析——失败文案会明确提示「实例可能自定义状态名」。
 
+### Map Guard 地图守护（#34）
+
+- **背景与痛点**：OneDev 服务端默认工作流规则会在所有子工单关闭时联动关闭父 Issue。当 Wayfinder 主地图下的最后一批决策/实施子工单执行 `close` 时，父级 `[wayfinder:map]` 会被服务端自动连带标记为 `Closed`，破坏了 Wayfinder 地图生命周期由人类显式管理的纪律。
+- **自动防误关与复活**：`onedev_issues action=close` 在关闭目标工单后，自动检测被关闭工单是否有关联的 `specId: 1`（Sub Issues）父工单。若父工单标题符合 Wayfinder Map 规范（`/(?:^|\[|\b)wayfinder:\s*map(?:\b|\]|\s|$)/i`），且调用方请求的关闭列表中不含该 Map 自身，且此时父级 Map 处于 `Closed` 状态（被服务端工作流联动误关），`pi-onedev` 会自动执行一次幂等的 `reopen` 将其维持在 `Open` 状态，并在响应的 `hint` 中明确说明：
+  `[Map Guard] 检测到父级地图 ${mapRef} 被服务端工作流自动关闭，已触发守护自动复活维持 Open 状态`。
+- **显式允许关闭主地图**：若人类开发者或上层调度者确实需要终结/关闭主地图，可通过以下任意一种方式正常放行：
+  1. 调用 `onedev_issues` 时显式传入 `closeMap: true`；
+  2. 或在 `refs` 中直接包含该主地图的引用（如 `refs: ["my/proj#1"]`）。
+
 ### 凭据解析链（#10）
 
 1. 显式 `account` 参数指定账号 → 有 `token` 直接用；否则 `vaultKey` 经
