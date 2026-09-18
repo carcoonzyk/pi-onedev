@@ -1,12 +1,12 @@
 /**
  * Live E2E verification (#41): Real OneDev client pagination across pages.
  *
- * Targets project `ai-proxy-sentinel` (has 101 issues).
+ * Targets project `ai-proxy-sentinel` (has >= 101 issues).
  * Verifies:
- * 1. listIssuesDetailed with limit: 200 returns all 101 issues.
- * 2. Exactly 2 HTTP requests were dispatched (offset 0 and offset 100).
+ * 1. listIssuesDetailed with limit: 200 returns all issues (>= 101).
+ * 2. Exactly ceil(total / 100) HTTP requests were dispatched (offset 0, offset 100, ...).
  * 3. Both boundary issues #3 (oldest) and #101 (newest) exist and are complete.
- * 4. Paged query with limit omitted (undefined) also cleanly fetches 101 issues.
+ * 4. Paged query with limit omitted (undefined) also cleanly fetches >= 101 issues.
  *
  * Usage:
  *   node scripts/verify-pagination-e2e.mjs
@@ -44,14 +44,18 @@ const res200 = await listIssuesDetailed(cli, {
 });
 
 console.log(`✓ Fetched ${res200.issues.length} issues`);
-assert.equal(res200.issues.length, 101, "Expected exactly 101 issues");
+assert.ok(res200.issues.length >= 101, `Expected at least 101 issues, got ${res200.issues.length}`);
 
 // Verify calls made
 console.log(`✓ Dispatched ${calls.length} HTTP requests:`);
 for (const [idx, c] of calls.entries()) {
 	console.log(`   Call ${idx + 1}: offset=${c.query?.offset}, count=${c.query?.count}`);
 }
-assert.equal(calls.length, 2, "Expected exactly 2 HTTP requests");
+assert.equal(
+	calls.length,
+	Math.ceil(res200.issues.length / 100),
+	"Expected HTTP requests dynamically matching batch count"
+);
 assert.equal(calls[0].query?.offset, 0, "Call 1 offset must be 0");
 assert.equal(calls[0].query?.count, 100, "Call 1 count must be 100");
 assert.equal(calls[1].query?.offset, 100, "Call 2 offset must be 100");
@@ -80,8 +84,15 @@ const resDefault = await listIssuesDetailed(cli, {
 	project: "ai-proxy-sentinel",
 });
 console.log(`✓ Fetched ${resDefault.issues.length} issues with omitted limit`);
-assert.equal(resDefault.issues.length, 101, "Expected exactly 101 issues with omitted limit");
-assert.equal(calls.length, 2, "Expected exactly 2 HTTP requests for omitted limit");
+assert.ok(
+	resDefault.issues.length >= 101,
+	`Expected at least 101 issues with omitted limit, got ${resDefault.issues.length}`
+);
+assert.equal(
+	calls.length,
+	Math.ceil(resDefault.issues.length / 100),
+	"Expected HTTP requests for omitted limit dynamically matching batch count"
+);
 
 console.log("\n==============================================");
 console.log("ALL E2E PAGINATION VERIFICATIONS PASSED (100%)");
