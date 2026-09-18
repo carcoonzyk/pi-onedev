@@ -9,9 +9,12 @@
  * 1. Single-batch HTTP request ceiling is always <= 100 (OneDev MAX_PAGE_SIZE).
  * 2. Calling getPaged with limit > 100 transparently continues across pages.
  * 3. Calling getPaged with limit omitted (undefined) pulls across pages until end.
- * 4. listIssuesDetailed does NOT clamp total limit on the paged path.
- * 5. listIssuesDetailed DOES clamp single-page count when offset is present.
- * 6. onedev_issues tool registration schema exposes offset and routes to single-page windowing (#40).
+ * 4. Boundary 1: Exactly 100 items terminates cleanly after 2nd empty batch (#41).
+ * 5. Boundary 2: 101 items seamlessly concatenates without infinite loop (#41).
+ * 6. Anomaly boundaries: Slice protection on oversize response & empty/non-array handling (#41).
+ * 7. listIssuesDetailed does NOT clamp total limit on the paged path.
+ * 8. listIssuesDetailed DOES clamp single-page count when offset is present.
+ * 9. onedev_issues tool registration schema exposes offset and routes to single-page windowing (#40).
  */
 import { describe, expect, it } from "vitest";
 
@@ -102,6 +105,115 @@ describe("Regression Guard: Pagination Decoupling (#39)", () => {
 		expect(calls[0].query).toMatchObject({ offset: 0, count: 100 });
 		expect(calls[1].query).toMatchObject({ offset: 100, count: 100 });
 		expect(calls[2].query).toMatchObject({ offset: 200, count: 100 }); // returned 35 < 100 -> broke loop
+	});
+
+	it("boundary 1 (#41): exactly 100 items terminates gracefully after 2nd empty batch", async () => {
+		const totalAvailable = 100;
+		const calls: RequestRecord[] = [];
+
+		const cli = Object.create(OneDevClient.prototype) as InstanceType<typeof OneDevClient>;
+		cli.get = (async (path: string, query?: Record<string, unknown>) => {
+			calls.push({ path, query });
+			const count = Number(query?.count ?? 0);
+			const offset = Number(query?.offset ?? 0);
+			if (count > ONEDEV_MAX_PAGE_SIZE) {
+				throw new Error(`HTTP 422: count ${count} exceeds MAX_PAGE_SIZE 100`);
+			}
+			const start = offset;
+			const end = Math.min(start + count, totalAvailable);
+			if (start >= totalAvailable) return [];
+			return Array.from({ length: Math.max(0, end - start) }, (_v, i) => ({
+				id: start + i,
+				number: start + i,
+			}));
+		}) as typeof cli.get;
+
+		// Limit 200 requested against exactly 100 items
+		const items = (await cli.getPaged("/issues", {}, 200)) as { id: number; number: number }[];
+
+		expect(items).toHaveLength(100);
+		expect(items[0].id).toBe(0);
+		expect(items[99].id).toBe(99);
+		// 1st request got 100 (full page), 2nd request at offset=100 got [] (graceful break)
+		expect(calls).toHaveLength(2);
+		expect(calls[0].query).toMatchObject({ offset: 0, count: 100 });
+		expect(calls[1].query).toMatchObject({ offset: 100, count: 100 });
+	});
+
+	it("boundary 2 (#41): 101 items seamlessly concatenates 2 batches without infinite loop", async () => {
+		const totalAvailable = 101;
+		const calls: RequestRecord[] = [];
+
+		const cli = Object.create(OneDevClient.prototype) as InstanceType<typeof OneDevClient>;
+		cli.get = (async (path: string, query?: Record<string, unknown>) => {
+			calls.push({ path, query });
+			const count = Number(query?.count ?? 0);
+			const offset = Number(query?.offset ?? 0);
+			if (count > ONEDEV_MAX_PAGE_SIZE) {
+				throw new Error(`HTTP 422: count ${count} exceeds MAX_PAGE_SIZE 100`);
+			}
+			const start = offset;
+			const end = Math.min(start + count, totalAvailable);
+			if (start >= totalAvailable) return [];
+			return Array.from({ length: Math.max(0, end - start) }, (_v, i) => ({
+				id: start + i,
+				number: start + i,
+			}));
+		}) as typeof cli.get;
+
+		const items = (await cli.getPaged("/issues", {}, 200)) as { id: number; number: number }[];
+
+		expect(items).toHaveLength(101);
+		expect(items[0].id).toBe(0);
+		expect(items[99].id).toBe(99);
+		expect(items[100].id).toBe(100);
+		// 1st batch: 100 items, 2nd batch: 1 item (< 100 -> clean break, no loop)
+		expect(calls).toHaveLength(2);
+		expect(calls[0].query).toMatchObject({ offset: 0, count: 100 });
+		expect(calls[1].query).toMatchObject({ offset: 100, count: 100 });
+	});
+
+	it("anomaly boundary (#41): truncates via slice when server returns more items than requested limit", async () => {
+		const calls: RequestRecord[] = [];
+
+		const cli = Object.create(OneDevClient.prototype) as InstanceType<typeof OneDevClient>;
+		cli.get = (async (path: string, query?: Record<string, unknown>) => {
+			calls.push({ path, query });
+			const count = Number(query?.count ?? 0);
+			const offset = Number(query?.offset ?? 0);
+			// Buggy upstream returning count + 10 items
+			const returnedCount = count + 10;
+			return Array.from({ length: returnedCount }, (_v, i) => ({
+				id: offset + i,
+			}));
+		}) as typeof cli.get;
+
+		// Caller requested limit: 105 across pages (1st batch count=100 -> returns 110, exceeds 105)
+		const items = (await cli.getPaged("/issues", {}, 105)) as { id: number }[];
+
+		expect(items).toHaveLength(105);
+		expect(items[0].id).toBe(0);
+		expect(items[104].id).toBe(104);
+	});
+
+	it("anomaly boundary (#41): returns empty array immediately when server returns empty or non-array", async () => {
+		const calls: RequestRecord[] = [];
+
+		const cli = Object.create(OneDevClient.prototype) as InstanceType<typeof OneDevClient>;
+		cli.get = (async (path: string, query?: Record<string, unknown>) => {
+			calls.push({ path, query });
+			return [];
+		}) as typeof cli.get;
+
+		const items = await cli.getPaged("/issues", {}, 100);
+		expect(items).toEqual([]);
+		expect(calls).toHaveLength(1);
+		expect(calls[0].query).toMatchObject({ offset: 0, count: 100 });
+
+		// Non-array response (null) failsafe
+		cli.get = (async () => null) as typeof cli.get;
+		const nonArrayItems = await cli.getPaged("/issues", {}, 100);
+		expect(nonArrayItems).toEqual([]);
 	});
 
 	it("guard: listIssuesDetailed never truncates limit to 100 on paged path", async () => {
