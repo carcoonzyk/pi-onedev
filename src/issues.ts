@@ -83,20 +83,19 @@ export function clampPageLimit(limit?: number): { limit: number; clamped: boolea
 /** Result of {@link listIssuesDetailed}: issues plus 傻瓜化 hints. */
 export interface ListIssuesResult {
 	issues: Issue[];
-	/** Present when the caller-requested limit exceeded the server ceiling and was clamped to 100. */
+	/** Present when the caller-requested single-page count exceeded the server ceiling and was clamped to 100. */
 	hint?: string;
 }
 
 /**
  * listIssues with foolproof metadata ({@link listIssues} keeps the bare-array shape).
  *
- * - `limit` is clamped client-side to ONEDEV_MAX_PAGE_SIZE=100 (non-admin
- *   accounts get a hard 4xx from IssueResource otherwise); the response
- *   carries an explicit `hint` whenever that happened.
- * - `offset` semantics = SINGLE-PAGE WINDOW: one GET with offset+count is
- *   issued, there is NO continuation loop on this path — use `offset` for
- *   manual windowing, or omit it and rely on getPaged() which loops pages
- *   up to `limit`.
+ * - On the paged path (offset omitted), `limit` is the total issues to fetch;
+ *   client.ts getPaged loops batches of <= ONEDEV_MAX_PAGE_SIZE across pages.
+ * - On the `offset` path (single-page window), single-request `count` is clamped
+ *   to ONEDEV_MAX_PAGE_SIZE=100 (non-admin accounts get a hard 4xx from
+ *   IssueResource otherwise); the response carries an explicit `hint` whenever
+ *   clamping happened.
  */
 export async function listIssuesDetailed(
 	cli: OneDevClient,
@@ -104,22 +103,21 @@ export async function listIssuesDetailed(
 ): Promise<ListIssuesResult> {
 	try {
 		const query = issueScopeQuery(opts);
-		const { limit, clamped } = clampPageLimit(opts.limit);
-		const hint = clamped
-			? `limit 已钳制到服务端上限 ${ONEDEV_MAX_PAGE_SIZE}（OneDev RestConstants.MAX_PAGE_SIZE；非 admin 账号 count>100 会被服务端直接拒绝）`
-			: undefined;
 		if (opts.offset !== undefined) {
 			// offset path = single-page window (no continuation; see doc above).
+			const { limit: count, clamped } = clampPageLimit(opts.limit);
+			const hint = clamped
+				? `单页窗口 count 已钳制到服务端上限 ${ONEDEV_MAX_PAGE_SIZE}（OneDev RestConstants.MAX_PAGE_SIZE；非 admin 账号 count>100 会被服务端直接拒绝）`
+				: undefined;
 			const issues = await cli.get<Issue[]>("/issues", {
 				offset: opts.offset,
-				count: limit,
+				count,
 				query,
 			});
 			return { issues, ...(hint ? { hint } : {}) };
 		}
 		return {
-			issues: await cli.getPaged<Issue>("/issues", { query }, limit),
-			...(hint ? { hint } : {}),
+			issues: await cli.getPaged<Issue>("/issues", { query }, opts.limit),
 		};
 	} catch (err) {
 		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);

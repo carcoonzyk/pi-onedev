@@ -257,7 +257,7 @@ export default function register(api: ExtensionAPI): void {
 			limit: Type.Optional(
 				Type.Number({
 					description:
-						"list: max issues (values >100 are clamped to the OneDev server ceiling 100; a hint is returned when clamping happens)",
+						"list: max issues (default: 50; transparently paginates across pages when >100)",
 					default: 50,
 				})
 			),
@@ -291,8 +291,8 @@ export default function register(api: ExtensionAPI): void {
 				switch (params.action) {
 					case "list": {
 						const cli = await makeClient(params.account);
-						// #18: limit clamped to the server ceiling (100) client-side; hint
-						// surfaces whenever clamping happened. offset = single-page window.
+						// #18/#39: limit decoupled from single-batch ceiling (100).
+						// paged path loops batches; offset = single-page window.
 						const { issues, hint } = await issuesOps.listIssuesDetailed(cli, {
 							project: params.project,
 							state: params.state,

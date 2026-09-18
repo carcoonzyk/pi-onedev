@@ -116,7 +116,7 @@ export interface RequestOptions {
 	binary?: boolean;
 }
 
-const PAGE_SIZE = 100;
+export const PAGE_SIZE = 100;
 
 /** Path segments we ever build: alnum, dash, dot, underscore, tilde, slash, percent. */
 const SAFE_PATH_RE = /^\/[A-Za-z0-9\-._~/%]*$/;
@@ -251,19 +251,20 @@ export class OneDevClient {
 	async getPaged<T>(
 		path: string,
 		query: Record<string, string | number | undefined> = {},
-		limit = PAGE_SIZE
+		limit?: number
 	): Promise<T[]> {
 		const out: T[] = [];
-		let offset = 0;
-		while (out.length < limit) {
-			const count = Math.min(PAGE_SIZE, limit - out.length);
+		let offset = typeof query.offset === "number" ? query.offset : 0;
+		const max = typeof limit === "number" ? limit : Number.POSITIVE_INFINITY;
+		while (out.length < max) {
+			const count = Math.min(PAGE_SIZE, max - out.length);
 			const batch = await this.get<T[]>(path, { ...query, offset, count });
 			if (!Array.isArray(batch) || batch.length === 0) break;
 			out.push(...batch);
 			offset += batch.length;
 			if (batch.length < count) break;
 		}
-		return out;
+		return out.length > max ? out.slice(0, max) : out;
 	}
 
 	/** Current authenticated user (cached). */

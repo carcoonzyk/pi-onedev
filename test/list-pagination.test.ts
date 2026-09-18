@@ -23,18 +23,23 @@ interface GetCall {
 	query: Record<string, unknown>;
 }
 
-function makeCli(page: number): { cli: never; gets: GetCall[]; pagedLimits: number[] } {
+function makeCli(page: number): {
+	cli: never;
+	gets: GetCall[];
+	pagedLimits: (number | undefined)[];
+} {
 	const gets: GetCall[] = [];
-	const pagedLimits: number[] = [];
+	const pagedLimits: (number | undefined)[] = [];
 	const cli = {
 		async get(path: string, query: Record<string, unknown>) {
 			gets.push({ path, query });
 			// single page of `page` rows regardless of requested count
 			return Array.from({ length: page }, (_v, i) => ({ id: i, number: i, title: "t" }));
 		},
-		async getPaged(_path: string, _query: unknown, limit: number) {
+		async getPaged(_path: string, _query: unknown, limit?: number) {
 			pagedLimits.push(limit);
-			return Array.from({ length: Math.min(limit, page) }, (_v, i) => ({
+			const max = typeof limit === "number" ? limit : page;
+			return Array.from({ length: Math.min(max, page) }, (_v, i) => ({
 				id: i,
 				number: i,
 				title: "t",
@@ -53,15 +58,13 @@ describe("clampPageLimit (#18)", () => {
 	});
 });
 
-describe("listIssuesDetailed clamping + hint (#18)", () => {
-	it("paged path: limit 250 is sent as 100 and a hint explains the clamp", async () => {
-		const { cli, pagedLimits } = makeCli(30);
+describe("listIssuesDetailed clamping + pagination (#18 / #39)", () => {
+	it("paged path: limit 250 is passed through to getPaged without clamping (#39)", async () => {
+		const { cli, pagedLimits } = makeCli(300);
 		const r = await listIssuesDetailed(cli, { project: "p", limit: 250 });
-		expect(pagedLimits).toEqual([100]);
-		expect(r.issues).toHaveLength(30);
-		expect(r.hint).toBeDefined();
-		expect(r.hint).toContain("钳制");
-		expect(r.hint).toContain("100");
+		expect(pagedLimits).toEqual([250]);
+		expect(r.issues).toHaveLength(250);
+		expect(r.hint).toBeUndefined();
 	});
 
 	it("offset path: single-page window, count is clamped too", async () => {
@@ -72,11 +75,21 @@ describe("listIssuesDetailed clamping + hint (#18)", () => {
 		expect(gets[0].query.count).toBe(100);
 		expect(r.hint).toBeDefined();
 		expect(r.hint).toContain("100");
+		expect(r.hint).toContain("钳制");
 	});
 
 	it("no hint when the request fits within the ceiling", async () => {
-		const { cli } = makeCli(3);
+		const { cli, pagedLimits } = makeCli(3);
 		const r = await listIssuesDetailed(cli, { limit: 50 });
+		expect(pagedLimits).toEqual([50]);
+		expect(r.hint).toBeUndefined();
+	});
+
+	it("offset path: no hint when count fits within the ceiling", async () => {
+		const { cli, gets } = makeCli(3);
+		const r = await listIssuesDetailed(cli, { offset: 10, limit: 50 });
+		expect(gets).toHaveLength(1);
+		expect(gets[0].query.count).toBe(50);
 		expect(r.hint).toBeUndefined();
 	});
 });
