@@ -29,20 +29,23 @@
 		"check": "biome check . && tsc --noEmit && node scripts/check-md-links.mjs",
 		"test": "vitest run",
 		"check:deep": "knip && dpdm \"src/**/*.ts\" --circular --exit-code circular:1",
-		"gate": "npm run build && npm run check && npm run test && npm run check:deep",
+		"check:version-window": "node scripts/check-version-window.mjs",
+		"check:version-matrix": "bash scripts/check-version-matrix.sh",
+		"gate": "bash scripts/gate.sh",
 		"prepare": "husky"
 	},
 	"peerDependencies": {
-		"@earendil-works/pi-coding-agent": ">=0.78.1 <1.0.0"
+		"@earendil-works/pi-coding-agent": ">=0.99.2 <2.0.0",
+		"typebox": ">=1.3.0 <2.0.0"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^1.9.0",
-		"@earendil-works/pi-coding-agent": "^0.79.0",
+		"@earendil-works/pi-coding-agent": "^1.0.0",
 		"@types/node": "^22.0.0",
 		"dpdm": "^3.14.0",
 		"husky": "^9.0.0",
 		"knip": "^6.0.0",
-		"typebox": "^1.1.0",
+		"typebox": "^1.3.0",
 		"typescript": "^5.7.0",
 		"vitest": "^3.0.0"
 	}

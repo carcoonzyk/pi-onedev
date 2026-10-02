@@ -1,0 +1,13 @@
+{
+	"compilerOptions": {
+		"target": "ESNext",
+		"module": "NodeNext",
+		"moduleResolution": "NodeNext",
+		"strict": true,
+		"outDir": "out",
+		"rootDir": "src",
+		"skipLibCheck": true,
+		"types": ["node"]
+	},
+	"include": ["src"]
+}

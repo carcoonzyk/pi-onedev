@@ -6,5 +6,5 @@
 		"scripts/smoke.mjs",
 		"scripts/verify-pagination-e2e.mjs"
 	],
-	"ignore": ["src/config.ts", "scripts/setup-blocks.mjs"]
+	"ignore": ["src/config.ts", "scripts/setup-blocks.mjs", "scripts/version-probe/*"]
 }
