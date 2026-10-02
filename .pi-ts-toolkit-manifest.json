@@ -52,7 +52,7 @@
 		},
 		{
 			"path": "RETROFIT.md",
-			"hash": "8fc91c3932116fb66a7cc0da68b92668bbe759872e36e0513ebbc13ae88d7dd6"
+			"hash": "84f3370c54eb94f532f92a788634b3ec741be4b1c73e55b8bef330a15f9d8888"
 		},
 		{
 			"path": "scripts/check-md-links.mjs",
@@ -82,5 +82,8 @@
 			"path": "tsconfig.json",
 			"hash": "a22c685b5407cf35333627b46da19c2254407c58641ef38f1ebbe93fa497cc34"
 		}
+	],
+	"tombs": [
+		"src/tools/greet.ts"
 	]
 }

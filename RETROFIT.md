@@ -8,15 +8,18 @@ hash 比对保护你的改动）；本清单供手工操作或理解工具行为
 
 - `type: "module"`、`engines.node: ">=22"`、`keywords` 含 `pi-package`；
 - `exports: {".": "./dist/index.js"}` 与 `pi.extensions: ["./dist"]` 一致；
-- `pi.skills: ["./skills"]` 随包注册技能；
-- `@sinclair/typebox`→改用 `typebox` 且只放 devDependencies；
-- `@earendil-works/pi-coding-agent` peer+dev 双落（`>=0.78.1 <1`）；
+- `pi.skills: ["./skills"]` 仅当 skills/ 存在且插件有可调用面
+  （registerTool / registerCommand）时保留；否则 retrofit 会自动剥离，
+  防止悬空声明（#20）；
+- `typebox`→改用 `typebox` 且只放 devDependencies；
+- `@earendil-works/pi-coding-agent` peer+dev 双落（peer `>=0.99.2 <2.0.0`，
+  dev **`^1.0.0`**——基准恒为 1.0，不随宿主回退）；
 - devDeps 必含：biome ^1.9、typescript ^5.7、vitest、@types/node ^22、
   husky ^9、knip ^6、dpdm ^3。
 
 ## 2. registerTool 形态勘误（重要）
 
-旧模板的两参形态已过时。安装的 pi-coding-agent 0.79.x 为单参：
+旧模板的两参形态已过时。当前基准（pi-coding-agent 1.0.x）为单参：
 
 ```ts
 api.registerTool({
@@ -55,10 +58,22 @@ scripts 固定为 build / check / test / check:deep / gate / prepare；
 `.github/workflows/ci.yml` 跑 `npm run gate`，release.yml 见模板
 （tag↔版本一致性校验 + `npm publish --provenance`，node 22，id-token write）。
 
+> 双版本类型矩阵（`check:version-matrix`）、隔离运行时冒烟（`check:runtime-smoke`）
+> 与出厂即绿（`check:template-scaffold`）目前**只在 pi-ts-toolkit 仓内**，模板不
+> 随包分发——它们需要 `scripts/version-probe/*` 探针且每次要拉两个版本的依赖，对下游
+> 插件是不成比例的开销。下游插件按各自迁移票的验收方式验证即可；若需自行接入，
+> 脚本见 [pi-ts-toolkit `scripts/`](https://www.onedev.test/pi-ts-toolkit)。
+>
+> ⚠️ 模板**不得**携带自己不消费的 devDep：`knip` 会判 unused dependency，使新建插件
+> `npm run gate` 出厂即红（[pi-ts-toolkit#25](https://www.onedev.test/pi-ts-toolkit/issues/25)
+> BLOCKER 1）。加依赖前先确认 `template/src` 真的 import 它。
+
 ## 6. Manifest 与安全语义
 
 - 新 manifest：`.pi-ts-toolkit-manifest.json`，判别键 `"toolkit": "pi-ts-toolkit"`；
 - 发现旧 `.pi-extension-toolkit-manifest.json` 时按其 files hash 作为
   用户改动基线升级，旧文件原样保留只读归档；
 - 你改过的文件（当前 hash ≠ 记录 hash）默认跳过并报告 conflict；
-  确认覆盖时传 `force:true`——先备份到 `.pi-ts-toolkit-backup-<ts>/` 再写。
+  确认覆盖时传 `force:true`——先备份到 `.pi-ts-toolkit-backup-<ts>/` 再写；
+- 你删除的模板文件进墓碑（manifest `tombs` 字段），后续升级一律不复活；
+  手工重建同名文件即自动出清（#16/#20）。
