@@ -13,7 +13,9 @@
  * ⚠️ 本文件用**逐名显式**再导出（而非 `export *`）：拆分前的导出键集合必须**逐字不变**
  * ——`dist/issues.js` 是 14 个测试与 2 个脚本的导入路径，而 `ref.ts` 的 `pathOfProjectId`
  * 是子模块内部协作符号，本就不在历史面上。显式列名让"导出面漂移"在 review 里自明，
- * 也让 `Object.keys` 前后对拍成为可机跑的门禁证据（pi-onedev#45 交付证据之一）。
+ * 也让 `Object.keys` 前后对拍成为可机跑的门禁证据：冻结清单已固化为
+ * `test/guards/issues-export-surface.guard.test.ts`（23 键全等 + 防空集恒真 + 反证组），
+ * 多导出一个键（如误加 `pathOfProjectId`）即判红——**改本文件的再导出行前先看那条守卫**。
  *
  * 子模块之间是单向 DAG（query ← ref ← read ← {create, update, transition}，brief 独立），
  * 无环；`dpdm --circular` 保持绿。

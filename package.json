@@ -31,6 +31,7 @@
 		"check:deep": "knip && dpdm \"src/**/*.ts\" --circular --exit-code circular:1",
 		"check:version-window": "node scripts/check-version-window.mjs",
 		"check:version-matrix": "bash scripts/check-version-matrix.sh",
+		"check:file-size": "node scripts/check-file-size.mjs",
 		"gate": "bash scripts/gate.sh",
 		"prepare": "husky"
 	},

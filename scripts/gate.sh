@@ -12,7 +12,7 @@
 # 每条腿打印 `── [n/N] <腿名> ──` 横幅，末尾打印一张逐腿退出码汇总表，
 # 再打印**唯一一句聚合判词** `GATE: ALL GREEN` 或 `GATE: HAS RED`。
 # 汇总行 + 聚合判词 + 每条腿脚本自己的摘要行（Tests N passed / VERSION WINDOW: … /
-# MATRIX: … / TOOL SURFACE: GREEN）共同构成可核对的完整日志。
+# MATRIX: … / TOOL SURFACE: GREEN / SIZE: GREEN）共同构成可核对的完整日志。
 #
 # 失败语义：沿用 `&&` 链的**首错即停**——某腿红则其后各腿记 `skipped`，
 # 不再执行（避免在已知破损的基础上刷噪声）。但汇总表照常打印，便于定位。
@@ -24,9 +24,16 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT" || exit 2
 
 # 逐腿定义：名称 | 命令
+#
+# 🔴 #45 新增 `check:file-size`：src 模块尺寸门禁（>500 硬线 / >800 熔断线）。
+#    排在 `test` **之前**是刻意的：尺寸违规属于廉价静态违规，应当由本腿**首报**，
+#    而不是先让 test 腿里的尺寸守卫代报（那样归因会指向 test，掩盖本腿存在）。
+#    新增腿的三条纪律：① 进 LEGS；② 进 package.json scripts；③ 进
+#    `test/gate-legs.guard.test.ts` 的 REQUIRED_LEGS —— 少任何一条都会被那条守卫判红。
 LEGS=(
 	"build|npm run build"
 	"check|npm run check"
+	"check:file-size|npm run check:file-size"
 	"test|npm run test"
 	"check:deep|npm run check:deep"
 	"check:version-window|npm run check:version-window"
