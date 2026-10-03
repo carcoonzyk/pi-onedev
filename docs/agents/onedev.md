@@ -80,7 +80,7 @@
    `pi-vault-rust get <key>` 现取密钥（不落盘、不经配置文件持久化）；
 2. 环境变量 `PI_ONEDEV_TOKEN`（可选 `PI_ONEDEV_SERVER`）→ 合成临时账号 `env`；
 3. 配置文件 `defaultAccount` 指向的账号（同第 1 条规则）。README 不作基准，以
-   `src/config.ts` + `src/vault.ts` + `src/index.ts makeClient()` 为准。
+   `src/config.ts` + `src/vault.ts` + `src/tool-runtime.ts makeClient()` 为准。
 
 ### 验证插件健康
 

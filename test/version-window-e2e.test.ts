@@ -8,10 +8,16 @@
  * 关键点：正例与反证成对。正例说"真实配置合规"，反证说"把真实配置改回旧值，同一
  * 判定必红"——后者才是本文件的价值：前者恒绿也证明不了判据有鉴别力。
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { satisfies } from "./support/semver.ts";
+import {
+	type SourceFiles,
+	typeboxRuntimeOk,
+	typeboxRuntimeReport,
+} from "./support/typebox-runtime.ts";
 import {
 	PI_DEV_BASELINE,
 	PI_PKG,
@@ -28,6 +34,25 @@ function failureDetail(id: string, pkg: unknown): string | null {
 	const found = versionWindowChecksOf(pkg).find((c) => c.id === id);
 	return found && !found.pass ? found.detail : null;
 }
+
+/** 真实 src/ 树（键 = 相对 src/ 根的 posix 路径，值 = 文件全文）。 */
+function readSrcTree(): SourceFiles {
+	const srcRoot = new URL("../src/", import.meta.url).pathname;
+	const out: SourceFiles = {};
+	const walk = (dir: string): void => {
+		for (const e of readdirSync(dir, { withFileTypes: true })) {
+			const p = join(dir, e.name);
+			if (e.isDirectory()) walk(p);
+			else if (e.name.endsWith(".ts")) {
+				out[relative(srcRoot, p).split("\\").join("/")] = readFileSync(p, "utf8");
+			}
+		}
+	};
+	walk(srcRoot);
+	return out;
+}
+
+const ENTRY = "index.ts";
 
 describe("端到端：本仓真实 package.json 满足双窗（防自身配置漂移）", () => {
 	const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -51,9 +76,37 @@ describe("端到端：本仓真实 package.json 满足双窗（防自身配置�
 	it("真实 typebox 走 peer+dev 双落，且运行时 import 的确是 typebox", () => {
 		expect(peers[TYPEBOX]).toBeDefined();
 		expect(devDeps[TYPEBOX]).toBeDefined();
-		const entry = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
-		// 结构性核对（不是判据）：确认双落针对的确实是本仓运行时 import 的那个包。
-		expect(entry).toMatch(/from "typebox"/);
+		// 结构性核对（不是判据）：确认双落针对的确实是本仓**运行时** import 的那个包。
+		// pi-onedev#45：schema 层拆到 src/tool-params.ts / src/tools/*.ts 后，读面由
+		// 单个入口文件聚合为整棵 src/，并加一条旧判据没有的能力——每处运行时
+		// import 都必须从扩展入口可达（防孤儿 import 让门禁恒绿）。判据口径见
+		// test/support/typebox-runtime.ts 模块头，逐条强度对比在下方反证里。
+		const report = typeboxRuntimeReport(readSrcTree(), ENTRY);
+		expect(report.importers.length).toBeGreaterThan(0); // 防空集恒真
+		expect(report.orphans).toEqual([]);
+		expect(typeboxRuntimeOk(report)).toBe(true);
+	});
+
+	it("🔴 反证：只剩 import type（编译期擦除）时，同一结构性核对必须判红", () => {
+		const fixtures: SourceFiles = {
+			[ENTRY]: 'export { tool } from "./tools/x.js";\n',
+			"tools/x.ts": 'import type { Type } from "typebox";\nexport const tool = 1;\n',
+		};
+		const report = typeboxRuntimeReport(fixtures, ENTRY);
+		expect(report.importers).toEqual([]); // 旧判据在此会因宽匹配而误判绿
+		expect(typeboxRuntimeOk(report)).toBe(false);
+	});
+
+	it("🔴 反证：运行时 import typebox 落在入口不可达的孤儿文件时，必须判红", () => {
+		const fixtures: SourceFiles = {
+			[ENTRY]: 'export { tool } from "./tools/x.js";\n',
+			"tools/x.ts": "export const tool = 1;\n",
+			"tools/orphan.ts": 'import { Type } from "typebox";\nexport const dead = Type;\n',
+		};
+		const report = typeboxRuntimeReport(fixtures, ENTRY);
+		expect(report.importers).toEqual(["tools/orphan.ts"]);
+		expect(report.orphans).toEqual(["tools/orphan.ts"]);
+		expect(typeboxRuntimeOk(report)).toBe(false);
 	});
 
 	it("🔴 反证：把真实 peer 上界改回 <1.0.0 后，同一判定必须判红", () => {

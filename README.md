@@ -85,7 +85,7 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 ## 配置
 
 配置文件 `~/.config/pi-onedev/config.json`（权限必须 0600，多账号 + defaultAccount）。
-凭据解析链（按优先级，基准 = `src/config.ts` + `src/vault.ts` + `src/index.ts makeClient()`）：
+凭据解析链（按优先级，基准 = `src/config.ts` + `src/vault.ts` + `src/tool-runtime.ts makeClient()`）：
 
 | 凭据来源 | 触发条件 | 说明 |
 | --- | --- | --- |
@@ -99,7 +99,11 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 
 | 路径 | 用途 |
 | --- | --- |
-| [src/index.ts](src/index.ts) | register(api) 接线；onedev_* 工具注册面 |
+| [src/index.ts](src/index.ts) | register(api) 接线；11 个工具注册面的调用顺序 |
+| [src/tools/](src/tools/) | 一个工具一个文件：`register<Name>Tool(api)` 装 name/label/description/parameters/execute |
+| [src/tool-params.ts](src/tool-params.ts) | 跨工具参数 schema 工厂（typebox 运行时 import 的唯一入口） |
+| [src/tool-runtime.ts](src/tool-runtime.ts) | 跨工具执行横切：`makeClient`（凭据）/ `run`（错误信封）/ `stateConfig` |
+| [src/issues.ts](src/issues.ts) | issue ops 门面（对外导入路径）；实现按生命周期阶段在 [src/issues/](src/issues/) |
 | [SPEC.md](SPEC.md) | 工具面规格与验收标准 |
 | [test/toolkit-guard.test.ts](test/toolkit-guard.test.ts) | 三断言加载守卫（retrofit 强制恢复集） |
 | [docs/agents/onedev.md](docs/agents/onedev.md) | agent 操作手册 |
