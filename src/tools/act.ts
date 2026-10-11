@@ -15,6 +15,7 @@ import { Type } from "typebox";
 
 import * as assigneesOps from "../assignees.js";
 import * as buildsOps from "../builds.js";
+import * as contextOps from "../context.js";
 import * as iterationsOps from "../iterations.js";
 import * as linksOps from "../links.js";
 import * as projectsOps from "../projects.js";
@@ -32,9 +33,18 @@ export function registerActTool(api: ExtensionAPI): void {
 		promptSnippet:
 			"OneDev secondary action aggregator (claim/link/pulls/builds/iterations/projects/search)",
 		parameters: Type.Object({
-			action: StringEnum(["claim", "link", "pulls", "builds", "iterations", "projects", "search"], {
-				description: "Act action: claim | link | pulls | builds | iterations | projects | search",
-			}),
+			action: StringEnum(
+				["claim", "link", "pulls", "builds", "iterations", "projects", "search", "context"],
+				{
+					description:
+						"Act action: claim | link | pulls | builds | iterations | projects | search | context",
+				}
+			),
+			contextAction: Type.Optional(
+				StringEnum(["whoami", "health", "config"], {
+					description: "context: 子动作 whoami | health | config",
+				})
+			),
 			account: accountParam(),
 			project: projectScopeParam(),
 			ref: Type.Optional(Type.String({ description: "工单/项目引用" })),
@@ -143,7 +153,7 @@ export function registerActTool(api: ExtensionAPI): void {
 					case "iterations": {
 						if (params.iterationId !== undefined) {
 							const r = await iterationsOps.getIteration(cli, params.iterationId);
-							return JSON.stringify(r, null, 2);
+							return JSON.stringify(iterationsOps.briefIteration(r), null, 2);
 						}
 						if (!params.project) return "error: iterations list requires project";
 						const r = await iterationsOps.listIterations(cli, {
@@ -151,6 +161,16 @@ export function registerActTool(api: ExtensionAPI): void {
 							limit: params.limit,
 						});
 						return JSON.stringify(r, null, 2);
+					}
+					case "context": {
+						const sub = (params.contextAction as string | undefined) ?? "whoami";
+						if (sub === "config") {
+							return JSON.stringify(contextOps.configReport(params.account), null, 2);
+						}
+						if (sub === "health") {
+							return JSON.stringify(await contextOps.health(cli), null, 2);
+						}
+						return JSON.stringify(await contextOps.whoami(cli), null, 2);
 					}
 					case "projects": {
 						if (params.name) {

@@ -41,7 +41,7 @@ register({
 	async notify() {},
 } as never);
 
-for (const name of ["onedev_comments", "onedev_assignees", "onedev_links"]) {
+for (const name of ["onedev_comment", "onedev_act"]) {
 	it(`${name} registers a project param for bare refs`, () => {
 		const def = defs.find((d) => d.name === name);
 		expect(def).toBeDefined();

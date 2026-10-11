@@ -117,8 +117,8 @@ function loadIssuesTool(): IssuesToolDef {
 		registerCommand() {},
 		async notify() {},
 	} as never);
-	const def = defs.find((d) => d.name === "onedev_issues");
-	if (!def) throw new Error("onedev_issues not registered");
+	const def = defs.find((d) => d.name === "onedev_issue");
+	if (!def) throw new Error("onedev_issue not registered");
 	return def;
 }
 

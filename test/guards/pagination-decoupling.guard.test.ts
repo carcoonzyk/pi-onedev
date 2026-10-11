@@ -262,7 +262,7 @@ describe("Regression Guard: Pagination Decoupling (#39)", () => {
 			registerCommand() {},
 			async notify() {},
 		} as never);
-		const issuesDef = defs.find((d) => d.name === "onedev_issues");
+		const issuesDef = defs.find((d) => d.name === "onedev_issue");
 		expect(issuesDef).toBeDefined();
 		const offsetProp = issuesDef?.parameters?.properties?.offset;
 		expect(offsetProp).toBeDefined();

@@ -1,29 +1,17 @@
 /**
- * onedev_* 工具注册面的**唯一真相源**（pi-onedev#43 / #52 升级）。
+ * onedev_* 工具注册面的**唯一真相源**（pi-onedev#54 现代化收敛定稿）。
  *
- * 包含：
- *   - Tier-1 核心中枢：onedev_issue (子母工单与全景树), onedev_comment (记忆留痕)
- *   - Tier-2 平台聚合：onedev_act (统一次要运维操作)
- *   - Tier-3 原子兼容层与 Codemode 逃生门：
- *     onedev_context, onedev_projects, onedev_issues, onedev_comments,
- *     onedev_assignees, onedev_links, onedev_pulls, onedev_builds,
- *     onedev_search, onedev_ready, onedev_iterations
+ * 现代化 4 工具体系：
+ *   - onedev_issue   : 工单生命周期与子母工单一体化中枢
+ *   - onedev_comment : 施工留痕与工程事实锚点
+ *   - onedev_ready   : Wayfinder 就绪前沿探针
+ *   - onedev_act     : 统一平台运维操作聚合
  */
 export const EXPECTED_ONEDEV_TOOLS: readonly string[] = [
 	"onedev_issue",
 	"onedev_comment",
-	"onedev_act",
-	"onedev_context",
-	"onedev_projects",
-	"onedev_issues",
-	"onedev_comments",
-	"onedev_assignees",
-	"onedev_links",
-	"onedev_pulls",
-	"onedev_builds",
-	"onedev_search",
 	"onedev_ready",
-	"onedev_iterations",
+	"onedev_act",
 ];
 
 /** 名单为空时的哨兵名——用于把"空集恒真"变成可判红的显式差异。 */

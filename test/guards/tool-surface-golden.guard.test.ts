@@ -1,25 +1,11 @@
 /**
- * 守卫：11 个 `onedev_*` 工具的**注册面 golden 全等**（pi-onedev#45；reviewer F1/F2）。
+ * 守卫：4 个现代化 `onedev_*` 工具的**注册面 golden 全等**（pi-onedev#54 现代化收敛）。
  *
- * ---------------------------------------------------------------------------
- * 焊死的契约（ADR §2.2 / §2.3 + `src/index.ts` 头注「注册顺序即工具面契约的一部分」）
- * ---------------------------------------------------------------------------
- * 逐字冻结 6 个字段：`name` / `label` / `description` / `promptSnippet` /
- * `parameters`（**完整 JSON Schema**）/ `executeArity`，**按注册顺序**（数组下标即注册序，
- * 比对**禁止 sort**——`sort()` 抹掉顺序正是原守卫放过 M6 的原因）。
- *
- * 变更流程：改工具面 = 有意契约变更 ⇒ 必须**同一次提交**更新
- * `test/support/tool-surface-golden.json`，并在 PR/工单里写明理由。golden 不是"随手刷新"
- * 的快照，它是契约的载体。
- *
- * 抗自证设计（三重，缺一即可能被单点绕过）：
- *   ① 与 golden **深全等**（`diffToolSurfaceSnapshot` 空 = 一致）；
- *   ② golden 的 name 序列必须与 `src/tool-surface.ts`（#43 的**独立**真相源）一致
- *      —— 只改 golden 不改真相源 ⇒ 红；
- *   ③ 🔴 反证组：把 golden 夹具按每条变异形状改一遍，`diff` 必须**非空**，
- *      即先证明比对器有鉴别力，再采信它的"全等"。
- *
- * 判据全在运行时行为上：真 import 编译产物、真调默认导出、真收 `registerTool`。
+ * 契约：
+ *   - onedev_issue   (Tier-1 核心中枢)
+ *   - onedev_comment (Tier-1 留痕中枢)
+ *   - onedev_ready   (Tier-1 前沿探针)
+ *   - onedev_act     (Tier-2 统一平台操作聚合)
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -31,15 +17,14 @@ import {
 	diffToolSurfaceSnapshot,
 	parseGoldenSnapshot,
 	snapshotProblems,
-} from "../support/tool-surface-snapshot";
+} from "../support/tool-surface-snapshot.js";
 
-/** 注册序（数组下标即契约）：issue→comment→act→context→projects→issues→comments→assignees→links→pulls→builds→search→ready→iterations */
+/** 注册序（数组下标即契约）：issue→comment→ready→act */
 const IDX = {
-	label: 0,
-	description: 1,
-	pulls: 9,
-	builds: 10,
-	search: 11,
+	issue: 0,
+	comment: 1,
+	ready: 2,
+	act: 3,
 } as const;
 
 const golden = parseGoldenSnapshot(
@@ -65,7 +50,7 @@ function expectCaught(snapshot: ToolSurfaceSnapshot, pathPrefix: string) {
 	).toBe(true);
 }
 
-describe("guard: 工具注册面 golden 全等（pi-onedev#45）", () => {
+describe("guard: 工具注册面 golden 全等（pi-onedev#54）", () => {
 	it("注册面与 golden 逐字段全等（含注册顺序，禁止 sort）", () => {
 		expect(diffToolSurfaceSnapshot(actual, golden)).toEqual([]);
 	});
@@ -73,8 +58,8 @@ describe("guard: 工具注册面 golden 全等（pi-onedev#45）", () => {
 	it("实际快照与 golden 各自合法：非空 + parameters 非空壳（防空集恒真 / 防 JSON 归一掏空）", () => {
 		expect(snapshotProblems(actual)).toEqual([]);
 		expect(snapshotProblems(golden)).toEqual([]);
-		expect(actual.tools).toHaveLength(14);
-		expect(golden.tools).toHaveLength(14);
+		expect(actual.tools).toHaveLength(4);
+		expect(golden.tools).toHaveLength(4);
 	});
 
 	it("golden 的 name 序列 == tool-surface.ts 真相源（单改 golden 蒙混不过）", () => {
@@ -85,67 +70,67 @@ describe("guard: 工具注册面 golden 全等（pi-onedev#45）", () => {
 	it("🔴 反证 · M2 篡改 label 必须判红", () => {
 		expectCaught(
 			mutated((s) => {
-				s.tools[IDX.label].label = "OneDev Context XL";
+				s.tools[IDX.issue].label = "OneDev Issue Modified";
 			}),
-			`tools[${IDX.label}].label`
+			`tools[${IDX.issue}].label`
 		);
 	});
 
 	it("🔴 反证 · M4 篡改 description 文案必须判红", () => {
 		expectCaught(
 			mutated((s) => {
-				s.tools[IDX.description].description = "totally different description";
+				s.tools[IDX.comment].description = "totally different description";
 			}),
-			`tools[${IDX.description}].description`
+			`tools[${IDX.comment}].description`
 		);
 	});
 
 	it("🔴 反证 · M5 篡改 promptSnippet 必须判红", () => {
 		expectCaught(
 			mutated((s) => {
-				s.tools[IDX.search].promptSnippet = "totally different snippet";
+				s.tools[IDX.ready].promptSnippet = "totally different snippet";
 			}),
-			`tools[${IDX.search}].promptSnippet`
+			`tools[${IDX.ready}].promptSnippet`
 		);
 	});
 
-	it("🔴 反证 · M6 调换注册顺序（pulls ↔ builds）必须判红", () => {
+	it("🔴 反证 · M6 调换注册顺序（ready ↔ act）必须判红", () => {
 		expectCaught(
 			mutated((s) => {
-				const a = s.tools[IDX.pulls];
-				s.tools[IDX.pulls] = s.tools[IDX.builds];
-				s.tools[IDX.builds] = a;
+				const a = s.tools[IDX.ready];
+				s.tools[IDX.ready] = s.tools[IDX.act];
+				s.tools[IDX.act] = a;
 			}),
-			`tools[${IDX.pulls}].name`
+			`tools[${IDX.ready}].name`
 		);
 	});
 
 	it("🔴 反证 · M11 execute 加第三个形参必须判红", () => {
 		expectCaught(
 			mutated((s) => {
-				s.tools[IDX.label].executeArity = 3;
+				s.tools[IDX.act].executeArity = 3;
 			}),
-			`tools[${IDX.label}].executeArity`
+			`tools[${IDX.act}].executeArity`
 		);
 	});
 
 	it("🔴 反证 · M3b 只改 schema 内部 description（键数不变）必须判红", () => {
 		expectCaught(
 			mutated((s) => {
-				const limit = s.tools[IDX.search].parameters.properties as Record<string, unknown>;
+				const limit = s.tools[IDX.act].parameters.properties as Record<string, unknown>;
 				(limit.limit as Record<string, unknown>).description = "MAX HITS RENAMED";
 			}),
-			`tools[${IDX.search}].parameters.properties.limit.description`
+			`tools[${IDX.act}].parameters.properties.limit.description`
 		);
 	});
 
 	it("🔴 反证 · M3c 注入一个全新可选参数必须判红", () => {
 		expectCaught(
 			mutated((s) => {
-				const props = s.tools[IDX.label].parameters.properties as Record<string, unknown>;
+				const props = s.tools[IDX.issue].parameters.properties as Record<string, unknown>;
 				props.injectedBypass = { type: "boolean", description: "injected" };
 			}),
-			`tools[${IDX.label}].parameters.properties.injectedBypass`
+			`tools[${IDX.issue}].parameters.properties.injectedBypass`
 		);
 	});
 

@@ -11,6 +11,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 import { briefIssue } from "../format.js";
+import { briefGlobalIssues } from "../issues/brief.js";
 import { createIssue } from "../issues/create.js";
 import { listIssuesDetailed } from "../issues/query.js";
 import { getIssue, issueOpBrief } from "../issues/read.js";
@@ -63,7 +64,12 @@ export function registerIssueTool(api: ExtensionAPI): void {
 			limit: Type.Optional(
 				Type.Number({ description: "list: 最大返回条数 (默认 50)", default: 50 })
 			),
-			offset: Type.Optional(Type.Number({ description: "list: 分页偏移" })),
+			offset: Type.Optional(
+				Type.Number({
+					description:
+						"list: 0-based offset for single-page windowing (when provided, bypasses continuation loop; count is clamped to <=100)",
+				})
+			),
 			verbose: verboseParam(),
 		}),
 		async execute(_id, params) {
@@ -229,8 +235,21 @@ export function registerIssueTool(api: ExtensionAPI): void {
 							limit: params.limit,
 							offset: params.offset,
 						});
-						const briefs = issues.map((i) => briefIssue(i, { project: params.project }));
-						return JSON.stringify({ total: briefs.length, issues: briefs, hint }, null, 2);
+						const { briefs, hint: urlHintHint } = await briefGlobalIssues(
+							cli,
+							issues,
+							params.project ?? null
+						);
+						const hints = [hint, urlHintHint].filter((h): h is string => Boolean(h));
+						return JSON.stringify(
+							{
+								total: briefs.length,
+								issues: briefs,
+								...(hints.length > 0 ? { hint: hints.join("；") } : {}),
+							},
+							null,
+							2
+						);
 					}
 					default:
 						return `unknown action: ${String(params.action)}`;
