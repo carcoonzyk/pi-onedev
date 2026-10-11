@@ -1,6 +1,307 @@
 {
 	"tools": [
 		{
+			"name": "onedev_issue",
+			"label": "OneDev Issue",
+			"description": "onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 支持 tree:true 提取子任务树；③ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护。",
+			"promptSnippet": "OneDev issue lifecycle & sub-issues tree management",
+			"parameters": {
+				"type": "object",
+				"required": ["action"],
+				"properties": {
+					"action": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "get"
+							},
+							{
+								"type": "string",
+								"const": "create"
+							},
+							{
+								"type": "string",
+								"const": "update"
+							},
+							{
+								"type": "string",
+								"const": "close"
+							},
+							{
+								"type": "string",
+								"const": "reopen"
+							},
+							{
+								"type": "string",
+								"const": "list"
+							}
+						],
+						"description": "Issue action: get | create | update | close | reopen | list"
+					},
+					"account": {
+						"type": "string",
+						"description": "Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+					},
+					"project": {
+						"type": "string",
+						"description": "项目路径 (例如 'my-proj')"
+					},
+					"ref": {
+						"type": "string",
+						"description": "工单引用 (例如 'proj#12')"
+					},
+					"title": {
+						"type": "string",
+						"description": "工单标题"
+					},
+					"description": {
+						"type": "string",
+						"description": "工单正文 markdown"
+					},
+					"parentRef": {
+						"type": "string",
+						"description": "create: 直挂的父工单引用 (自动建立 Spec 1 Sub Issues)"
+					},
+					"tree": {
+						"type": "boolean",
+						"description": "get: 是否递归提取该工单的全部子工单树 (默认 false)"
+					},
+					"subIssues": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"required": ["title"],
+							"properties": {
+								"title": {
+									"type": "string",
+									"description": "子工单标题"
+								},
+								"description": {
+									"type": "string",
+									"description": "子工单正文"
+								}
+							}
+						},
+						"description": "create: 批量为当前工单派生挂载的子工单列表"
+					},
+					"refs": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "close: 批量关闭的工单列表"
+					},
+					"comment": {
+						"type": "string",
+						"description": "close/reopen: 流转留痕评论"
+					},
+					"closeMap": {
+						"type": "boolean",
+						"description": "close: 允许关闭 wayfinder:map 主地图而不触发复活"
+					},
+					"state": {
+						"type": "string",
+						"description": "list: 状态过滤 ('Open'/'Closed')"
+					},
+					"query": {
+						"type": "string",
+						"description": "list: 额外 OneDev 查询语法"
+					},
+					"limit": {
+						"type": "number",
+						"description": "list: 最大返回条数 (默认 50)",
+						"default": 50
+					},
+					"offset": {
+						"type": "number",
+						"description": "list: 分页偏移"
+					},
+					"verbose": {
+						"type": "boolean",
+						"description": "Include full wire fields instead of the trimmed brief view.",
+						"default": false
+					}
+				}
+			},
+			"executeArity": 2
+		},
+		{
+			"name": "onedev_comment",
+			"label": "OneDev Comment",
+			"description": "onedev_comment(action[, ...]) — OneDev 工单留痕中枢。action: add | list。触发场景：动手前立项、重大架构决策（ADR）、排障反转铁证与测试门禁证据沉淀。未沉淀至工单评论的技术推演生命周期为 0。",
+			"promptSnippet": "OneDev issue comment & evidence anchor",
+			"parameters": {
+				"type": "object",
+				"required": ["action", "ref"],
+				"properties": {
+					"action": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "add"
+							},
+							{
+								"type": "string",
+								"const": "list"
+							}
+						],
+						"description": "Comments action: add | list"
+					},
+					"ref": {
+						"type": "string",
+						"description": "工单引用: \"projectPath#12\" 或结合 project 的 \"#12\""
+					},
+					"content": {
+						"type": "string",
+						"description": "add: 评论正文 (markdown 格式)"
+					},
+					"project": {
+						"type": "string",
+						"description": "Default project scope (flat projectPath). REQUIRED for bare refs (\"#12\" or \"12\") — without it they cannot be located; omit when every ref is the complete \"projectPath#number\" form."
+					},
+					"limit": {
+						"type": "number",
+						"description": "list: 最大评论条数",
+						"default": 50
+					},
+					"account": {
+						"type": "string",
+						"description": "Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+					}
+				}
+			},
+			"executeArity": 2
+		},
+		{
+			"name": "onedev_act",
+			"label": "OneDev Act",
+			"description": "onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: claim | link | pulls | builds | iterations | projects | search。聚合低频与次要运维接口，释放顶层命名空间。",
+			"promptSnippet": "OneDev secondary action aggregator (claim/link/pulls/builds/iterations/projects/search)",
+			"parameters": {
+				"type": "object",
+				"required": ["action"],
+				"properties": {
+					"action": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "claim"
+							},
+							{
+								"type": "string",
+								"const": "link"
+							},
+							{
+								"type": "string",
+								"const": "pulls"
+							},
+							{
+								"type": "string",
+								"const": "builds"
+							},
+							{
+								"type": "string",
+								"const": "iterations"
+							},
+							{
+								"type": "string",
+								"const": "projects"
+							},
+							{
+								"type": "string",
+								"const": "search"
+							}
+						],
+						"description": "Act action: claim | link | pulls | builds | iterations | projects | search"
+					},
+					"account": {
+						"type": "string",
+						"description": "Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+					},
+					"project": {
+						"type": "string",
+						"description": "Default project scope (flat projectPath). REQUIRED for bare refs (\"#12\" or \"12\") — without it they cannot be located; omit when every ref is the complete \"projectPath#number\" form."
+					},
+					"ref": {
+						"type": "string",
+						"description": "工单/项目引用"
+					},
+					"user": {
+						"type": "string",
+						"description": "claim: 指定认领者用户名 (默认当前登录账号)"
+					},
+					"linkAction": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "add"
+							},
+							{
+								"type": "string",
+								"const": "list"
+							},
+							{
+								"type": "string",
+								"const": "remove"
+							}
+						],
+						"description": "link: 子动作 add | list | remove"
+					},
+					"source": {
+						"type": "string",
+						"description": "link add: source 工单引用 (阻塞者/父侧)"
+					},
+					"target": {
+						"type": "string",
+						"description": "link add: target 工单引用 (被阻塞者/子侧)"
+					},
+					"specId": {
+						"type": "number",
+						"description": "link add: specId (1=Sub, 2=Related, 3=Blocks)",
+						"default": 1
+					},
+					"linkId": {
+						"type": "number",
+						"description": "link remove: 关系链接 ID"
+					},
+					"pullId": {
+						"type": "number",
+						"description": "pulls get: PR ID"
+					},
+					"buildId": {
+						"type": "number",
+						"description": "builds get/logs: 构建 ID"
+					},
+					"buildLogs": {
+						"type": "boolean",
+						"description": "builds: 是否抓取构建日志流 (默认 false)"
+					},
+					"iterationId": {
+						"type": "number",
+						"description": "iterations get: 迭代 ID"
+					},
+					"name": {
+						"type": "string",
+						"description": "projects create: 项目名称"
+					},
+					"description": {
+						"type": "string",
+						"description": "projects create: 项目描述"
+					},
+					"query": {
+						"type": "string",
+						"description": "search/pulls/builds: 查询语法过滤字符串"
+					},
+					"limit": {
+						"type": "number",
+						"description": "列表查询最大条数 (默认 50)",
+						"default": 50
+					}
+				}
+			},
+			"executeArity": 2
+		},
+		{
 			"name": "onedev_context",
 			"label": "OneDev Context",
 			"description": "onedev_context(action[, account]) — OneDev 连接自检。触发：开工前确认 server 可达/账号可用、排查连接问题。config 回显解析后配置（不回显 token）。失败：health 失败返原因；401 → 凭证问题，提示用户检查配置。",

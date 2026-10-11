@@ -33,13 +33,13 @@ import {
 	snapshotProblems,
 } from "../support/tool-surface-snapshot";
 
-/** 注册序（数组下标即契约）：context→projects→issues→comments→assignees→links→pulls→builds→search→ready→iterations */
+/** 注册序（数组下标即契约）：issue→comment→act→context→projects→issues→comments→assignees→links→pulls→builds→search→ready→iterations */
 const IDX = {
 	label: 0,
 	description: 1,
-	search: 8,
-	pulls: 6,
-	builds: 7,
+	pulls: 9,
+	builds: 10,
+	search: 11,
 } as const;
 
 const golden = parseGoldenSnapshot(
@@ -73,8 +73,8 @@ describe("guard: 工具注册面 golden 全等（pi-onedev#45）", () => {
 	it("实际快照与 golden 各自合法：非空 + parameters 非空壳（防空集恒真 / 防 JSON 归一掏空）", () => {
 		expect(snapshotProblems(actual)).toEqual([]);
 		expect(snapshotProblems(golden)).toEqual([]);
-		expect(actual.tools).toHaveLength(11);
-		expect(golden.tools).toHaveLength(11);
+		expect(actual.tools).toHaveLength(14);
+		expect(golden.tools).toHaveLength(14);
 	});
 
 	it("golden 的 name 序列 == tool-surface.ts 真相源（单改 golden 蒙混不过）", () => {

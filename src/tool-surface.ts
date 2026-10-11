@@ -1,18 +1,18 @@
 /**
- * onedev_* 工具注册面的**唯一真相源**（pi-onedev#43）。
+ * onedev_* 工具注册面的**唯一真相源**（pi-onedev#43 / #52 升级）。
  *
- * 为什么单独成文件：`test/smoke.test.ts`（本仓构建产物面）与
- * `scripts/check-version-matrix.sh`（0.99.2 / 1.0.0 两版宿主面）都必须核对
- * "注册面完整且未漂移"。若两处各写一份名单，名单本身就成了第二真相源——
- * 加了 `onedev_iterations` 只改一处，另一处照样绿，这正是 #41 之前漏检的成因。
- *
- * 工具面在 1.0 迁移中**零变化**（11 个工具，无新增/删除/改名）。本文件让"不变"
- * 成为机器可核对的断言，而不是靠人记。
- *
- * ⚠️ 防空集恒真：名单为空时，"精确集合相等"会退化成 `[] === []` 而恒绿。
- * `diffToolSurface()` 会把空名单显式标成 `missing: ["<名单为空>"]` 交调用方判红。
+ * 包含：
+ *   - Tier-1 核心中枢：onedev_issue (子母工单与全景树), onedev_comment (记忆留痕)
+ *   - Tier-2 平台聚合：onedev_act (统一次要运维操作)
+ *   - Tier-3 原子兼容层与 Codemode 逃生门：
+ *     onedev_context, onedev_projects, onedev_issues, onedev_comments,
+ *     onedev_assignees, onedev_links, onedev_pulls, onedev_builds,
+ *     onedev_search, onedev_ready, onedev_iterations
  */
 export const EXPECTED_ONEDEV_TOOLS: readonly string[] = [
+	"onedev_issue",
+	"onedev_comment",
+	"onedev_act",
 	"onedev_context",
 	"onedev_projects",
 	"onedev_issues",
