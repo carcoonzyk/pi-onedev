@@ -22,7 +22,10 @@
 import { type OneDevClient, OneDevError } from "../client.js";
 import { listComments } from "../comments.js";
 import { briefIssue, normalizeProjectPath, parseIssueRef } from "../format.js";
+import { listLinks } from "../links.js";
+import { analyzeAndFix } from "../text-hygiene.js";
 import type { Issue } from "../types.js";
+import { type Family, type ProjectionExtras, projectIssue, resolveFamilies } from "./project.js";
 import { getIssue, issueOpBrief } from "./read.js";
 import { pathOfProjectId, resolveIssue } from "./ref.js";
 import {
@@ -57,6 +60,10 @@ export interface ReadParams {
 	offset?: number;
 	/** 全量 wire（旧档位）；#94 起改为 `include:["all"]` 的语法糖。 */
 	verbose?: boolean;
+	/** `get` 的字段族白名单（#94）。 */
+	include?: string[];
+	/** `get` 在默认集上减的字段族（#94）。 */
+	exclude?: string[];
 	/** 终态名（配置 `closedStates`），`sub_issues_summary.completed` 的判据。 */
 	closedStates: readonly string[];
 }
@@ -168,6 +175,41 @@ function json(payload: unknown): string {
 	return JSON.stringify(payload, null, 2);
 }
 
+/**
+ * 预取字段族所需的额外数据：**没被 include 的族一律不发请求** —— 裁剪直接省 HTTP，
+ * 而不是"先全拿再删 key"。任何一族缺席时 `projectIssue` 会落成空值，绝不静默透出 wire。
+ */
+async function projectionExtras(
+	cli: OneDevClient,
+	full: Awaited<ReturnType<typeof getIssue>>,
+	params: ReadParams,
+	families: readonly Family[],
+	depth: number | "all" | undefined
+): Promise<ProjectionExtras> {
+	const extras: ProjectionExtras = {};
+	if (families.includes("fields")) extras.fields = full.fields;
+	if (families.includes("comments")) {
+		const window = await listComments(cli, {
+			ref: params.ref,
+			limit: params.limit,
+			offset: params.offset,
+			defaultProject: params.project,
+		});
+		extras.comments = window.comments;
+	}
+	if (families.includes("links"))
+		extras.links = await listLinks(cli, { ref: params.ref, defaultProject: params.project });
+	if (families.includes("tree"))
+		extras.tree = await buildSubIssueTree(cli, await scopeOf(cli, full, params), {
+			depth: depth ?? "all",
+		});
+	if (families.includes("hygiene"))
+		extras.hygiene = analyzeAndFix(
+			typeof full.description === "string" ? full.description : ""
+		).notices;
+	return extras;
+}
+
 /** 执行一次读操作，返回工具层原样输出的 JSON 文本。 */
 export async function issueRead(cli: OneDevClient, params: ReadParams): Promise<string> {
 	// 入参校验在任何 HTTP 之前完成（与 #92 的前置校验纪律一致：不允许先发请求再报参数错）。
@@ -224,20 +266,28 @@ export async function issueRead(cli: OneDevClient, params: ReadParams): Promise<
 			return json({ ref: op.ref, number: op.number, id: op.id, ...tree });
 		}
 		case "get": {
+			// 字段族归一在任何 HTTP 之前完成（未知名/互斥组合 ⇒ VALIDATION，零请求）。
+			const families = resolveFamilies({
+				include: params.include,
+				exclude: params.exclude,
+				verbose: params.verbose,
+			});
 			const full = await getIssue(cli, params.ref, params.project);
 			const brief = briefIssue(full, { project: params.project });
 			const op = await issueOpBrief(cli, full, { projectPath: params.project });
 			const flags = await topologyFlags(cli, await scopeOf(cli, full, params), params.closedStates);
-			if (params.verbose) return json({ ...full, ...flags });
-			return json({
-				...brief,
-				ref: op.ref,
-				urlHint: op.urlHint,
-				webUrl: op.webUrl,
-				oneLiner: op.oneLiner,
-				...flags,
-				fields: full.fields,
-			});
+			const extras = await projectionExtras(cli, full, params, families, depth);
+			return json(
+				projectIssue({
+					// 展开成匿名对象字面量类型 ⇒ 可直接当 key-value 源读，无需类型断言。
+					wire: { ...full },
+					brief,
+					op,
+					flags,
+					families,
+					extras,
+				})
+			);
 		}
 		default:
 			// 运行时不可能到达（`ReadMethod` 是闭合联合），但外部若绕过 typebox 直调

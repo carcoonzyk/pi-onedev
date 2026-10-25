@@ -82,7 +82,12 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
 
 ### `onedev_issue` — 工单生命周期与子母工单
 
-- `get`: `ref`（`proj#12`；裸 `#12` 需配 `project`）+ `method`（`get`(默认) | `get_comments` | `get_sub_issues` | `get_parent` | `get_fields`）+ `verbose`（返回整张 wire 工单）
+- `get`: `ref`（`proj#12`；裸 `#12` 需配 `project`）+ `method`（`get`(默认) | `get_comments` | `get_sub_issues` | `get_parent` | `get_fields`）+ 输出裁剪 `include` / `exclude`
+  - 字段族：`description`（正文）/ `fields`（自定义字段）/ `counts`（12 个数字计数）/ `comments` / `links` / `tree`（`sub_issues_tree`，带 `truncated`）/ `hygiene`（正文卫生提示），以及 `all`。
+  - **默认集 = `fields` + `counts`**；`include:[...]` 是白名单（`include:[]` = 只回最小集 `MINIMAL_KEYS`），`exclude:[...]` 在默认集上减。未知名 ⇒ VALIDATION 并**列出合法值**。
+  - `include` / `exclude` / `verbose` **三者互斥**（`include:[]` 与"没传"语义相反，静默择一就是猜意图）⇒ 同传一律 VALIDATION 且零 HTTP。
+  - `verbose:true` = `include:["all"]` 的**语法糖**（同一份投影代码，不是第二套实现）。
+  - 没被 include 的族**不会发请求**（裁剪省的是 HTTP，不是"先全拿再删 key"）。
   - `method:"get"` 默认带**拓扑速判**：`has_parent` / `has_children`（严格布尔，根票恒 `false`）+ `sub_issues_summary:{total,completed}`（`completed` 以配置 `closedStates` 为准）。
   - `method:"get_sub_issues"` 配 `depth`：数字=层数（默认 `1`，只取直接子票）；`"all"`=真递归。节点预算 `MAX_SUB_ISSUE_NODES=100`，超限**必回** `truncated:true`（禁止静默截断）。
   - `tree:true` 是 **已废弃的等价别名**，等价于 `method:"get_sub_issues"` + `depth:"all"`（同一份实现，不是第二套）；与不等价的 `method` 同传 ⇒ VALIDATION 且零 HTTP。
@@ -128,7 +133,7 @@ Used by `/wayfinder`. The **map** is an issue whose title carries `[wayfinder:ma
 - **Frontier query**: `onedev_ready({mapRef:"infra#84", blockingSpecIds:[3]})` — 该地图下无阻塞、未指派、无子单的开放子工单（叶子）。`mapRef` 走既有 ref 文法，`project` 可省；不给 `mapRef` 即整项目扫描
 - **Claim**: `onedev_act({action:"claim", ref:"infra#N"})` — 开工**前**认领，别双开
 - **Resolve**: `onedev_comment({action:"add", ref:"infra#N", content:"<resolution>"})` → `onedev_issue({action:"close", refs:["infra#N"]})` → 把 pointer 追加进地图的 Decisions-so-far
-- **Read a whole map**: `onedev_issue({action:"get", ref, verbose:true})` + `onedev_comment({action:"list", ref, limit:100})`
+- **Read a whole map**: `onedev_issue({action:"get", ref, include:["description","fields"]})`（要全字段族再上 `include:["all"]`）+ `onedev_comment({action:"list", ref, limit:100})`
 
 ## Setup / verification
 

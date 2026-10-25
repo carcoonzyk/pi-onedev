@@ -53,6 +53,8 @@ export interface SubIssueTree {
 	truncated: boolean;
 	/** 本次使用的熔断线（回给调用方，避免「为什么只有 100 个」变成猜谜）。 */
 	maxNodes: number;
+	/** 因数据成环/重复而被跳过的节点数（恒有该字段：非 0 即数据异常，不静默吞掉）。 */
+	cycles: number;
 }
 
 /** 拓扑作用域：一张票的定位（项目路径 + 项目 id + 项目内编号）。 */
@@ -140,6 +142,9 @@ interface WalkState {
 	used: number;
 	maxDepth: number;
 	truncated: boolean;
+	/** 已展开/已收录的 internal id：spec 1 数据本应无环，但读接口不能靠"本应"活着。 */
+	visited: Set<number>;
+	cycles: number;
 }
 
 async function expand(
@@ -159,6 +164,13 @@ async function expand(
 	if (rows.length > remaining) state.truncated = true;
 	const nodes: TopoNode[] = [];
 	for (const row of rows.slice(0, remaining)) {
+		if (state.visited.has(row.id)) {
+			// 数据成环（或同一票被重复挂载）：跳过并**计数**，不让递归把预算烧穿。
+			// 重复节点不占节点预算（它不是新节点），但会以 `cycles` 显式回给调用方。
+			state.cycles += 1;
+			continue;
+		}
+		state.visited.add(row.id);
 		state.used += 1;
 		const nodeScope = await refOf(cli, row, scope);
 		const node: TopoNode = {
@@ -189,7 +201,13 @@ export async function buildSubIssueTree(
 ): Promise<SubIssueTree> {
 	const maxNodes = opts.maxNodes ?? MAX_SUB_ISSUE_NODES;
 	if (maxNodes < 1) throw new OneDevError(`maxNodes 必须 >= 1（实际 ${maxNodes}）`);
-	const state: WalkState = { used: 0, maxDepth: 0, truncated: false };
+	const state: WalkState = {
+		used: 0,
+		maxDepth: 0,
+		truncated: false,
+		visited: new Set<number>(),
+		cycles: 0,
+	};
 	const subIssues = await expand(cli, root, 1, opts.depth, state, maxNodes);
 	return {
 		subIssues,
@@ -198,5 +216,6 @@ export async function buildSubIssueTree(
 		maxDepthReached: state.maxDepth,
 		truncated: state.truncated,
 		maxNodes,
+		cycles: state.cycles,
 	};
 }
