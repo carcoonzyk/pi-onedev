@@ -122,6 +122,8 @@ describe("readyIssues wire encoding of titlePrefix/query (vNext E)", () => {
 		});
 		const r = await readyIssues(cli, {
 			project: "demo/proj",
+			// pi-onedev#82：blockingSpecIds 已必填；[] = 显式关闭阻塞过滤（本用例只测 query 编码）。
+			blockingSpecIds: [],
 			closedStates: ["Closed", "Discarded"],
 			titlePrefix: "wf fix",
 			query: '"Assignee" is "me"',

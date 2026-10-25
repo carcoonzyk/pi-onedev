@@ -141,11 +141,13 @@ describe("guard: ready 下推的 query 形态（pi-onedev#96）", () => {
 });
 
 describe("guard: 请求上界恒 1，且阻塞通道不被顺手推下（pi-onedev#96）", () => {
-	it("未给 blockingSpecIds ⇒ 恒 1 请求（N=1/25/60；60 已越过单页窗口 ⇒ 必须给截断提示）", async () => {
+	it("显式 blockingSpecIds: [] ⇒ 恒 1 请求（N=1/25/60；60 已越过单页窗口 ⇒ 必须给截断提示）", async () => {
 		for (const n of [1, 25, 60]) {
 			const srv = await startFakeIssues(childWorld(n));
 			try {
-				const r = await readyIssues(srv.cli, { mapRef: MAP_REF });
+				// pi-onedev#82：省略该参数已改为 fail-closed（0 请求 + VALIDATION，见 ready-blocking-filter 守卫），
+				// 故本轴上界用**显式 []** 表达「本次不要阻塞过滤」。
+				const r = await readyIssues(srv.cli, { mapRef: MAP_REF, blockingSpecIds: [] });
 				expect(srv.requests.length, `N=${n} 的请求数`).toBe(1);
 				const truncated = r.note?.includes("截断") ?? false;
 				expect(truncated, `N=${n} 的截断提示缺失（note=${r.note}）`).toBe(n > 51);
@@ -200,10 +202,14 @@ describe("guard: 请求上界恒 1，且阻塞通道不被顺手推下（pi-oned
 	it("叶子性/未指派下推后，本地不再有 per-candidate 的 /fields 兜底（防两套并存）", async () => {
 		const srv = await startFakeIssues(makeWorld());
 		try {
-			await readyIssues(srv.cli, { mapRef: MAP_REF });
+			await readyIssues(srv.cli, { mapRef: MAP_REF, blockingSpecIds: [] });
 			expect(srv.requests.filter((r) => r.path.endsWith("/fields"))).toEqual([]);
 			// 排序断言：夹具里被指派/被父化的票绝不出现在前沿。
-			const r = await readyIssues(srv.cli, { mapRef: MAP_REF, verbose: true });
+			const r = await readyIssues(srv.cli, {
+				mapRef: MAP_REF,
+				blockingSpecIds: [],
+				verbose: true,
+			});
 			expect(sortedIds(r.issues)).toEqual([10, 11]);
 		} finally {
 			await srv.close();

@@ -20,15 +20,30 @@
  *     that channel. `blockingSpecIds` therefore stays a per-candidate link scan
  *     with unchanged semantics: DIRECTIONAL, incoming-only — being the SOURCE
  *     of such a link never makes an issue not-ready (regression: pi-onedev#2).
+ *
+ * ---------------------------------------------------------------------------
+ * pi-onedev#82 — the blocking filter is now FAIL-CLOSED
+ * ---------------------------------------------------------------------------
+ * Before this, an omitted `blockingSpecIds` silently SKIPPED the filter and the
+ * payload still said `readyCount` / "ready frontier" — one word covering two
+ * different sets, switched by an optional parameter, indistinguishable on the
+ * success path. That is the 3rd recurrence of the same class (#32 / #33 both
+ * closed by editing prose; the mechanism was never constrained).
+ *
+ * Contract now (both halves, because either alone leaves a hole):
+ *   - omitted / `null` / non-array / any non-positive-integer element ⇒ throw
+ *     `VALIDATION` BEFORE any HTTP (fail-closed, `err.code` is the branch key);
+ *   - explicit `[]` ⇒ proceed UNFILTERED, but the payload says so twice:
+ *     `blockingFilterApplied: false` (machine field) plus a `note` sentence.
+ *     `readyCount` under that flag is a candidate count, never a frontier.
  */
 
-import type { OneDevClient } from "./client.js";
+import { type OneDevClient, OneDevError } from "./client.js";
 import { briefIssue } from "./format.js";
 import { ONEDEV_MAX_PAGE_SIZE, listIssuesDetailed } from "./issues/query.js";
 import {
 	DEFAULT_READY_CLOSED_STATES,
 	type ReadyScope,
-	SUB_ISSUES_LINK_NAME,
 	buildReadyQuery,
 	resolveReadyScope,
 } from "./issues/ready-query.js";
@@ -79,9 +94,57 @@ export interface ReadyResult {
 	/** Rows the server returned for the frontier query (post-pushdown: rows examined === rows matched). */
 	checked: number;
 	readyCount: number;
-	blockingSpecIds: number[] | null;
+	/**
+	 * Effective blocking spec ids. Never `null` (pi-onedev#82): `[]` means the
+	 * CALLER EXPLICITLY declared "this instance has no blocking spec" — it does
+	 * not mean "we forgot to filter".
+	 */
+	blockingSpecIds: number[];
+	/**
+	 * `false` ⇒ this payload did NOT pass the blocking filter, so `readyCount` is a
+	 * candidate count, not a frontier. Only reachable via an explicit `[]`
+	 * (pi-onedev#82: omission throws instead of degrading silently).
+	 */
+	blockingFilterApplied: boolean;
 	note: string | null;
 	issues: ReadyIssue[];
+}
+
+/** One fail-closed shape for every `blockingSpecIds` violation (pi-onedev#82). */
+function blockingSpecError(message: string, hint: string): OneDevError {
+	return new OneDevError(message, undefined, true, { code: "VALIDATION", hint });
+}
+
+/**
+ * Resolve + validate `blockingSpecIds` (pi-onedev#82).
+ *
+ * Fail-closed on purpose. A missing list used to silently skip the filter; a
+ * `0`/negative/fractional id would be the same bug wearing a different hat —
+ * the filter "runs" but no real spec id can ever match, so it degenerates into
+ * "unfiltered" while looking filtered. Both shapes throw before any HTTP, with
+ * `code: "VALIDATION"` as the machine-readable branch key.
+ */
+export function resolveBlockingSpecIds(raw: unknown): number[] {
+	if (raw === undefined || raw === null)
+		throw blockingSpecError(
+			"ready: 缺省 blockingSpecIds —— 拒绝返回「未过阻塞过滤」的集合却仍叫 ready/frontier（pi-onedev#82：该静默降级已复发 3 次）。请给阻塞 spec id（如 [3]），或显式传 [] 声明本实例不设阻塞 spec",
+			"blockingSpecIds: [3] = 按「入边且 source 仍开放」过滤；blockingSpecIds: [] = 显式关闭过滤，返回体带 blockingFilterApplied:false（该 readyCount 不是 frontier）"
+		);
+	if (!Array.isArray(raw))
+		throw blockingSpecError(
+			`ready: blockingSpecIds 必须是数字数组（实际 ${typeof raw}）——拒绝静默当成「不过滤」`,
+			"blockingSpecIds: [3]（过滤）或 []（显式关闭）；缺省/非法值一律 fail-closed"
+		);
+	const ids: number[] = [];
+	for (const value of raw) {
+		if (typeof value !== "number" || !Number.isInteger(value) || value <= 0)
+			throw blockingSpecError(
+				`ready: blockingSpecIds 含非法 spec id ${JSON.stringify(value)} —— 只接受正整数（0/负数/小数/字符串永远匹配不到真实 link spec，等价于「过滤器开着却一条边都比不中」= 同一种静默降级）`,
+				"spec id 是实例 link spec 的数字 id（stock 1=Sub Issues / 2=Related，实例自定义见 docs/agents/issue-tracker.md）"
+			);
+		if (!ids.includes(value)) ids.push(value);
+	}
+	return ids;
 }
 
 export async function readyIssues(
@@ -91,6 +154,7 @@ export async function readyIssues(
 		project?: string;
 		/** Wayfinder map anchor, existing ref grammar (`#84` / `pi-onedev#84` / `84`). */
 		mapRef?: string;
+		/** link spec ids treated as "blocking". REQUIRED since pi-onedev#82: omit ⇒ VALIDATION error. */
 		blockingSpecIds?: number[];
 		limit?: number;
 		verbose?: boolean;
@@ -103,11 +167,15 @@ export async function readyIssues(
 	}
 ): Promise<ReadyResult> {
 	const limit = Math.max(1, Math.floor(params.limit ?? 50));
-	const specIds = params.blockingSpecIds ?? null;
 	const closedStates = params.closedStates?.length
 		? params.closedStates
 		: DEFAULT_READY_CLOSED_STATES;
+	// Scope first, then the blocking contract: both are zero-HTTP fail-fasts, and
+	// scope errors are the more actionable ones when both are wrong.
 	const scope: ReadyScope = resolveReadyScope(params);
+	// #82: throws on omission — the silent-skip branch no longer exists.
+	const specIds = resolveBlockingSpecIds(params.blockingSpecIds);
+	const blockingFilterApplied = specIds.length > 0;
 
 	const readyQuery = buildReadyQuery({
 		closedStates,
@@ -130,9 +198,9 @@ export async function readyIssues(
 	});
 
 	const notes: string[] = [];
-	if (!specIds)
+	if (!blockingFilterApplied)
 		notes.push(
-			"no blockingSpecIds given — blocking-dependency filter skipped (link specs are instance-configured; see IMPLEMENTATION-NOTES.md)"
+			"blockingSpecIds 显式为 [] —— 本次结果未经过阻塞过滤（blockingFilterApplied:false）：readyCount 是未过滤候选数，不是 frontier"
 		);
 	if (rows.length >= pageSize)
 		notes.push(`结果可能被单页窗口截断：已返回 ${rows.length} 行达 count=${pageSize}`);
@@ -147,7 +215,7 @@ export async function readyIssues(
 		const assignees = normalizeAssigneeField((wire as { assignees?: unknown }).assignees);
 
 		let blockedBy: number[] | undefined;
-		if (specIds && specIds.length > 0) {
+		if (blockingFilterApplied) {
 			const links = await fetchIssueLinks(cli, wire.id);
 			blockedBy = await findOpenBlockers(cli, wire.id, specIds, closedStates, links);
 			if (blockedBy.length > 0) continue;
@@ -162,6 +230,7 @@ export async function readyIssues(
 		checked: rows.length,
 		readyCount: issues.length,
 		blockingSpecIds: specIds,
+		blockingFilterApplied,
 		note: notes.length > 0 ? notes.join("；") : null,
 		issues: params.verbose ? issues : issues.map((i) => ({ ...i, blockedBy: undefined })),
 	};
