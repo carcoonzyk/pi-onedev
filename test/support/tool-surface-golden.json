@@ -205,10 +205,11 @@
 		{
 			"name": "onedev_ready",
 			"label": "OneDev Ready",
-			"description": "onedev_ready(project | mapRef[, ...]) — wayfinder frontier：非终态（closedStates 配置，默认 [\"Closed\"]）+ 未指派 + 叶子工单（无 Sub Issues）+ （mapRef 给定时）属于该地图 + （blockingSpecIds 给定时）无开放阻塞链。除阻塞过滤外全部下推为单条 query（恒 1 请求）。触发：wayfinder 地图推进——找可认领 ticket、查 ready frontier；mapRef 把前沿锚定到某张地图（如 \"pi-onedev#84\"），省略则按整项目扫描。关键契约：blockingSpecIds 是实例配置的 link spec id（stock OneDev 无专门 blocking），方向性——仅入边阻塞，SOURCE 侧开放邻居不阻塞。失败：结构化信封按 code 分支。",
+			"description": "onedev_ready(project | mapRef, blockingSpecIds[, ...]) — wayfinder frontier：非终态（closedStates 配置，默认 [\"Closed\"]）+ 未指派 + 叶子工单（无 Sub Issues）+ （mapRef 给定时）属于该地图 + （blockingSpecIds 非空时）无开放阻塞链。除阻塞过滤外全部下推为单条 query（恒 1 请求）。触发：wayfinder 地图推进——找可认领 ticket、查 ready frontier；mapRef 把前沿锚定到某张地图（如 \"pi-onedev#84\"），省略则按整项目扫描。关键契约：blockingSpecIds 必填（pi-onedev#82 fail-closed）——缺省是 VALIDATION 错误（拒绝把「未过滤候选」当 frontier 返回），给 spec id 数组（如 [3]）即按入边开放阻塞过滤，显式 [] 表示本实例不设阻塞 spec（返回体 blockingFilterApplied:false，此时 readyCount 不是 frontier）；方向性——仅入边阻塞，SOURCE 侧开放邻居不阻塞。失败：结构化信封按 code 分支。",
 			"promptSnippet": "OneDev ready: open+unassigned+unblocked frontier",
 			"parameters": {
 				"type": "object",
+				"required": ["blockingSpecIds"],
 				"properties": {
 					"project": {
 						"type": "string",
@@ -223,7 +224,7 @@
 						"items": {
 							"type": "number"
 						},
-						"description": "link spec ids treated as \"blocking\" (directional: only incoming edges block — an open SOURCE-side neighbor never blocks); omit to skip blocking filter"
+						"description": "REQUIRED (pi-onedev#82 fail-closed). link spec ids treated as \"blocking\" (directional: only incoming edges block); omit ⇒ VALIDATION error, zero requests. Pass [] to explicitly disable the filter — the result then carries blockingFilterApplied:false and its readyCount is NOT a frontier. Values must be positive integers (spec ids)."
 					},
 					"limit": {
 						"type": "number",

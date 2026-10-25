@@ -145,7 +145,11 @@ describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32)", () => 
 			links: [] as EvalLink[],
 		};
 		await withServer(world, async (cli, requests) => {
-			const r = await readyIssues(cli, { project: PROJECT, verbose: true });
+			const r = await readyIssues(cli, {
+				project: PROJECT,
+				blockingSpecIds: [], // #82：显式关闭阻塞过滤（本用例只验证地图标题排除）
+				verbose: true,
+			});
 			expect(r.readyCount).toBe(2);
 			expect(r.issues.map((i: ReadyIssue) => i.number)).toEqual([2, 3]);
 			// 无 Sub Issues 的空地图只能靠标题判据挡掉，而该判据是纯本地的（0 请求）。
@@ -164,7 +168,11 @@ describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32)", () => 
 			links: [link(101, 1, 10, 1), link(102, 1, 11, 1)],
 		};
 		await withServer(world, async (cli, requests) => {
-			const r = await readyIssues(cli, { project: PROJECT, verbose: true });
+			const r = await readyIssues(cli, {
+				project: PROJECT,
+				blockingSpecIds: [], // #82：显式关闭阻塞过滤（本用例只验证叶子性下推）
+				verbose: true,
+			});
 			expect(r.readyCount).toBe(2);
 			expect(r.issues.map((i: ReadyIssue) => i.number)).toEqual([10, 11]);
 			// 叶子性已下推：父工单在**服务端**就被排除，故客户端根本没看见它。
