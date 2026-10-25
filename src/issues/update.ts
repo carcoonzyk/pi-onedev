@@ -9,6 +9,7 @@ import { type OneDevClient, OneDevError } from "../client.js";
 import { batchItemError, translateError } from "../errors.js";
 import { analyzeAndFix, combineHygiene } from "../text-hygiene.js";
 import type { Issue, OpBrief } from "../types.js";
+import { assertConfidentialFlag, setConfidentialById } from "./confidential.js";
 import { issueOpBrief } from "./read.js";
 import { resolveIssue } from "./ref.js";
 
@@ -23,6 +24,8 @@ export interface BatchUpdateResult extends Partial<OpBrief> {
 	updated?: string[];
 	resolvedBy?: string;
 	hygiene?: string[];
+	/** #66: **回读**后的实际密级（`updated` 含 "confidential" 时才带）。 */
+	confidential?: boolean;
 	error?: string;
 }
 export async function updateIssuesBatch(
@@ -140,6 +143,8 @@ export interface UpdateIssueInput {
 	 * NOT atomic — see resolveDescriptionPayload.
 	 */
 	descriptionMode?: "replace" | "append";
+	/** #66: 密级写入（`POST /issues/{id}/confidential`，写后回读校验）。 */
+	confidential?: boolean;
 	/**
 	 * #42 的锚点外科编辑原语（**尚未实现**）。此字段当前**不可达**（工具面未暴露），
 	 * 存在的唯一目的是把 #92 ⇄ #42 的互斥边界提前钉成可执行挂点：一旦 #42 落地，
@@ -220,6 +225,8 @@ export async function updateIssue(
 		// descriptionEdits 与 description 互斥。两者都属「静默无操作」形态，故响亮失败。
 		assertDescriptionModeSatisfiable(input);
 		assertDescriptionSourcesExclusive(input);
+		// #66 前置校验：密级必须是布尔（在解析/写入之前，零 HTTP）。
+		if (input.confidential !== undefined) assertConfidentialFlag(input.confidential);
 		const wire = await resolveIssue(cli, ref, defaultProject);
 		const changed: string[] = [];
 		const hygieneLists: string[][] = [];
@@ -237,7 +244,14 @@ export async function updateIssue(
 			hygieneLists.push(await updateIssueDescription(cli, wire.id, payload));
 			changed.push("description");
 		}
-		if (changed.length === 0) throw new Error("update 需提供 title 和/或 description");
+		let confidential: boolean | undefined;
+		if (input.confidential !== undefined) {
+			// #66：密级写走已验证端点，并**回读**确认（写后回读不匹配 ⇒ 响亮失败）。
+			confidential = (await setConfidentialById(cli, wire.id, input.confidential)).confidential;
+			changed.push("confidential");
+		}
+		if (changed.length === 0)
+			throw new Error("update 需提供 title / description / confidential 中的至少一项");
 		const brief = await issueOpBrief(cli, {
 			...wire,
 			...(input.title !== undefined ? { title: input.title } : {}),
@@ -246,6 +260,7 @@ export async function updateIssue(
 			ok: true,
 			ref,
 			updated: changed,
+			...(confidential !== undefined ? { confidential } : {}),
 			number: brief.number,
 			id: brief.id,
 			state: brief.state,

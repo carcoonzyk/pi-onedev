@@ -115,6 +115,12 @@ async function startMock(initialDescription: string): Promise<MockHandle> {
 		}
 		if (url.pathname === `/~api/issues/${ISSUE_ID}/fields` && req.method === "GET")
 			return reply(res, 200, { Assignees: [] });
+		// #94 起 `verbose:true` 是 include:["all"] 的语法糖（会读评论与链接两族）；
+		// 本 mock 只服务正文往返，故这两族一律回空集 —— 断言仍只落在正文逐字相等上。
+		if (url.pathname === `/~api/issues/${ISSUE_ID}/links` && req.method === "GET")
+			return reply(res, 200, []);
+		if (url.pathname === `/~api/issues/${ISSUE_ID}/comments` && req.method === "GET")
+			return reply(res, 200, []);
 		if (url.pathname === `/~api/issues/${ISSUE_ID}/description` && req.method === "POST") {
 			readBody(req, (b) => {
 				posts.push(b);

@@ -3,32 +3,36 @@
  * 整合 create/get/update/close/reopen/list，原生支持：
  *   - parentRef：创建时直挂父工单（自动建立 Spec 1 Sub Issues 关联）；
  *   - subIssues：创建时一键批量派生挂载子单；
- *   - tree: true：读取时全景展开子母工单状态与树状完成度；
+ *   - method：读方法枚举（get / get_comments / get_sub_issues / get_parent / get_fields）
+ *     ——`get` 自带 has_parent / has_children / sub_issues_summary 拓扑速判；
+ *     `get_sub_issues` 的 `depth` 支持真递归（`"all"`，带 MAX_NODES 熔断）；
+ *   - tree: true：**已废弃的等价别名**，等价于 `method:"get_sub_issues"` + `depth:"all"`
+ *     （同一份实现，不是第二套）；
  *   - Map Guard：内置守护防止服务端工作流自动连带关闭父地图。
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-import { briefIssue } from "../format.js";
+import { OneDevError } from "../client.js";
 import { briefGlobalIssues } from "../issues/brief.js";
+import { assertConfidentialFlag } from "../issues/confidential.js";
 import { createIssue } from "../issues/create.js";
 import { listIssuesDetailed } from "../issues/query.js";
-import { getIssue, issueOpBrief } from "../issues/read.js";
+import { READ_METHODS, issueRead, resolveReadMethod } from "../issues/read-ops.js";
 import { closeIssue, reopenIssue, stateCandidateNames } from "../issues/transition.js";
 import { updateIssue } from "../issues/update.js";
-import { addLink, listLinks } from "../links.js";
+import { addLink } from "../links.js";
 import * as projectsOps from "../projects.js";
 import { StringEnum, accountParam, verboseParam } from "../tool-params.js";
 import { makeClient, run, stateConfig } from "../tool-runtime.js";
-import type { Issue } from "../types.js";
 
 export function registerIssueTool(api: ExtensionAPI): void {
 	api.registerTool({
 		name: "onedev_issue",
 		label: "OneDev Issue",
 		description:
-			"onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 支持 tree:true 提取子任务树；③ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护。",
+			'onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 "all" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:["all"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护。',
 		promptSnippet: "OneDev issue lifecycle & sub-issues tree management",
 		parameters: Type.Object({
 			action: StringEnum(["get", "create", "update", "close", "reopen", "list"], {
@@ -48,8 +52,23 @@ export function registerIssueTool(api: ExtensionAPI): void {
 			parentRef: Type.Optional(
 				Type.String({ description: "create: 直挂的父工单引用 (自动建立 Spec 1 Sub Issues)" })
 			),
+			method: Type.Optional(
+				StringEnum(READ_METHODS, {
+					description:
+						'get: 读方法。"get"(默认)=单票+拓扑速判；"get_comments"=评论窗口；"get_sub_issues"=子票树（配 depth）；"get_parent"=父票；"get_fields"=自定义字段值',
+				})
+			),
+			depth: Type.Optional(
+				Type.Union([Type.Integer({ minimum: 1 }), Type.Literal("all")], {
+					description:
+						'get/sub_issues: 展开层数。数字=层数（默认 1）；"all"=递归到底（节点预算 MAX_SUB_ISSUE_NODES，超限 truncated:true）',
+				})
+			),
 			tree: Type.Optional(
-				Type.Boolean({ description: "get: 是否递归提取该工单的全部子工单树 (默认 false)" })
+				Type.Boolean({
+					description:
+						'get: 已废弃别名，等价于 method:"get_sub_issues" + depth:"all"（同一份实现；与 method 同传且不等价时报错）',
+				})
 			),
 			subIssues: Type.Optional(
 				Type.Array(
@@ -62,6 +81,18 @@ export function registerIssueTool(api: ExtensionAPI): void {
 			),
 			refs: Type.Optional(Type.Array(Type.String(), { description: "close: 批量关闭的工单列表" })),
 			comment: Type.Optional(Type.String({ description: "close/reopen: 流转留痕评论" })),
+			confidential: Type.Optional(
+				Type.Boolean({
+					description:
+						"create/update: 密级开关（走已验证的 POST /issues/{id}/confidential，写后回读校验）。read 侧恒带 confidential 字段",
+				})
+			),
+			fields: Type.Optional(
+				Type.Record(Type.String(), Type.Unknown(), {
+					description:
+						'close/reopen: 状态流转的字段写入（工作流 promptFields 强约束靠它过关）。形如 {"Resolution":"Fixed"}；批量 close 时同一份字段应用到每个 ref',
+				})
+			),
 			closeMap: Type.Optional(
 				Type.Boolean({ description: "close: 允许关闭 wayfinder:map 主地图而不触发复活" })
 			),
@@ -76,7 +107,22 @@ export function registerIssueTool(api: ExtensionAPI): void {
 						"list: 0-based offset for single-page windowing (when provided, bypasses continuation loop; count is clamped to <=100)",
 				})
 			),
-			verbose: verboseParam(),
+			verbose: verboseParam({
+				description:
+					'get: include:["all"] 的语法糖（全字段族）；不得与 include/exclude 同传。其他 action 忽略',
+			}),
+			include: Type.Optional(
+				Type.Array(Type.String(), {
+					description:
+						"get: 字段族白名单（替代裸 verbose）。合法值：description | fields | counts | comments | links | tree | hygiene | all；未知值报错并列合法值。与 exclude/verbose 互斥",
+				})
+			),
+			exclude: Type.Optional(
+				Type.Array(Type.String(), {
+					description:
+						"get: 在默认集（fields + counts）上减去字段族。合法值同 include；不可与 include/verbose 同传",
+				})
+			),
 		}),
 		async execute(_id, params) {
 			return run(async () => {
@@ -86,11 +132,14 @@ export function registerIssueTool(api: ExtensionAPI): void {
 						if (!params.project || !params.title) {
 							return "error: action=create requires project + title";
 						}
+						// #66 前置校验：密级形状错时**一张票都不建**（连项目解析都不发）。
+						if (params.confidential !== undefined) assertConfidentialFlag(params.confidential);
 						const proj = await projectsOps.resolveProject(cli, params.project);
 						const created = await createIssue(cli, {
 							projectId: proj.id,
 							title: params.title,
 							description: params.description,
+							confidential: params.confidential,
 						});
 						const currentRef = `${proj.path}#${created.number}`;
 						let parentLinked = false;
@@ -143,60 +192,22 @@ export function registerIssueTool(api: ExtensionAPI): void {
 					}
 					case "get": {
 						if (!params.ref) return "error: action=get requires ref";
-						const full = await getIssue(cli, params.ref, params.project);
-						const brief = briefIssue(full, { project: params.project });
-						const op = await issueOpBrief(cli, full, { projectPath: params.project });
-						let treeData: unknown = undefined;
-						if (params.tree) {
-							try {
-								const links = await listLinks(cli, {
-									ref: params.ref,
-									defaultProject: params.project,
-								});
-								const childLinks = links.filter((l) => l.specId === 1 && l.sourceId === full.id);
-								const children = await Promise.all(
-									childLinks.map(async (l) => {
-										try {
-											const childIssue = await cli.get<Issue>(`/issues/${l.targetId}`);
-											const childBrief = briefIssue(childIssue);
-											return {
-												ref: childBrief.urlHint,
-												number: childBrief.number,
-												state: childBrief.state,
-												title: childBrief.title,
-											};
-										} catch {
-											return { id: l.targetId, status: "fetch_failed" };
-										}
-									})
-								);
-								treeData = {
-									ref: op.ref,
-									title: full.title,
-									state: full.state,
-									subIssuesCount: children.length,
-									subIssues: children,
-								};
-							} catch (e) {
-								treeData = { error: `Failed to load sub-issue tree: ${String(e)}` };
-							}
-						}
-						if (!params.verbose) {
-							return JSON.stringify(
-								{
-									...brief,
-									ref: op.ref,
-									urlHint: op.urlHint,
-									webUrl: op.webUrl,
-									oneLiner: op.oneLiner,
-									fields: full.fields,
-									...(treeData ? { tree: treeData } : {}),
-								},
-								null,
-								2
-							);
-						}
-						return JSON.stringify({ ...full, ...(treeData ? { tree: treeData } : {}) }, null, 2);
+						const method = resolveReadMethod(params.method, params.tree);
+						// `tree:true` 的别名语义：method=get_sub_issues + depth="all"（同一份实现）。
+						const depth = params.depth ?? (params.tree ? "all" : undefined);
+						const cfg = stateConfig();
+						return issueRead(cli, {
+							ref: params.ref,
+							project: params.project,
+							method,
+							depth,
+							limit: params.limit,
+							offset: params.offset,
+							verbose: params.verbose,
+							include: params.include,
+							exclude: params.exclude,
+							closedStates: cfg.closedStates,
+						});
 					}
 					case "close": {
 						const cfg = stateConfig();
@@ -205,6 +216,7 @@ export function registerIssueTool(api: ExtensionAPI): void {
 						if (targets.length === 0) return "error: action=close requires ref or refs:[]";
 						const r = await closeIssue(cli, targets, {
 							comment: params.comment,
+							fields: params.fields,
 							defaultProject: params.project,
 							closedStates: cfg.closedStates,
 							stateCandidates: candidates,
@@ -220,6 +232,7 @@ export function registerIssueTool(api: ExtensionAPI): void {
 						const r = await reopenIssue(cli, params.ref, params.comment, params.project, {
 							reopenState: cfg.reopenState,
 							stateCandidates: candidates,
+							fields: params.fields,
 						});
 						return JSON.stringify(r, null, 2);
 					}
@@ -233,6 +246,8 @@ export function registerIssueTool(api: ExtensionAPI): void {
 								description: params.description,
 								// pi-onedev#92：能力(a)与可达性(b)的接线段——不传则仍是 replace。
 								descriptionMode: params.descriptionMode,
+								// pi-onedev#66：密级写（写后回读校验）。
+								confidential: params.confidential,
 							},
 							params.project
 						);
