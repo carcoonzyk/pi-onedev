@@ -19,6 +19,8 @@ wayfinder「pi-onedev vNext」决议实施（契约 A–H）：
 - `onedev_comment action=list` **客户端窗口化**（pi-onedev#83）：服务端 `GET /issues/{id}/comments` 不接受 offset/count（#88 实测），只能客户端做。新增 `order: "asc"|"desc"`（默认 `asc`，向后兼容）、`offset`（0-based，作用在排序之后）；响应从裸数组改为 `{order, offset, limit, totalCount, returned, truncated, nextOffset, comments, hint?}` —— 长命工单（地图/grilling 票）的尾部裁决不再结构性不可达。**不承诺带宽优化**（服务端仍回全量，省的是上下文）；`limit` 超客户端上限 200 或非法值 ⇒ VALIDATION 响亮报错（绝不静默钳制），窗口未覆盖全部评论时 `truncated: true` + `hint` 指路（消灭静默截断）
 - onedev_ready 新参数（E）：`titlePrefix`（Title contains）、`query`（原始查询透传）、`closedStates`（多终态排除链，工具层从 config 注入）；阻塞者判定从 `state==="Open"` 改为「不在 closedStates 中」（大小写不敏感）
 - onedev_ready 单 query 下推（pi-onedev#96）：未指派（`"Assignees" is empty`）、叶子性（`not (has any "Sub Issues")`）与图归属（`any "Parent Issue" matching (…)`）全部下推为一条 list query，**未给 `blockingSpecIds` 时恒 1 次 HTTP**（改造前 2N）；新增 `mapRef` 参数（既有 ref 文法）把前沿锚定到某张地图，`project` 降为可省（仅当 `mapRef` 带项目前缀）；两者都给且不一致 ⇒ fail-fast 不发请求
+- 工单模板 `onedev_issue action="template"`（pi-onedev#81）：**纯插件侧**内置骨架 + 变量填充，**零 HTTP / 零凭据**。`map`（wayfinder 五段式 Destination / Notes / Decisions so far / Not yet specified / Out of scope）、`research`（Question / Findings）、`task`（Question / Work / Done when）；不带 `templateKind` ⇒ 返回模板目录（自省）；未知 kind / 未知变量名 / 必填缺失 ⇒ `VALIDATION` 并列出合法清单，可选变量缺失渲染为可见 `<!-- TODO(name) -->`。`create` 不传 `description` 而传 `templateKind` ⇒ 正文**自动回填**（与 `description` 互斥，`templateVars` 无 `templateKind` 也报错；两者都在**建单之前**判，零工单零请求）。之所以不做服务端自省：`IssueTemplate` 模型虽在，但本实例 `~api` 面**没有读模板的端点**
+- 建档流程抽为 `src/tools/issue-create.ts`（pi-onedev#81）：把「密级形状 → 模板回填 → resolveProject → createIssue → parent/sub 关联」写成**线性前置校验链**，使“每条校验真的在建单之前跑”成为可读可测的事实
 
 ### Removed
 

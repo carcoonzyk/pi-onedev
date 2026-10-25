@@ -38,8 +38,18 @@
 - 不传 `descriptionMode` 时行为与接线前**逐字相同**（默认且唯一可达路径仍是 replace）；
 - 两条前置校验发生在**任何 REST 调用之前**（正文逐字不变，绝不"先写半篇再报错"）：
   - `descriptionMode:"append"` 但无 `description` ⇒ `code: VALIDATION` 报错（只 append 而无新正文是"什么都不会发生"的请求，静默放过会被误读成追加成功）；
-  - `description` 与 `descriptionEdits` 同传 ⇒ `code: VALIDATION` 报错（#42 锚点外科编辑另一个原语，尚未实现；此互斥挂点已就位）。
+  - `description` 与锚点编辑原语（#42）同传 ⇒ `code: VALIDATION`（两套正文来源并存时“谁赢”是歧义）；
 - 守卫：`test/guards/description-mode-wiring.guard.test.ts` 全部**穿过注册面**（真 import dist、真调 `registerTool` 定义、真 `execute`、真 HTTP mock），断言落在**回读正文的逐字相等**上。
+
+### 工单模板 template（#81）
+
+`onedev_issue({action:"template", templateKind, templateVars})`——**纯插件侧**渲染，**零 HTTP / 零凭据**。
+
+- 为何不在服务端读：`IssueTemplate` 模型确实存在（`GlobalIssueSetting.issueTemplates`），但本实例 `~api` 面**没有任何端点把模板读出来** ⇒ 不猜端点、不造“以为拿到了”的假象，内置模板为唯一真相源。
+- 内置 kind：`map`（wayfinder 五段式：`## Destination` / `## Notes` / `## Decisions so far` / `## Not yet specified` / `## Out of scope`）、`research`（`## Question` / `## Findings`）、`task`（`## Question` / `## Work` / `## Done when`）。
+- 不带 `templateKind` ⇒ 返回模板目录（自省）；变量规则：未知变量名 / 必填缺失 ⇒ VALIDATION 并列出合法清单，可选变量缺失渲染为**可见**的 `<!-- TODO(name) -->`（不是空白）。
+- `create` 不传 `description` 而传 `templateKind` ⇒ 正文**自动回填**（判据钉在 `POST /issues` 的 description 体上）；`description` 与 `templateKind` 同传、或 `templateVars` 无 `templateKind` ⇒ VALIDATION 且**零工单零请求**。
+- 守卫：`test/guards/issue-templates.guard.test.ts`（含“从注册面删掉 `templateKind` ⇒ golden 差异点名它”的负控）。
 
 ### 全局 list 的 urlHint（R2 #15）
 

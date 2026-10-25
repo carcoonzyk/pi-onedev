@@ -14,7 +14,7 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 
 | 工具 | Tier | 职责 | action |
 | ---- | ---- | ---- | ------ |
-| `onedev_issue` | 1 | 工单生命周期 + 子母工单一等公民 | `get` `create` `update` `close` `reopen` `list` |
+| `onedev_issue` | 1 | 工单生命周期 + 子母工单一等公民 | `get` `create` `update` `close` `reopen` `list` `template` |
 | `onedev_comment` | 1 | 评论留痕（ADR / 反证 / 门禁证据） | `add` `list` |
 | `onedev_ready` | 1 | wayfinder 就绪前沿 | —（参数化查询：`project` / `blockingSpecIds` / `titlePrefix` / `query` / `closedStates` / `limit`） |
 | `onedev_act` | 2 | 运维聚合 | `claim` `link` `pulls` `builds` `iterations` `projects` `search` `context` |
@@ -28,7 +28,9 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 - **`has any` 不加引号**：`has any "Sub Issues"` ✅ ／ `"has any" "Sub Issues"` ❌ 406。引号只包 **link 名字**这个操作数，不包算子。
 - **无 link spec 枚举端点**（`/~api/link-specs` → 404）：DSL 只吃 link 的**名字**，工具只吃数字 `id`，两者不可互推 ⇒ `blockingSpecIds`（id）与 link 名字必须**同时**记在本文件里，改名即断。
 - **issue 没有 label 实体**：OneDev 无 `IssueLabel`（`LabelSpec` 只服务 Project / Build / Pack / PullRequest；#23 / #28 裁定）⇒ **不能**给工单打 `wayfinder:map` 之类的标签。打标走工单的**多值 `ChoiceField`**（值是 Hex 色值），且字段需先在实例级 provision（#85 / #89）。wayfinder 的类型语义因此承载在**标题前缀**上（见 Wayfinding operations），`onedev_ready` 也是按**标题**排除地图根单。
-- **`descriptionMode:"append"` 已可达（#92 已落地）**：`onedev_issue({action:"update"})` 现支持 `descriptionMode:"replace"`(默认) | `"append"`；`append` 是**读改写**（先 GET 当前正文再追加，非原子，并发编辑可能丢失），不是整段替换。两处前置校验在**任何 REST 调用之前**触发（正文逐字不变）：`append` 不带 `description` ⇒ VALIDATION；`description` 与 `descriptionEdits` 同传 ⇒ VALIDATION（互斥）。
+- **`descriptionMode:"append"` 已可达（#92 已落地）**：`onedev_issue({action:"update"})` 现支持 `descriptionMode:"replace"`(默认) | `"append"`；`append` 是**读改写**（先 GET 当前正文再追加，非原子，并发编辑可能丢失），不是整段替换。前置校验在**任何 REST 调用之前**触发（正文逐字不变）：`append` 不带 `description` ⇒ VALIDATION；`description` 与锚点编辑原语同传 ⇒ VALIDATION（互斥）。
+
+- **工单模板是插件侧内置的（#81）**：服务端确有 `IssueTemplate` 模型，但本实例 `~api` 面**没有读模板的端点**。`onedev_issue({action:"template"})` 零 HTTP 渲染内置骨架：`map`（wayfinder 五段式：`## Destination` / `## Notes` / `## Decisions so far` / `## Not yet specified` / `## Out of scope`）、`research`（`## Question` / `## Findings`）、`task`（`## Question` / `## Work` / `## Done when`）。不带 `templateKind` ⇒ 返回模板目录（自省）。`create` 不传 `description` 而传 `templateKind` ⇒ 正文**自动回填**；`description` 与 `templateKind` 同传 ⇒ VALIDATION 且零工单。
 
 <!-- wayfinder:blocks-spec -->
 > Mapping: parent → spec 1 (Sub Issues / Parent Issue), blocks → spec 3 (Blocks N:N; whichever allocated).
@@ -95,7 +97,7 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
   - `method:"get_sub_issues"` 配 `depth`：数字=层数（默认 `1`，只取直接子票）；`"all"`=真递归。节点预算 `MAX_SUB_ISSUE_NODES=100`，超限**必回** `truncated:true`（禁止静默截断）。
   - `tree:true` 是 **已废弃的等价别名**，等价于 `method:"get_sub_issues"` + `depth:"all"`（同一份实现，不是第二套）；与不等价的 `method` 同传 ⇒ VALIDATION 且零 HTTP。
   - 父/子通道是 **DSL 下推**：子票 `any "Parent Issue" matching (…)`、父票 `any "Sub Issues" matching (…)` —— 一次请求取整层（含 state/title/number），不是逐票 `GET /links`。
-- `create`: `project` + `title`，可选 `description`、`parentRef`（直挂父单，自动建 spec 1 边）、`subIssues:[{title,description}]`（批量派生并挂载）、`confidential`（#66 密级；建票后立刻走已验证的置密端点并回读，非布尔 ⇒ 一张票都不建）
+- `create`: `project` + `title`，可选 `description`、`parentRef`（直挂父单，自动建 spec 1 边）、`subIssues:[{title,description}]`（批量派生并挂载）、`confidential`（#66 密级；建票后立刻走已验证的置密端点并回读，非布尔 ⇒ 一张票都不建）、`templateKind`+`templateVars`（#81 模板回填：不传 `description` 时由内置骨架渲染正文；与 `description` 互斥，`templateVars` 无 `templateKind` 也报错，两者都在**建单之前**判、零工单零请求）
 - `update`: `ref` + `title` / `description` / `confidential`（任一即可），可选 `descriptionMode:"replace"`(默认，整段覆盖) | `"append"`（先读当前正文再追加，用空行分隔；GET-modify-write，**非原子**）。不传 `descriptionMode` 时行为与旧版完全一致；`append` 不带 `description`、或 `description` 与 `descriptionEdits` 同传 ⇒ VALIDATION（均在任何 REST 调用之前报错）。`confidential` 走 `POST /issues/{id}/confidential`（实体体即布尔值），**写后回读**校验：回读不匹配 ⇒ `UPSTREAM`，绝不假报成功
 - `close`: `ref` 或 `refs:[...]`（批量、部分失败不中断 → `{total,succeeded,failed,results}`，成功项=op brief、失败项=`{ref,code,message}`）+ 可选 `comment` + 可选 `fields`（状态流转字段写入：工作流 **promptFields** 强约束靠它过关；批量时同一份字段应用到每个 ref，形状在发请求前校验）；内置 **Map Guard**：命中 `wayfinder:map` 标题的根单不会被连带关闭（真要关须显式 `closeMap:true`）
 - `reopen`: `ref`（单个）+ 可选 `comment` + 可选 `fields`（同 `close`）

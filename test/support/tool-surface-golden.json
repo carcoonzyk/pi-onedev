@@ -3,7 +3,7 @@
 		{
 			"name": "onedev_issue",
 			"label": "OneDev Issue",
-			"description": "onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 \"all\" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:[\"all\"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护。",
+			"description": "onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 \"all\" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:[\"all\"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填。",
 			"promptSnippet": "OneDev issue lifecycle & sub-issues tree management",
 			"parameters": {
 				"type": "object",
@@ -34,9 +34,13 @@
 							{
 								"type": "string",
 								"const": "list"
+							},
+							{
+								"type": "string",
+								"const": "template"
 							}
 						],
-						"description": "Issue action: get | create | update | close | reopen | list"
+						"description": "Issue action: get | create | update | close | reopen | list | template"
 					},
 					"account": {
 						"type": "string",
@@ -57,6 +61,32 @@
 					"description": {
 						"type": "string",
 						"description": "工单正文 markdown"
+					},
+					"templateKind": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "map"
+							},
+							{
+								"type": "string",
+								"const": "research"
+							},
+							{
+								"type": "string",
+								"const": "task"
+							}
+						],
+						"description": "template/create: 内置模板 kind。action=template 时不传则返回模板目录；action=create 时不传 description 则由它自动回填正文"
+					},
+					"templateVars": {
+						"type": "object",
+						"patternProperties": {
+							"^.*$": {
+								"type": "string"
+							}
+						},
+						"description": "template/create: 模板变量表。未知变量名 / 必填缺失 ⇒ VALIDATION；可选变量缺失渲染为 <!-- TODO(name) -->"
 					},
 					"descriptionMode": {
 						"anyOf": [
