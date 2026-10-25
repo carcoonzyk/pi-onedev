@@ -16,6 +16,7 @@ import { Type } from "typebox";
 
 import { OneDevError } from "../client.js";
 import { briefGlobalIssues } from "../issues/brief.js";
+import { assertConfidentialFlag } from "../issues/confidential.js";
 import { createIssue } from "../issues/create.js";
 import { listIssuesDetailed } from "../issues/query.js";
 import { READ_METHODS, issueRead, resolveReadMethod } from "../issues/read-ops.js";
@@ -80,6 +81,12 @@ export function registerIssueTool(api: ExtensionAPI): void {
 			),
 			refs: Type.Optional(Type.Array(Type.String(), { description: "close: 批量关闭的工单列表" })),
 			comment: Type.Optional(Type.String({ description: "close/reopen: 流转留痕评论" })),
+			confidential: Type.Optional(
+				Type.Boolean({
+					description:
+						"create/update: 密级开关（走已验证的 POST /issues/{id}/confidential，写后回读校验）。read 侧恒带 confidential 字段",
+				})
+			),
 			fields: Type.Optional(
 				Type.Record(Type.String(), Type.Unknown(), {
 					description:
@@ -125,11 +132,14 @@ export function registerIssueTool(api: ExtensionAPI): void {
 						if (!params.project || !params.title) {
 							return "error: action=create requires project + title";
 						}
+						// #66 前置校验：密级形状错时**一张票都不建**（连项目解析都不发）。
+						if (params.confidential !== undefined) assertConfidentialFlag(params.confidential);
 						const proj = await projectsOps.resolveProject(cli, params.project);
 						const created = await createIssue(cli, {
 							projectId: proj.id,
 							title: params.title,
 							description: params.description,
+							confidential: params.confidential,
 						});
 						const currentRef = `${proj.path}#${created.number}`;
 						let parentLinked = false;
@@ -236,6 +246,8 @@ export function registerIssueTool(api: ExtensionAPI): void {
 								description: params.description,
 								// pi-onedev#92：能力(a)与可达性(b)的接线段——不传则仍是 replace。
 								descriptionMode: params.descriptionMode,
+								// pi-onedev#66：密级写（写后回读校验）。
+								confidential: params.confidential,
 							},
 							params.project
 						);

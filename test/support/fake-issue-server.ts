@@ -60,6 +60,8 @@ export interface FakeIssueServerOptions {
 	 * `Field "<name>" is required for this transition`（#69 的判据形态）。
 	 */
 	requireTransitionFields?: string[];
+	/** 模拟"服务端回了 200 但密级没变"（#66 的写后回读校验判据）。 */
+	ignoreConfidential?: boolean;
 }
 
 export interface FakeIssueServer {
@@ -105,6 +107,7 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 	const confidential = new Map<number, boolean>();
 	let transitionFailure = opts.transitionFailure ?? null;
 	const requiredFields = opts.requireTransitionFields ?? [];
+	const ignoreConfidential = opts.ignoreConfidential === true;
 
 	const paths = [...new Set(issues.map((i) => i.projectPath))];
 	const projectIds: Record<string, number> =
@@ -151,6 +154,13 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 
 		if (!req.headers.authorization) return reply(res, 401, { error: "unauthorized" });
 		if (path === "/~api/users/me") return reply(res, 200, { id: 1, name: "fixture-user" });
+
+		if (path === "/~api/projects" && req.method === "GET")
+			return reply(
+				res,
+				200,
+				[...pathOfId.entries()].map(([id, p]) => ({ id, path: p, name: p }))
+			);
 
 		const project = /^\/~api\/projects\/(\d+)$/.exec(path);
 		if (project && req.method === "GET") {
@@ -206,7 +216,7 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 			readBody(req, (b) => {
 				record.body = b;
 				confidentialPosts.push({ id, body: b });
-				confidential.set(id, b.trim() === "true");
+				if (!ignoreConfidential) confidential.set(id, b.trim() === "true");
 				res.writeHead(200, { "content-type": "application/json" });
 				res.end("");
 			});

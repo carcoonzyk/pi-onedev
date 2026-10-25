@@ -44,6 +44,8 @@ export const MINIMAL_KEYS = [
 	"urlHint",
 	"webUrl",
 	"oneLiner",
+	// #66：密级是**身份级**信息（读一张票必须一眼看出它是不是机密），故恒在最小集里。
+	"confidential",
 	"has_parent",
 	"has_children",
 	"sub_issues_summary",
@@ -188,6 +190,7 @@ export function projectIssue(input: ProjectionInput): Record<string, unknown> {
 		urlHint: op.urlHint,
 		webUrl: op.webUrl,
 		oneLiner: op.oneLiner,
+		confidential: wire.confidential === true,
 		has_parent: flags.has_parent,
 		has_children: flags.has_children,
 		sub_issues_summary: flags.sub_issues_summary,

@@ -146,6 +146,10 @@
 						"type": "string",
 						"description": "close/reopen: 流转留痕评论"
 					},
+					"confidential": {
+						"type": "boolean",
+						"description": "create/update: 密级开关（走已验证的 POST /issues/{id}/confidential，写后回读校验）。read 侧恒带 confidential 字段"
+					},
 					"fields": {
 						"type": "object",
 						"patternProperties": {

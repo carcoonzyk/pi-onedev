@@ -21,6 +21,8 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 
 ## Hard facts — 踩过就会再踩
 
+- **密级走独立端点（#66，一手实测 2026-10-26）**：`POST /issues/{id}/confidential`，`content-type: application/json`、**实体体就是那个布尔值本身**（`true` / `false`）；回读 `GET /issues/{id}` 的 `confidential` 字段为真值。创建接口的 `confidential` 字段**未在本实例验证** ⇒ 插件不往创建体里塞它，改为"建票后立刻置密 + 回读"。**定向授权面**（`POST /issue-authorizations` / `GET /issues/{id}/authorizations`）不在 #66 范围，另立票。
+
 - **Sub Issues(spec 1) 是 1:N**：一张子票**只能有一个父**。迁移父子关系必须**先断旧边、再挂新边**（先挂会 400；`src/errors.ts` 会把服务端原话翻成「该工单已有一个父节点」）。断边先用 `onedev_act({action:"link", linkAction:"list", ref})` 取 `linkId`，再 `linkAction:"remove"`。
 - **`not` 必须带括号**：`not (has any "Sub Issues")` ✅ ／ `not has any "Sub Issues"` ❌ 406。括号是语法，不是风格。
 - **`has any` 不加引号**：`has any "Sub Issues"` ✅ ／ `"has any" "Sub Issues"` ❌ 406。引号只包 **link 名字**这个操作数，不包算子。
@@ -88,12 +90,13 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
   - `include` / `exclude` / `verbose` **三者互斥**（`include:[]` 与"没传"语义相反，静默择一就是猜意图）⇒ 同传一律 VALIDATION 且零 HTTP。
   - `verbose:true` = `include:["all"]` 的**语法糖**（同一份投影代码，不是第二套实现）。
   - 没被 include 的族**不会发请求**（裁剪省的是 HTTP，不是"先全拿再删 key"）。
+  - 最小集**恒带** `confidential`（密级是身份级信息）。
   - `method:"get"` 默认带**拓扑速判**：`has_parent` / `has_children`（严格布尔，根票恒 `false`）+ `sub_issues_summary:{total,completed}`（`completed` 以配置 `closedStates` 为准）。
   - `method:"get_sub_issues"` 配 `depth`：数字=层数（默认 `1`，只取直接子票）；`"all"`=真递归。节点预算 `MAX_SUB_ISSUE_NODES=100`，超限**必回** `truncated:true`（禁止静默截断）。
   - `tree:true` 是 **已废弃的等价别名**，等价于 `method:"get_sub_issues"` + `depth:"all"`（同一份实现，不是第二套）；与不等价的 `method` 同传 ⇒ VALIDATION 且零 HTTP。
   - 父/子通道是 **DSL 下推**：子票 `any "Parent Issue" matching (…)`、父票 `any "Sub Issues" matching (…)` —— 一次请求取整层（含 state/title/number），不是逐票 `GET /links`。
-- `create`: `project` + `title`，可选 `description`、`parentRef`（直挂父单，自动建 spec 1 边）、`subIssues:[{title,description}]`（批量派生并挂载）
-- `update`: `ref` + `title` / `description`，可选 `descriptionMode:"replace"`(默认，整段覆盖) | `"append"`（先读当前正文再追加，用空行分隔；GET-modify-write，**非原子**）。不传 `descriptionMode` 时行为与旧版完全一致；`append` 不带 `description`、或 `description` 与 `descriptionEdits` 同传 ⇒ VALIDATION（均在任何 REST 调用之前报错）
+- `create`: `project` + `title`，可选 `description`、`parentRef`（直挂父单，自动建 spec 1 边）、`subIssues:[{title,description}]`（批量派生并挂载）、`confidential`（#66 密级；建票后立刻走已验证的置密端点并回读，非布尔 ⇒ 一张票都不建）
+- `update`: `ref` + `title` / `description` / `confidential`（任一即可），可选 `descriptionMode:"replace"`(默认，整段覆盖) | `"append"`（先读当前正文再追加，用空行分隔；GET-modify-write，**非原子**）。不传 `descriptionMode` 时行为与旧版完全一致；`append` 不带 `description`、或 `description` 与 `descriptionEdits` 同传 ⇒ VALIDATION（均在任何 REST 调用之前报错）。`confidential` 走 `POST /issues/{id}/confidential`（实体体即布尔值），**写后回读**校验：回读不匹配 ⇒ `UPSTREAM`，绝不假报成功
 - `close`: `ref` 或 `refs:[...]`（批量、部分失败不中断 → `{total,succeeded,failed,results}`，成功项=op brief、失败项=`{ref,code,message}`）+ 可选 `comment` + 可选 `fields`（状态流转字段写入：工作流 **promptFields** 强约束靠它过关；批量时同一份字段应用到每个 ref，形状在发请求前校验）；内置 **Map Guard**：命中 `wayfinder:map` 标题的根单不会被连带关闭（真要关须显式 `closeMap:true`）
 - `reopen`: `ref`（单个）+ 可选 `comment` + 可选 `fields`（同 `close`）
 - `list`: `project` / `state` / `query`（原始 DSL）/ `limit`（默认 50）/ `offset`（单页窗口；给了 offset 即绕过自动翻页）
