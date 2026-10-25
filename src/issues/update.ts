@@ -10,8 +10,18 @@ import { batchItemError, translateError } from "../errors.js";
 import { analyzeAndFix, combineHygiene } from "../text-hygiene.js";
 import type { Issue, OpBrief } from "../types.js";
 import { assertConfidentialFlag, setConfidentialById } from "./confidential.js";
+import {
+	type DescriptionEdit,
+	type EditDelta,
+	assertDescriptionEditsShape,
+	planDescriptionEdits,
+} from "./description-edits.js";
 import { issueOpBrief } from "./read.js";
 import { resolveIssue } from "./ref.js";
+import {
+	assertDescriptionModeSatisfiable,
+	assertDescriptionSourcesExclusive,
+} from "./update-guards.js";
 
 export interface BatchUpdateInput {
 	ref: string;
@@ -26,6 +36,8 @@ export interface BatchUpdateResult extends Partial<OpBrief> {
 	hygiene?: string[];
 	/** #66: **回读**后的实际密级（`updated` 含 "confidential" 时才带）。 */
 	confidential?: boolean;
+	/** #42: 逐条锚点编辑的 diff 摘要（`updated` 含 "description" 且走 descriptionEdits 时才带）。 */
+	descriptionDeltas?: EditDelta[];
 	error?: string;
 }
 export async function updateIssuesBatch(
@@ -146,67 +158,32 @@ export interface UpdateIssueInput {
 	/** #66: 密级写入（`POST /issues/{id}/confidential`，写后回读校验）。 */
 	confidential?: boolean;
 	/**
-	 * #42 的锚点外科编辑原语（**尚未实现**）。此字段当前**不可达**（工具面未暴露），
-	 * 存在的唯一目的是把 #92 ⇄ #42 的互斥边界提前钉成可执行挂点：一旦 #42 落地，
-	 * 它必须走 {@link assertDescriptionSourcesExclusive}，而不是与 `description` 静默择一。
+	 * #42: **锚点外科编辑**原语。每条 `oldText` 必须在**同一份原始正文**里恰好命中一次，
+	 * 0 次 / ≥2 次 / 区间重叠 ⇒ VALIDATION 且零写入（全或无）；与 `description` 互斥。
+	 * 接线见 {@link applyDescriptionEdits}。
 	 */
-	descriptionEdits?: unknown;
+	descriptionEdits?: DescriptionEdit[];
 }
 
 /**
- * #92 ⇄ #42 边界（互斥校验挂点）：`description`（整篇覆盖/追加）与
- * `descriptionEdits`（锚点外科编辑，另一个原语）**互斥**。
+ * #42 写入路径：一次 GET → 全或无 splice → 一次 POST。
  *
- * 同传 ⇒ 立即 VALIDATION 报错（绝不静默择一，也绝不在发出写请求后再报错）；
- * 只给 `descriptionEdits` ⇒ 报「尚未实现」而不是静默无操作 —— 后者会让调用方
- * 以为改成功了（#42 记载的事故形态正是「以为改了」）。
+ * 原始正文取 `GET /issues/{id}` 的 `description`（**唯一的正文真相源**，不拿列表页的
+ * 投影当底稿）；splice 由 `planDescriptionEdits` 做（唯一性 + 重叠断言，失败即抛、
+ * 此时一次 POST 都未发出）。写走 {@link updateIssueDescription}，与 `description`
+ * 路径**同一条**写入通道——于是 content-type 面只有一处来源（`application/json`），
+ * 不存在"#42 自己另开一条可能用 text/plain 的静默 200 通道"。
  */
-function assertDescriptionSourcesExclusive(input: {
-	description?: string;
-	descriptionEdits?: unknown;
-}): void {
-	if (input.descriptionEdits === undefined) return;
-	if (input.description !== undefined) {
-		throw new OneDevError(
-			"description 与 descriptionEdits 互斥：整篇覆盖/追加 与 锚点外科编辑 不能在同一次 update 中同时提供（未发出任何写请求）",
-			undefined,
-			true,
-			{
-				code: "VALIDATION",
-				hint: "二选一：整篇（replace/append）请只传 description；锚点编辑请只传 descriptionEdits（#42 落地后才可用）",
-			}
-		);
-	}
-	throw new OneDevError(
-		"descriptionEdits 尚未实现（pi-onedev#42）：当前不支持锚点外科编辑（未发出任何写请求）",
-		undefined,
-		true,
-		{
-			code: "VALIDATION",
-			hint: "暂用 description + descriptionMode=append 追加；整篇改写用 descriptionMode=replace",
-		}
-	);
-}
-
-/**
- * `descriptionMode=append` 必须带着新正文 —— 只 append 而无 `description` 是一个
- * **什么都不会发生**的请求；静默放过会让调用方误以为追加成功。故响亮报错
- * （VALIDATION），且校验发生在任何 REST 调用**之前**（正文逐字不变）。
- */
-function assertDescriptionModeSatisfiable(input: {
-	description?: string;
-	descriptionMode?: "replace" | "append";
-}): void {
-	if (input.descriptionMode !== "append" || input.description !== undefined) return;
-	throw new OneDevError(
-		"descriptionMode=append 需要同时提供 description：只 append 而无新正文没有任何可写入的内容（未发出任何写请求）",
-		undefined,
-		true,
-		{
-			code: "VALIDATION",
-			hint: "要改标题请只传 title（不要带 descriptionMode）；要保留旧正文再追加请传 description + descriptionMode=append",
-		}
-	);
+async function applyDescriptionEdits(
+	cli: OneDevClient,
+	internalId: number,
+	edits: DescriptionEdit[]
+): Promise<{ hygiene: string[]; deltas: EditDelta[] }> {
+	const fresh = await cli.get<Issue>(`/issues/${internalId}`);
+	const original = typeof fresh?.description === "string" ? fresh.description : "";
+	const plan = planDescriptionEdits(original, edits);
+	const hygiene = await updateIssueDescription(cli, internalId, plan.description);
+	return { hygiene, deltas: plan.deltas };
 }
 
 /**
@@ -222,9 +199,11 @@ export async function updateIssue(
 ): Promise<BatchUpdateResult> {
 	try {
 		// #92 前置校验（任何 REST 调用之前）：append 必须有新正文；#42 的
-		// descriptionEdits 与 description 互斥。两者都属「静默无操作」形态，故响亮失败。
+		// descriptionEdits 与 description/descriptionMode 互斥；#42 的 edits 形状
+		// （空数组 / 空锚点 / oldText===newText）同样是「静默无操作」形态，故响亮失败。
 		assertDescriptionModeSatisfiable(input);
 		assertDescriptionSourcesExclusive(input);
+		if (input.descriptionEdits !== undefined) assertDescriptionEditsShape(input.descriptionEdits);
 		// #66 前置校验：密级必须是布尔（在解析/写入之前，零 HTTP）。
 		if (input.confidential !== undefined) assertConfidentialFlag(input.confidential);
 		const wire = await resolveIssue(cli, ref, defaultProject);
@@ -242,6 +221,13 @@ export async function updateIssue(
 				input.descriptionMode
 			);
 			hygieneLists.push(await updateIssueDescription(cli, wire.id, payload));
+			changed.push("description");
+		}
+		let descriptionDeltas: EditDelta[] | undefined;
+		if (input.descriptionEdits !== undefined) {
+			const applied = await applyDescriptionEdits(cli, wire.id, input.descriptionEdits);
+			hygieneLists.push(applied.hygiene);
+			descriptionDeltas = applied.deltas;
 			changed.push("description");
 		}
 		let confidential: boolean | undefined;
@@ -270,6 +256,8 @@ export async function updateIssue(
 			oneLiner: brief.oneLiner,
 			...(wire.resolvedBy ? { resolvedBy: wire.resolvedBy } : {}),
 			hygiene: combineHygiene(...hygieneLists),
+			// #42: 逐条 edit 的 diff 摘要（锚点 / 行号 / 长度变化），供调用方零成本对账。
+			...(descriptionDeltas !== undefined ? { descriptionDeltas } : {}),
 		};
 	} catch (err) {
 		throw err instanceof OneDevError ? err : new OneDevError(translateError(err), undefined, true);

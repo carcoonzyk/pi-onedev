@@ -14,10 +14,10 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 
 | 工具 | Tier | 职责 | action |
 | ---- | ---- | ---- | ------ |
-| `onedev_issue` | 1 | 工单生命周期 + 子母工单一等公民 | `get` `create` `update` `close` `reopen` `list` |
+| `onedev_issue` | 1 | 工单生命周期 + 子母工单一等公民 | `get` `create` `update` `close` `reopen` `list` `template` |
 | `onedev_comment` | 1 | 评论留痕（ADR / 反证 / 门禁证据） | `add` `list` |
 | `onedev_ready` | 1 | wayfinder 就绪前沿 | —（参数化查询：`project` / `blockingSpecIds` / `titlePrefix` / `query` / `closedStates` / `limit`） |
-| `onedev_act` | 2 | 运维聚合 | `claim` `link` `pulls` `builds` `iterations` `projects` `search` `context` |
+| `onedev_act` | 2 | 运维聚合 | `claim` `link` `pulls` `builds` `iterations` `projects` `search` `context` `attachment` `audit` `worklog` `schema` |
 
 ## Hard facts — 踩过就会再踩
 
@@ -28,7 +28,13 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 - **`has any` 不加引号**：`has any "Sub Issues"` ✅ ／ `"has any" "Sub Issues"` ❌ 406。引号只包 **link 名字**这个操作数，不包算子。
 - **无 link spec 枚举端点**（`/~api/link-specs` → 404）：DSL 只吃 link 的**名字**，工具只吃数字 `id`，两者不可互推 ⇒ `blockingSpecIds`（id）与 link 名字必须**同时**记在本文件里，改名即断。
 - **issue 没有 label 实体**：OneDev 无 `IssueLabel`（`LabelSpec` 只服务 Project / Build / Pack / PullRequest；#23 / #28 裁定）⇒ **不能**给工单打 `wayfinder:map` 之类的标签。打标走工单的**多值 `ChoiceField`**（值是 Hex 色值），且字段需先在实例级 provision（#85 / #89）。wayfinder 的类型语义因此承载在**标题前缀**上（见 Wayfinding operations），`onedev_ready` 也是按**标题**排除地图根单。
-- **`descriptionMode:"append"` 已可达（#92 已落地）**：`onedev_issue({action:"update"})` 现支持 `descriptionMode:"replace"`(默认) | `"append"`；`append` 是**读改写**（先 GET 当前正文再追加，非原子，并发编辑可能丢失），不是整段替换。两处前置校验在**任何 REST 调用之前**触发（正文逐字不变）：`append` 不带 `description` ⇒ VALIDATION；`description` 与 `descriptionEdits` 同传 ⇒ VALIDATION（互斥）。
+- **`descriptionMode:"append"` 已可达（#92 已落地）**：`onedev_issue({action:"update"})` 现支持 `descriptionMode:"replace"`(默认) | `"append"`；`append` 是**读改写**（先 GET 当前正文再追加，非原子，并发编辑可能丢失），不是整段替换。前置校验在**任何 REST 调用之前**触发（正文逐字不变）：`append` 不带 `description` ⇒ VALIDATION；`description` 与 `descriptionEdits` 同传 ⇒ VALIDATION（互斥）。
+
+- **正文局部改要锚点编辑，不要整篇重发（#42 已落地）**：`onedev_issue({action:"update", descriptionEdits:[{oldText,newText}]})`。三条硬约束：① 每个 `oldText` 必须**恰好命中一次**（0 次 / ≥2 次 ⇒ VALIDATION，回报**命中次数 + 最近锚点候选 / 命中行号**，且**零写入**）；② 所有 edits 对**同一份原始正文**匹配（非增量）⇒ 命中区间重叠会被拒；③ 原子：**一次 GET → 全或无 splice → 一次 POST**。与 `description` / `descriptionMode` **互斥**（同传 ⇒ VALIDATION 且零 REST）。
+
+- **`POST /issues/{id}/description` 的 content-type 必须是 `application/json`（#42 事故证据）**：`text/plain` 会**返回 200 但完全不生效**（正文一字不改、`descriptionRevisionCount` 纹丝不动、无任何报错）。这是静默陷阱，所以插件把正文写入收进**唯一写入通道**，并由守卫断言请求头（`test/guards/description-edits.guard.test.ts` 轴 7：mock 复刻了该陷阱 —— 非 `application/json` 的写入 200 但不落盘）。**不要绕道 raw REST 改正文**。
+
+- **工单模板是插件侧内置的（#81）**：服务端确有 `IssueTemplate` 模型，但本实例 `~api` 面**没有读模板的端点**。`onedev_issue({action:"template"})` 零 HTTP 渲染内置骨架：`map`（wayfinder 五段式：`## Destination` / `## Notes` / `## Decisions so far` / `## Not yet specified` / `## Out of scope`）、`research`（`## Question` / `## Findings`）、`task`（`## Question` / `## Work` / `## Done when`）。不带 `templateKind` ⇒ 返回模板目录（自省）。`create` 不传 `description` 而传 `templateKind` ⇒ 正文**自动回填**；`description` 与 `templateKind` 同传 ⇒ VALIDATION 且零工单。
 
 <!-- wayfinder:blocks-spec -->
 > Mapping: parent → spec 1 (Sub Issues / Parent Issue), blocks → spec 3 (Blocks N:N; whichever allocated).
@@ -95,8 +101,8 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
   - `method:"get_sub_issues"` 配 `depth`：数字=层数（默认 `1`，只取直接子票）；`"all"`=真递归。节点预算 `MAX_SUB_ISSUE_NODES=100`，超限**必回** `truncated:true`（禁止静默截断）。
   - `tree:true` 是 **已废弃的等价别名**，等价于 `method:"get_sub_issues"` + `depth:"all"`（同一份实现，不是第二套）；与不等价的 `method` 同传 ⇒ VALIDATION 且零 HTTP。
   - 父/子通道是 **DSL 下推**：子票 `any "Parent Issue" matching (…)`、父票 `any "Sub Issues" matching (…)` —— 一次请求取整层（含 state/title/number），不是逐票 `GET /links`。
-- `create`: `project` + `title`，可选 `description`、`parentRef`（直挂父单，自动建 spec 1 边）、`subIssues:[{title,description}]`（批量派生并挂载）、`confidential`（#66 密级；建票后立刻走已验证的置密端点并回读，非布尔 ⇒ 一张票都不建）
-- `update`: `ref` + `title` / `description` / `confidential`（任一即可），可选 `descriptionMode:"replace"`(默认，整段覆盖) | `"append"`（先读当前正文再追加，用空行分隔；GET-modify-write，**非原子**）。不传 `descriptionMode` 时行为与旧版完全一致；`append` 不带 `description`、或 `description` 与 `descriptionEdits` 同传 ⇒ VALIDATION（均在任何 REST 调用之前报错）。`confidential` 走 `POST /issues/{id}/confidential`（实体体即布尔值），**写后回读**校验：回读不匹配 ⇒ `UPSTREAM`，绝不假报成功
+- `create`: `project` + `title`，可选 `description`、`parentRef`（直挂父单，自动建 spec 1 边）、`subIssues:[{title,description}]`（批量派生并挂载）、`confidential`（#66 密级；建票后立刻走已验证的置密端点并回读，非布尔 ⇒ 一张票都不建）、`templateKind`+`templateVars`（#81 模板回填：不传 `description` 时由内置骨架渲染正文；与 `description` 互斥，`templateVars` 无 `templateKind` 也报错，两者都在**建单之前**判、零工单零请求）
+- `update`: `ref` + `title` / `description` / `descriptionEdits` / `confidential`（任一即可），可选 `descriptionMode:"replace"`(默认，整段覆盖) | `"append"`（先读当前正文再追加，用空行分隔；GET-modify-write，**非原子**）。不传 `descriptionMode` 时行为与旧版完全一致；`append` 不带 `description`、或 `description` 与 `descriptionEdits` 同传 ⇒ VALIDATION（均在任何 REST 调用之前报错）。`descriptionEdits:[{oldText,newText}]` 是锚点外科编辑：每个 `oldText` 必须恰好命中一次（否则 VALIDATION + 命中次数 + 锚点候选，**零写入**），所有 edits 对同一份原始正文匹配（重叠即拒），原子一次 GET → 一次 POST，返回 `descriptionDeltas`（每条锚点/行号/长度变化）；与 `description`、`descriptionMode` 均互斥。`confidential` 走 `POST /issues/{id}/confidential`（实体体即布尔值），**写后回读**校验：回读不匹配 ⇒ `UPSTREAM`，绝不假报成功
 - `close`: `ref` 或 `refs:[...]`（批量、部分失败不中断 → `{total,succeeded,failed,results}`，成功项=op brief、失败项=`{ref,code,message}`）+ 可选 `comment` + 可选 `fields`（状态流转字段写入：工作流 **promptFields** 强约束靠它过关；批量时同一份字段应用到每个 ref，形状在发请求前校验）；内置 **Map Guard**：命中 `wayfinder:map` 标题的根单不会被连带关闭（真要关须显式 `closeMap:true`）
 - `reopen`: `ref`（单个）+ 可选 `comment` + 可选 `fields`（同 `close`）
 - `list`: `project` / `state` / `query`（原始 DSL）/ `limit`（默认 50）/ `offset`（单页窗口；给了 offset 即绕过自动翻页）
@@ -129,6 +135,17 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
 - `search`: `query`（OneDev DSL）+ 可选 `project` / `limit`
 - `pulls` / `builds` / `iterations`: 列表（`query` / `limit`）或单个（`pullId` / `buildId`(+`buildLogs`) / `iterationId`）
 - `context`: `whoami` | `health` | `config` — 连不通时先跑 `health`
+- `attachment`（#64）: `ref` + `attachmentPath`(+`attachmentName`) — 二进制证据上传（octet-stream 原始字节），回 `{url, absoluteUrl, markdown, bytes}`；`url` 直接写进 markdown
+- `audit`（#64）: `ref` + 可选 `auditOrder`(`asc`|`desc`) / `limit` / `offset` — 变更审计时间线，每条归一成 `{kind, summary, unknown, detail?}`；正文类变更**只报字符数**
+- `worklog`（#65）: `worklogAction:"list"|"log"|"estimate"` + `minutes`(+`note`) — 工时流水与预估工时。**406 = 能力缺口**（`{ok:false, diagnosis:"unavailable", missing:[...]}`），403 才是无权限（错误信封 `code:"AUTH"`）
+- `schema`（#73）: `schemaAction:"fields"|"links"|"query"|"commit-rules"|"issue-settings"|"all"`（+`project`/`branch`/`maxChars`）— 契约自省。`all` 回**能力矩阵**：每个端点一条 `diagnosis`，`forbidden`(403) / `not-found`(404) / `unavailable`(406) 各自可辨
+
+### `onedev_act` 的三条硬事实（踩过就会再踩）
+
+- **附件上传是纯二进制**（`#64` 一手实测）：`POST /issues/{id}/attachments/{name}`，`@Consumes(application/octet-stream)`，实体体是**原始字节**；回**裸文本 URL** `/~downloads/projects/{projectId}/attachments/{uuid}/{name}`。发 json 会 415；同名会被服务端改写成 `name_2.ext` ⇒ **以响应 URL 里名字为准**。权限是 `canModifyIssue`（不是 canAccessIssue）。
+- **审计流的 `data` 是多态载荷**：每条 change 形如 `{id, date, data:{"@type":"Issue<X>ChangeData",...}, issueId, userId}`（`@ManyToOne` 被改名成 `issueId`/`userId`，**没有** user 对象）。`IssueDescriptionChangeData` 带**整篇正文** ⇒ 插件只回字符数；未知 `@type` 标 `unknown:true` 并列出字段名。
+- **工时面是订阅特性（406 ≠ 失败）**：`POST /issues/{id}/own-estimated-time`（体是**裸 JSON 整数**）与 `POST /issue-works`（体是**扁平 FK** `{issueId,userId,minutes,note}`，嵌套 `{issue:{id}}` 会 400 `Unrecognized field`）都要「订阅 + 项目时间跟踪」；`GET /issues/{id}/works` 反而**不查订阅**（读得到、写不了是常态）。406 由 `capability.ts` 翻译成能力缺口；403 走错误信封 `code:"AUTH"`。
+- **自省分权限层**（`#73` 一手实测）：`/tod/get-valid-issue-fields` / `get-valid-issue-links` / `get-issue-query-description` 只要求登录；`/tod/get-commit-message-requirement` 还要 `canWriteCode`；`/settings/issue` **要管理员**（非管理员 403）。`/tod` 的字段枚举只以散文形式躺在 `description`（`Expects one of: A, B`），结构化值与色值只在 `/settings/issue.fieldSpecs[].choiceProvider.choices[]` ⇒ 插件分层自省并标明 `choicesSource: "issue-setting" | "description"`。`/tod/get-issue-query-description` 实测 10.9KB ⇒ 默认只回 4000 字符（`maxChars` 可调，上限 20000）。
 
 ## Wayfinding operations
 
