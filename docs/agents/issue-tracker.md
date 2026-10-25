@@ -21,6 +21,8 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 
 ## Hard facts — 踩过就会再踩
 
+- **密级走独立端点（#66，一手实测 2026-10-26）**：`POST /issues/{id}/confidential`，`content-type: application/json`、**实体体就是那个布尔值本身**（`true` / `false`）；回读 `GET /issues/{id}` 的 `confidential` 字段为真值。创建接口的 `confidential` 字段**未在本实例验证** ⇒ 插件不往创建体里塞它，改为"建票后立刻置密 + 回读"。**定向授权面**（`POST /issue-authorizations` / `GET /issues/{id}/authorizations`）不在 #66 范围，另立票。
+
 - **Sub Issues(spec 1) 是 1:N**：一张子票**只能有一个父**。迁移父子关系必须**先断旧边、再挂新边**（先挂会 400；`src/errors.ts` 会把服务端原话翻成「该工单已有一个父节点」）。断边先用 `onedev_act({action:"link", linkAction:"list", ref})` 取 `linkId`，再 `linkAction:"remove"`。
 - **`not` 必须带括号**：`not (has any "Sub Issues")` ✅ ／ `not has any "Sub Issues"` ❌ 406。括号是语法，不是风格。
 - **`has any` 不加引号**：`has any "Sub Issues"` ✅ ／ `"has any" "Sub Issues"` ❌ 406。引号只包 **link 名字**这个操作数，不包算子。
@@ -82,14 +84,26 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
 
 ### `onedev_issue` — 工单生命周期与子母工单
 
-- `get`: `ref`（`proj#12`；裸 `#12` 需配 `project`）、`tree:true`（递归展开子工单树）、`verbose`（返回整张 wire 工单）
-- `create`: `project` + `title`，可选 `description`、`parentRef`（直挂父单，自动建 spec 1 边）、`subIssues:[{title,description}]`（批量派生并挂载）
-- `update`: `ref` + `title` / `description`，可选 `descriptionMode:"replace"`(默认，整段覆盖) | `"append"`（先读当前正文再追加，用空行分隔；GET-modify-write，**非原子**）。不传 `descriptionMode` 时行为与旧版完全一致；`append` 不带 `description`、或 `description` 与 `descriptionEdits` 同传 ⇒ VALIDATION（均在任何 REST 调用之前报错）
-- `close`: `ref` 或 `refs:[...]`（批量、部分失败不中断 → `{total,succeeded,failed,results}`，成功项=op brief、失败项=`{ref,code,message}`）+ 可选 `comment`；内置 **Map Guard**：命中 `wayfinder:map` 标题的根单不会被连带关闭（真要关须显式 `closeMap:true`）
-- `reopen`: `ref`（单个）+ 可选 `comment`
+- `get`: `ref`（`proj#12`；裸 `#12` 需配 `project`）+ `method`（`get`(默认) | `get_comments` | `get_sub_issues` | `get_parent` | `get_fields`）+ 输出裁剪 `include` / `exclude`
+  - 字段族：`description`（正文）/ `fields`（自定义字段）/ `counts`（12 个数字计数）/ `comments` / `links` / `tree`（`sub_issues_tree`，带 `truncated`）/ `hygiene`（正文卫生提示），以及 `all`。
+  - **默认集 = `fields` + `counts`**；`include:[...]` 是白名单（`include:[]` = 只回最小集 `MINIMAL_KEYS`），`exclude:[...]` 在默认集上减。未知名 ⇒ VALIDATION 并**列出合法值**。
+  - `include` / `exclude` / `verbose` **三者互斥**（`include:[]` 与"没传"语义相反，静默择一就是猜意图）⇒ 同传一律 VALIDATION 且零 HTTP。
+  - `verbose:true` = `include:["all"]` 的**语法糖**（同一份投影代码，不是第二套实现）。
+  - 没被 include 的族**不会发请求**（裁剪省的是 HTTP，不是"先全拿再删 key"）。
+  - 最小集**恒带** `confidential`（密级是身份级信息）。
+  - `method:"get"` 默认带**拓扑速判**：`has_parent` / `has_children`（严格布尔，根票恒 `false`）+ `sub_issues_summary:{total,completed}`（`completed` 以配置 `closedStates` 为准）。
+  - `method:"get_sub_issues"` 配 `depth`：数字=层数（默认 `1`，只取直接子票）；`"all"`=真递归。节点预算 `MAX_SUB_ISSUE_NODES=100`，超限**必回** `truncated:true`（禁止静默截断）。
+  - `tree:true` 是 **已废弃的等价别名**，等价于 `method:"get_sub_issues"` + `depth:"all"`（同一份实现，不是第二套）；与不等价的 `method` 同传 ⇒ VALIDATION 且零 HTTP。
+  - 父/子通道是 **DSL 下推**：子票 `any "Parent Issue" matching (…)`、父票 `any "Sub Issues" matching (…)` —— 一次请求取整层（含 state/title/number），不是逐票 `GET /links`。
+- `create`: `project` + `title`，可选 `description`、`parentRef`（直挂父单，自动建 spec 1 边）、`subIssues:[{title,description}]`（批量派生并挂载）、`confidential`（#66 密级；建票后立刻走已验证的置密端点并回读，非布尔 ⇒ 一张票都不建）
+- `update`: `ref` + `title` / `description` / `confidential`（任一即可），可选 `descriptionMode:"replace"`(默认，整段覆盖) | `"append"`（先读当前正文再追加，用空行分隔；GET-modify-write，**非原子**）。不传 `descriptionMode` 时行为与旧版完全一致；`append` 不带 `description`、或 `description` 与 `descriptionEdits` 同传 ⇒ VALIDATION（均在任何 REST 调用之前报错）。`confidential` 走 `POST /issues/{id}/confidential`（实体体即布尔值），**写后回读**校验：回读不匹配 ⇒ `UPSTREAM`，绝不假报成功
+- `close`: `ref` 或 `refs:[...]`（批量、部分失败不中断 → `{total,succeeded,failed,results}`，成功项=op brief、失败项=`{ref,code,message}`）+ 可选 `comment` + 可选 `fields`（状态流转字段写入：工作流 **promptFields** 强约束靠它过关；批量时同一份字段应用到每个 ref，形状在发请求前校验）；内置 **Map Guard**：命中 `wayfinder:map` 标题的根单不会被连带关闭（真要关须显式 `closeMap:true`）
+- `reopen`: `ref`（单个）+ 可选 `comment` + 可选 `fields`（同 `close`）
 - `list`: `project` / `state` / `query`（原始 DSL）/ `limit`（默认 50）/ `offset`（单页窗口；给了 offset 即绕过自动翻页）
 
-转换都走 `POST /issues/{id}/state-transitions`；已在目标态时幂等（`noop:true`）。目标态取自配置 `closedStates` / `reopenState`；406 自定义态拒绝时 hint 会列出候选状态名。
+转换都走 `POST /issues/{id}/state-transitions`（载荷 `{state, fields, comment}`）；已在目标态时幂等（`noop:true`）。目标态取自配置 `closedStates` / `reopenState`；406 自定义态拒绝时 hint 会列出候选状态名。
+
+**promptFields 缺字段（#69）**：若实例给流转配了 `promptFields`（如强制 `Resolution`），不带 `fields` 会被服务端拒绝。拒绝文案命中必填语义时，错误信封升格为 `code:"STATE_TRANSITION"` 并在 **message + hint** 里点名缺的字段（服务端未给字段名时明说"未给出字段名"，不臆造），照提示在 `fields` 里补齐即可过关。
 
 ### `onedev_comment` — 留痕锚点
 
@@ -103,7 +117,9 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
 
 **`mapRef` — 图归属锚点（#96）**：`onedev_ready({mapRef:"infra#84", blockingSpecIds:[3]})` 把前沿锚定到某张地图，只返该地图的 Sub Issues 子单。`mapRef` 走**既有 ref 文法**（`#84` / `infra#84` / `84`）——带项目前缀时 `project` 可省（项目取该前缀），裸 `#84`/`84` 仍需配 `project`；两者都给且**不一致 ⇒ fail-fast 不发请求**。省略 `mapRef` 即纯项目扫描。
 
-**单 query 下推（#96）**：未指派（`"Assignees" is empty`）、叶子性（`not (has any "Sub Issues")`）与图归属（`any "Parent Issue" matching (…)`）已全部下推为一条 list query ⇒ **未给 `blockingSpecIds` 时恒 1 次 HTTP**（改造前 2N）。per-candidate 的 `GET /issues/{id}/fields` 与 `GET /issues/{id}/links` 两趟跟单已移除；`/links` 仅保留给**阻塞过滤**（方向性不可查询化）。
+**单 query 下推（#96）**：未指派（`"Assignees" is empty`）、叶子性（`not (has any "Sub Issues")`）与图归属（`any "Parent Issue" matching (…)`）已全部下推为**一条 list query**（改造前 2N 次跟单）。per-candidate 的 `GET /issues/{id}/fields` 与 `GET /issues/{id}/links` 两趟跟单已移除；`/links` 仅保留给**阻塞过滤**（方向性不可查询化）。
+
+**缺省即 fail-closed（#82，作废旧的「未给 ⇒ 恒 1 次 HTTP」表述）**：未给 `blockingSpecIds` 时**零请求**，直接返回 `VALIDATION` 结构化错误——拒绝把「未过滤候选」当 frontier 返回。显式 `[]` 才关闭阻塞过滤：此时 list query 1 次、返回体带 `blockingFilterApplied:false`，且该 `readyCount` 是未过滤候选数、**不是** frontier。
 
 ### `onedev_act` — 运维聚合
 
@@ -124,7 +140,7 @@ Used by `/wayfinder`. The **map** is an issue whose title carries `[wayfinder:ma
 - **Frontier query**: `onedev_ready({mapRef:"infra#84", blockingSpecIds:[3]})` — 该地图下无阻塞、未指派、无子单的开放子工单（叶子）。`mapRef` 走既有 ref 文法，`project` 可省；不给 `mapRef` 即整项目扫描
 - **Claim**: `onedev_act({action:"claim", ref:"infra#N"})` — 开工**前**认领，别双开
 - **Resolve**: `onedev_comment({action:"add", ref:"infra#N", content:"<resolution>"})` → `onedev_issue({action:"close", refs:["infra#N"]})` → 把 pointer 追加进地图的 Decisions-so-far
-- **Read a whole map**: `onedev_issue({action:"get", ref, verbose:true})` + `onedev_comment({action:"list", ref, limit:100})`
+- **Read a whole map**: `onedev_issue({action:"get", ref, include:["description","fields"]})`（要全字段族再上 `include:["all"]`）+ `onedev_comment({action:"list", ref, limit:100})`
 
 ## Setup / verification
 

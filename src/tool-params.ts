@@ -36,10 +36,11 @@ export const projectScopeParam = () =>
 		})
 	);
 
-export const verboseParam = () =>
+export const verboseParam = (options?: { description?: string }) =>
 	Type.Optional(
 		Type.Boolean({
-			description: "Include full wire fields instead of the trimmed brief view.",
+			description:
+				options?.description ?? "Include full wire fields instead of the trimmed brief view.",
 			default: false,
 		})
 	);

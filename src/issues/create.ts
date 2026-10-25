@@ -9,6 +9,7 @@ import { type OneDevClient, OneDevError } from "../client.js";
 import { batchItemError, translateError } from "../errors.js";
 import { analyzeAndFix, combineHygiene } from "../text-hygiene.js";
 import type { Issue, OpBrief } from "../types.js";
+import { assertConfidentialFlag, setConfidentialById } from "./confidential.js";
 import { issueOpBrief } from "./read.js";
 
 /**
@@ -25,12 +26,18 @@ import { issueOpBrief } from "./read.js";
 export interface CreateIssueResult extends Partial<OpBrief> {
 	id: number;
 	hygiene?: string[];
+	/** #66: **回读**后的实际密级（只有请求了 `confidential` 时才带）。 */
+	confidential?: boolean;
+	/** #66: 置密没成功时的显式告警 —— 工程事实是"工单已创建"，绝不静默吞掉密级失败。 */
+	confidentialWarning?: string;
 }
 
 export async function createIssue(
 	cli: OneDevClient,
-	params: { projectId: number; title: string; description?: string }
+	params: { projectId: number; title: string; description?: string; confidential?: boolean }
 ): Promise<CreateIssueResult> {
+	// #66: 形状校验前置（在创建**之前**）——不允许"先建出一张票，再因为参数错失败"。
+	if (params.confidential !== undefined) assertConfidentialFlag(params.confidential);
 	let id: number;
 	let hygiene: string[] | undefined;
 	try {
@@ -47,14 +54,31 @@ export async function createIssue(
 	} catch (err) {
 		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
 	}
+	let base: CreateIssueResult;
 	try {
 		const wire = await cli.get<Issue>(`/issues/${id}`);
-		if (!wire || typeof (wire as Issue).number !== "number") return { id, hygiene };
-		const brief = await issueOpBrief(cli, wire as Issue);
-		return { ...brief, id, hygiene };
+		if (!wire || typeof (wire as Issue).number !== "number") base = { id, hygiene };
+		else {
+			const brief = await issueOpBrief(cli, wire as Issue);
+			base = { ...brief, id, hygiene };
+		}
 	} catch {
 		// Post-create enrichment is best effort: the create itself succeeded.
-		return { id, hygiene };
+		base = { id, hygiene };
+	}
+
+	if (params.confidential === undefined) return base;
+	// #66: 创建接口的 confidential 字段**未在本实例验证** ⇒ 不臆造，改走**已验证**的
+	// POST /issues/{id}/confidential，并回读确认（毫秒级"先公开后置密"窗口在文档中登记）。
+	try {
+		const state = await setConfidentialById(cli, id, params.confidential);
+		return { ...base, confidential: state.confidential };
+	} catch (err) {
+		return {
+			...base,
+			confidential: false,
+			confidentialWarning: `工单已创建，但置密失败：${translateError(err)}`,
+		};
 	}
 }
 
