@@ -117,7 +117,9 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
 
 **`mapRef` — 图归属锚点（#96）**：`onedev_ready({mapRef:"infra#84", blockingSpecIds:[3]})` 把前沿锚定到某张地图，只返该地图的 Sub Issues 子单。`mapRef` 走**既有 ref 文法**（`#84` / `infra#84` / `84`）——带项目前缀时 `project` 可省（项目取该前缀），裸 `#84`/`84` 仍需配 `project`；两者都给且**不一致 ⇒ fail-fast 不发请求**。省略 `mapRef` 即纯项目扫描。
 
-**单 query 下推（#96）**：未指派（`"Assignees" is empty`）、叶子性（`not (has any "Sub Issues")`）与图归属（`any "Parent Issue" matching (…)`）已全部下推为一条 list query ⇒ **未给 `blockingSpecIds` 时恒 1 次 HTTP**（改造前 2N）。per-candidate 的 `GET /issues/{id}/fields` 与 `GET /issues/{id}/links` 两趟跟单已移除；`/links` 仅保留给**阻塞过滤**（方向性不可查询化）。
+**单 query 下推（#96）**：未指派（`"Assignees" is empty`）、叶子性（`not (has any "Sub Issues")`）与图归属（`any "Parent Issue" matching (…)`）已全部下推为**一条 list query**（改造前 2N 次跟单）。per-candidate 的 `GET /issues/{id}/fields` 与 `GET /issues/{id}/links` 两趟跟单已移除；`/links` 仅保留给**阻塞过滤**（方向性不可查询化）。
+
+**缺省即 fail-closed（#82，作废旧的「未给 ⇒ 恒 1 次 HTTP」表述）**：未给 `blockingSpecIds` 时**零请求**，直接返回 `VALIDATION` 结构化错误——拒绝把「未过滤候选」当 frontier 返回。显式 `[]` 才关闭阻塞过滤：此时 list query 1 次、返回体带 `blockingFilterApplied:false`，且该 `readyCount` 是未过滤候选数、**不是** frontier。
 
 ### `onedev_act` — 运维聚合
 
