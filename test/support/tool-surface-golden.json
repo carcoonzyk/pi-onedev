@@ -3,7 +3,7 @@
 		{
 			"name": "onedev_issue",
 			"label": "OneDev Issue",
-			"description": "onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 支持 tree:true 提取子任务树；③ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护。",
+			"description": "onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 \"all\" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护。",
 			"promptSnippet": "OneDev issue lifecycle & sub-issues tree management",
 			"parameters": {
 				"type": "object",
@@ -75,9 +75,47 @@
 						"type": "string",
 						"description": "create: 直挂的父工单引用 (自动建立 Spec 1 Sub Issues)"
 					},
+					"method": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "get"
+							},
+							{
+								"type": "string",
+								"const": "get_comments"
+							},
+							{
+								"type": "string",
+								"const": "get_sub_issues"
+							},
+							{
+								"type": "string",
+								"const": "get_parent"
+							},
+							{
+								"type": "string",
+								"const": "get_fields"
+							}
+						],
+						"description": "get: 读方法。\"get\"(默认)=单票+拓扑速判；\"get_comments\"=评论窗口；\"get_sub_issues\"=子票树（配 depth）；\"get_parent\"=父票；\"get_fields\"=自定义字段值"
+					},
+					"depth": {
+						"anyOf": [
+							{
+								"type": "integer",
+								"minimum": 1
+							},
+							{
+								"type": "string",
+								"const": "all"
+							}
+						],
+						"description": "get/sub_issues: 展开层数。数字=层数（默认 1）；\"all\"=递归到底（节点预算 MAX_SUB_ISSUE_NODES，超限 truncated:true）"
+					},
 					"tree": {
 						"type": "boolean",
-						"description": "get: 是否递归提取该工单的全部子工单树 (默认 false)"
+						"description": "get: 已废弃别名，等价于 method:\"get_sub_issues\" + depth:\"all\"（同一份实现；与 method 同传且不等价时报错）"
 					},
 					"subIssues": {
 						"type": "array",

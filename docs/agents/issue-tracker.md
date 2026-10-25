@@ -82,7 +82,11 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
 
 ### `onedev_issue` — 工单生命周期与子母工单
 
-- `get`: `ref`（`proj#12`；裸 `#12` 需配 `project`）、`tree:true`（递归展开子工单树）、`verbose`（返回整张 wire 工单）
+- `get`: `ref`（`proj#12`；裸 `#12` 需配 `project`）+ `method`（`get`(默认) | `get_comments` | `get_sub_issues` | `get_parent` | `get_fields`）+ `verbose`（返回整张 wire 工单）
+  - `method:"get"` 默认带**拓扑速判**：`has_parent` / `has_children`（严格布尔，根票恒 `false`）+ `sub_issues_summary:{total,completed}`（`completed` 以配置 `closedStates` 为准）。
+  - `method:"get_sub_issues"` 配 `depth`：数字=层数（默认 `1`，只取直接子票）；`"all"`=真递归。节点预算 `MAX_SUB_ISSUE_NODES=100`，超限**必回** `truncated:true`（禁止静默截断）。
+  - `tree:true` 是 **已废弃的等价别名**，等价于 `method:"get_sub_issues"` + `depth:"all"`（同一份实现，不是第二套）；与不等价的 `method` 同传 ⇒ VALIDATION 且零 HTTP。
+  - 父/子通道是 **DSL 下推**：子票 `any "Parent Issue" matching (…)`、父票 `any "Sub Issues" matching (…)` —— 一次请求取整层（含 state/title/number），不是逐票 `GET /links`。
 - `create`: `project` + `title`，可选 `description`、`parentRef`（直挂父单，自动建 spec 1 边）、`subIssues:[{title,description}]`（批量派生并挂载）
 - `update`: `ref` + `title` / `description`，可选 `descriptionMode:"replace"`(默认，整段覆盖) | `"append"`（先读当前正文再追加，用空行分隔；GET-modify-write，**非原子**）。不传 `descriptionMode` 时行为与旧版完全一致；`append` 不带 `description`、或 `description` 与 `descriptionEdits` 同传 ⇒ VALIDATION（均在任何 REST 调用之前报错）
 - `close`: `ref` 或 `refs:[...]`（批量、部分失败不中断 → `{total,succeeded,failed,results}`，成功项=op brief、失败项=`{ref,code,message}`）+ 可选 `comment`；内置 **Map Guard**：命中 `wayfinder:map` 标题的根单不会被连带关闭（真要关须显式 `closeMap:true`）
