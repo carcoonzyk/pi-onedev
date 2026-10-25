@@ -17,7 +17,7 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 | `onedev_issue` | 1 | 工单生命周期 + 子母工单一等公民 | `get` `create` `update` `close` `reopen` `list` |
 | `onedev_comment` | 1 | 评论留痕（ADR / 反证 / 门禁证据） | `add` `list` |
 | `onedev_ready` | 1 | wayfinder 就绪前沿 | —（参数化查询：`project` / `blockingSpecIds` / `titlePrefix` / `query` / `closedStates` / `limit`） |
-| `onedev_act` | 2 | 运维聚合 | `claim` `link` `pulls` `builds` `iterations` `projects` `search` `context` |
+| `onedev_act` | 2 | 运维聚合 | `claim` `link` `pulls` `builds` `iterations` `projects` `search` `context` `attachment` `audit` `worklog` `schema` |
 
 ## Hard facts — 踩过就会再踩
 
@@ -129,6 +129,17 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
 - `search`: `query`（OneDev DSL）+ 可选 `project` / `limit`
 - `pulls` / `builds` / `iterations`: 列表（`query` / `limit`）或单个（`pullId` / `buildId`(+`buildLogs`) / `iterationId`）
 - `context`: `whoami` | `health` | `config` — 连不通时先跑 `health`
+- `attachment`（#64）: `ref` + `attachmentPath`(+`attachmentName`) — 二进制证据上传（octet-stream 原始字节），回 `{url, absoluteUrl, markdown, bytes}`；`url` 直接写进 markdown
+- `audit`（#64）: `ref` + 可选 `auditOrder`(`asc`|`desc`) / `limit` / `offset` — 变更审计时间线，每条归一成 `{kind, summary, unknown, detail?}`；正文类变更**只报字符数**
+- `worklog`（#65）: `worklogAction:"list"|"log"|"estimate"` + `minutes`(+`note`) — 工时流水与预估工时。**406 = 能力缺口**（`{ok:false, diagnosis:"unavailable", missing:[...]}`），403 才是无权限（错误信封 `code:"AUTH"`）
+- `schema`（#73）: `schemaAction:"fields"|"links"|"query"|"commit-rules"|"issue-settings"|"all"`（+`project`/`branch`/`maxChars`）— 契约自省。`all` 回**能力矩阵**：每个端点一条 `diagnosis`，`forbidden`(403) / `not-found`(404) / `unavailable`(406) 各自可辨
+
+### `onedev_act` 的三条硬事实（踩过就会再踩）
+
+- **附件上传是纯二进制**（`#64` 一手实测）：`POST /issues/{id}/attachments/{name}`，`@Consumes(application/octet-stream)`，实体体是**原始字节**；回**裸文本 URL** `/~downloads/projects/{projectId}/attachments/{uuid}/{name}`。发 json 会 415；同名会被服务端改写成 `name_2.ext` ⇒ **以响应 URL 里名字为准**。权限是 `canModifyIssue`（不是 canAccessIssue）。
+- **审计流的 `data` 是多态载荷**：每条 change 形如 `{id, date, data:{"@type":"Issue<X>ChangeData",...}, issueId, userId}`（`@ManyToOne` 被改名成 `issueId`/`userId`，**没有** user 对象）。`IssueDescriptionChangeData` 带**整篇正文** ⇒ 插件只回字符数；未知 `@type` 标 `unknown:true` 并列出字段名。
+- **工时面是订阅特性（406 ≠ 失败）**：`POST /issues/{id}/own-estimated-time`（体是**裸 JSON 整数**）与 `POST /issue-works`（体是**扁平 FK** `{issueId,userId,minutes,note}`，嵌套 `{issue:{id}}` 会 400 `Unrecognized field`）都要「订阅 + 项目时间跟踪」；`GET /issues/{id}/works` 反而**不查订阅**（读得到、写不了是常态）。406 由 `capability.ts` 翻译成能力缺口；403 走错误信封 `code:"AUTH"`。
+- **自省分权限层**（`#73` 一手实测）：`/tod/get-valid-issue-fields` / `get-valid-issue-links` / `get-issue-query-description` 只要求登录；`/tod/get-commit-message-requirement` 还要 `canWriteCode`；`/settings/issue` **要管理员**（非管理员 403）。`/tod` 的字段枚举只以散文形式躺在 `description`（`Expects one of: A, B`），结构化值与色值只在 `/settings/issue.fieldSpecs[].choiceProvider.choices[]` ⇒ 插件分层自省并标明 `choicesSource: "issue-setting" | "description"`。`/tod/get-issue-query-description` 实测 10.9KB ⇒ 默认只回 4000 字符（`maxChars` 可调，上限 20000）。
 
 ## Wayfinding operations
 

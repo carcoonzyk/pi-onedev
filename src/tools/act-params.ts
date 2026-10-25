@@ -22,6 +22,7 @@ export const ACT_ACTIONS = [
 	"attachment",
 	"audit",
 	"worklog",
+	"schema",
 ] as const;
 
 /**
@@ -62,6 +63,9 @@ export interface ActParams {
 	worklogAction?: "list" | "log" | "estimate";
 	minutes?: number;
 	note?: string;
+	schemaAction?: "fields" | "links" | "query" | "commit-rules" | "issue-settings" | "all";
+	branch?: string;
+	maxChars?: number;
 }
 
 export const ACT_PARAMETERS = Type.Object({
@@ -146,4 +150,21 @@ export const ACT_PARAMETERS = Type.Object({
 	),
 	note: Type.Optional(Type.String({ description: "worklog log: 工时备注（<=1000 字符）" })),
 	// 契约自省参数（#73）
+	schemaAction: Type.Optional(
+		StringEnum(["fields", "links", "query", "commit-rules", "issue-settings", "all"], {
+			description:
+				"schema: 子动作 fields(合法字段+枚举池) | links(链接名) | query(查询 DSL 语法) | commit-rules(提交信息规范，需 project+branch) | issue-settings(管理员视图) | all(能力矩阵)",
+		})
+	),
+	branch: Type.Optional(
+		Type.String({
+			description: "schema commit-rules: 目标分支名（项目 wire 不暴露默认分支，须显式给）",
+		})
+	),
+	maxChars: Type.Optional(
+		Type.Number({
+			description: "schema query: 回吐字符上限（默认 4000，上限 20000）",
+			default: 4000,
+		})
+	),
 });

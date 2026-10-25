@@ -325,7 +325,7 @@
 		{
 			"name": "onedev_act",
 			"label": "OneDev Act",
-			"description": "onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: claim | link | pulls | builds | iterations | projects | search | context | attachment | audit | worklog。特性：① attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；② audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；③ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；④ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）。",
+			"description": "onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: claim | link | pulls | builds | iterations | projects | search | context | attachment | audit | worklog | schema。特性：① attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；② audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；③ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；④ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）。",
 			"promptSnippet": "OneDev secondary action aggregator (claim/link/pulls/builds/iterations/projects/search/context/attachment/audit/worklog/schema)",
 			"parameters": {
 				"type": "object",
@@ -376,9 +376,13 @@
 							{
 								"type": "string",
 								"const": "worklog"
+							},
+							{
+								"type": "string",
+								"const": "schema"
 							}
 						],
-						"description": "Act action: claim | link | pulls | builds | iterations | projects | search | context | attachment | audit | worklog"
+						"description": "Act action: claim | link | pulls | builds | iterations | projects | search | context | attachment | audit | worklog | schema"
 					},
 					"contextAction": {
 						"anyOf": [
@@ -558,6 +562,44 @@
 					"note": {
 						"type": "string",
 						"description": "worklog log: 工时备注（<=1000 字符）"
+					},
+					"schemaAction": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "fields"
+							},
+							{
+								"type": "string",
+								"const": "links"
+							},
+							{
+								"type": "string",
+								"const": "query"
+							},
+							{
+								"type": "string",
+								"const": "commit-rules"
+							},
+							{
+								"type": "string",
+								"const": "issue-settings"
+							},
+							{
+								"type": "string",
+								"const": "all"
+							}
+						],
+						"description": "schema: 子动作 fields(合法字段+枚举池) | links(链接名) | query(查询 DSL 语法) | commit-rules(提交信息规范，需 project+branch) | issue-settings(管理员视图) | all(能力矩阵)"
+					},
+					"branch": {
+						"type": "string",
+						"description": "schema commit-rules: 目标分支名（项目 wire 不暴露默认分支，须显式给）"
+					},
+					"maxChars": {
+						"type": "number",
+						"description": "schema query: 回吐字符上限（默认 4000，上限 20000）",
+						"default": 4000
 					}
 				}
 			},

@@ -31,6 +31,8 @@ import * as iterationsOps from "../iterations.js";
 import * as linksOps from "../links.js";
 import * as projectsOps from "../projects.js";
 import * as pullsOps from "../pulls.js";
+import * as schemaRulesOps from "../schema-rules.js";
+import * as schemaOps from "../schema.js";
 import * as searchOps from "../search.js";
 import { run } from "../tool-runtime.js";
 import { makeClient } from "../tool-runtime.js";
@@ -253,6 +255,32 @@ export function registerActTool(api: ExtensionAPI): void {
 							return json(r);
 						}
 						return `unknown worklogAction: ${String(sub)}`;
+					}
+					case "schema": {
+						const sub = params.schemaAction ?? "all";
+						if (sub === "fields") return json(await schemaOps.schemaFields(cli));
+						if (sub === "links") return json(await schemaOps.schemaLinks(cli));
+						if (sub === "query")
+							return json(await schemaRulesOps.schemaQuery(cli, { maxChars: params.maxChars }));
+						if (sub === "issue-settings")
+							return json(await schemaRulesOps.schemaIssueSettings(cli));
+						if (sub === "commit-rules") {
+							if (!params.project) return "error: schema commit-rules requires project";
+							if (!params.branch) return "error: schema commit-rules requires branch";
+							return json(
+								await schemaRulesOps.schemaCommitRules(cli, {
+									project: params.project,
+									branch: params.branch,
+								})
+							);
+						}
+						return json(
+							await schemaRulesOps.schemaAll(cli, {
+								project: params.project,
+								branch: params.branch,
+								maxChars: params.maxChars,
+							})
+						);
 					}
 					case "context": {
 						const sub = (params.contextAction as string | undefined) ?? "whoami";

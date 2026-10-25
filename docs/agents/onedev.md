@@ -96,6 +96,53 @@
 3. 配置文件 `defaultAccount` 指向的账号（同第 1 条规则）。README 不作基准，以
    `src/config.ts` + `src/vault.ts` + `src/tool-runtime.ts makeClient()` 为准。
 
+### 证据链面：附件上传与审计追溯（#64）
+
+- `onedev_act({action:"attachment", ref, attachmentPath, attachmentName?})`：走 `POST /issues/{id}/attachments/{name}`，
+  `content-type: application/octet-stream`，实体体是**文件原始字节**（不 base64、不 JSON 包装）；响应是**裸文本 URL**
+  `/~downloads/projects/{projectId}/attachments/{uuid}/{name}`。返回 `{url, absoluteUrl, markdown, bytes, attachmentName}`：
+  - `url` 是站点相对路径，可直接写进 markdown/评论：`![gate](返回的 url)`；
+  - `attachmentName` 取自**响应 URL**（服务端同名会改写为 `name_2.ext`）；
+  - 文件名不得含 `/ \ ..` 与控制字符（前置校验，零请求拒绝）；
+  - 客户端护栏 64MB，实例真实上限由 `performanceSetting.maxUploadFileSize` 决定（无公开只读端点）。
+- `onedev_act({action:"audit", ref, auditOrder?, limit?, offset?})`：读 `GET /issues/{id}/changes`，按时间归一：
+  - 每条 `{id, at, userId, kind, summary, unknown, detail?}`；`kind` 由 `@type` 派生（`IssueStateChangeData` → `state_change`）；
+  - **正文类变更只报字符数**（`detail.oldChars/newChars`）——原样回吐就等于把整篇正文倒进上下文；
+  - 未知 `@type` ⇒ `unknown:true` + 字段名清单（服务器加新类型时看得见，不是静默空话）；
+  - 窗口语义与评论窗口一致：`truncated ⇔ returned < totalCount`（不代表"后面还有"），`nextOffset` 只在有下一条时非 null。
+
+### 工时面：排期 / 预估 / 消耗流水（#65）
+
+- `iterations`：子动作 `list`（工单所属迭代，`ref`）| `get`（`iterationId`）| `schedule`（`ref`+`iterationIds`）| `unschedule`（`ref`）。
+  排期端点实体体是 **`List<Long>` 数组本体**（不是 `{iterationIds:[...]}`），`unschedule` 即发 `[]`。
+- `worklog`：子动作 `list`（读流水，含 `totalMinutes`）| `log`（`minutes`>0，可带 `note`）| `estimate`（`minutes`，`0`=清空）。
+  - `log` 发 `POST /issue-works`，体是**扁平 FK** `{issueId, userId, minutes, note}`（`@ManyToOne` 被 Hibernate introspector 改名；嵌套 `{issue:{id}}` 会 400 `Unrecognized field "issue"`）；`date` 是 READ_ONLY（服务端打时间）；
+  - `estimate` 发 `POST /issues/{id}/own-estimated-time`，体是**裸 JSON 整数**（`120`，不是 `{"minutes":120}`）。
+- **406 是能力缺口，不是失败**：无订阅实例回 `An active subscription is required`，项目未开关回 `Time tracking needs to be enabled`，
+  插件统一翻成 `{ok:false, diagnosis:"unavailable", httpStatus:406, missing:["subscription"|"project-time-tracking"], hint}`；
+  403（真无权限）仍然走错误信封 `code:"AUTH"`。`GET /issues/{id}/works` **不查订阅** ⇒ "读得到、写不了"是这类实例的常态。
+
+### 契约自省与权限分层（#73）
+
+`onedev_act({action:"schema", schemaAction})`：
+
+| schemaAction | 端点 | 权限 |
+| --- | --- | --- |
+| `fields` | `/tod/get-valid-issue-fields`（+ 尽力 `/settings/issue` 补结构化枚举） | 登录 |
+| `links` | `/tod/get-valid-issue-links` | 登录 |
+| `query` | `/tod/get-issue-query-description` | 登录 |
+| `commit-rules` | `/tod/get-commit-message-requirement?project&branch` | 登录 + `canWriteCode` |
+| `issue-settings` | `/settings/issue` | **管理员** |
+| `all` | 上面全部 + 能力矩阵 | 混合 |
+
+- `/tod` 的字段枚举只躺在 `description` 散文里（`Expects one of: A, B`），结构化值与色值只在 `/settings/issue.fieldSpecs[].choiceProvider.choices[]`；
+  插件回 `choicesSource: "issue-setting"`（带色值）| `"description"`（仅值，无色值）| `null`，并在 `enrichment` 里报那一步的 `diagnosis`。**无权限不会让主数据失败**。
+- `query` 实测原文 10.9KB（HTML 转义）⇒ 默认只回 4000 字符，`maxChars` 上限 20000，`totalChars/returnedChars/truncated` 三者自洽。
+- `commit-rules` 未配置时服务端回 null ⇒ `applies:false`（不是"空字符串要求"）；`branch` 必须显式给（项目 wire 不暴露 `defaultBranch`）。
+- `all` 回 `{matrix, sections}`：每个端点一条 `{label, endpoint, diagnosis, httpStatus}`，诊断枚举闭集为
+  `ok | auth | forbidden | not-found | unavailable | drift | error`——**403（无权限）与 404（端点不存在）与 406（能力未启用）互不冒充**，
+  2xx 但形状不符记 `drift`（2xx 不等于契约成立）。
+
 ### 验证插件健康
 
 ```bash
