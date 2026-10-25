@@ -143,7 +143,9 @@ describe("bare ref + defaultProject per module (#11)", () => {
 			});
 			expect(added.issue).toBe(12);
 			const listed = await listComments(cli, { ref: "12", defaultProject: "proj-a" });
-			expect(listed.length).toBeGreaterThan(0);
+			// pi-onedev#83: list 返回窗口化对象（不是裸数组）
+			expect(listed.totalCount).toBeGreaterThan(0);
+			expect(listed.comments.length).toBeGreaterThan(0);
 		});
 	});
 

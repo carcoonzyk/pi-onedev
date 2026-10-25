@@ -39,6 +39,12 @@ export function registerIssueTool(api: ExtensionAPI): void {
 			ref: Type.Optional(Type.String({ description: "工单引用 (例如 'proj#12')" })),
 			title: Type.Optional(Type.String({ description: "工单标题" })),
 			description: Type.Optional(Type.String({ description: "工单正文 markdown" })),
+			descriptionMode: Type.Optional(
+				StringEnum(["replace", "append"], {
+					description:
+						'update: 正文写入模式。"replace"(默认)=整篇覆盖；"append"=先读当前正文再追加（用空行分隔，非原子读改写）。不传 descriptionMode 时行为与旧版完全一致',
+				})
+			),
 			parentRef: Type.Optional(
 				Type.String({ description: "create: 直挂的父工单引用 (自动建立 Spec 1 Sub Issues)" })
 			),
@@ -222,7 +228,12 @@ export function registerIssueTool(api: ExtensionAPI): void {
 						const r = await updateIssue(
 							cli,
 							params.ref,
-							{ title: params.title, description: params.description },
+							{
+								title: params.title,
+								description: params.description,
+								// pi-onedev#92：能力(a)与可达性(b)的接线段——不传则仍是 replace。
+								descriptionMode: params.descriptionMode,
+							},
 							params.project
 						);
 						return JSON.stringify(r, null, 2);

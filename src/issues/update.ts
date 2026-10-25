@@ -34,6 +34,10 @@ export async function updateIssuesBatch(
 	const results: BatchUpdateResult[] = [];
 	for (const it of inputs) {
 		try {
+			assertDescriptionModeSatisfiable({
+				description: it.description,
+				descriptionMode: opts.descriptionMode,
+			});
 			const wire = await resolveIssue(cli, it.ref, defaultProject);
 			const changed: string[] = [];
 			const hygieneLists: string[][] = [];
@@ -136,6 +140,68 @@ export interface UpdateIssueInput {
 	 * NOT atomic — see resolveDescriptionPayload.
 	 */
 	descriptionMode?: "replace" | "append";
+	/**
+	 * #42 的锚点外科编辑原语（**尚未实现**）。此字段当前**不可达**（工具面未暴露），
+	 * 存在的唯一目的是把 #92 ⇄ #42 的互斥边界提前钉成可执行挂点：一旦 #42 落地，
+	 * 它必须走 {@link assertDescriptionSourcesExclusive}，而不是与 `description` 静默择一。
+	 */
+	descriptionEdits?: unknown;
+}
+
+/**
+ * #92 ⇄ #42 边界（互斥校验挂点）：`description`（整篇覆盖/追加）与
+ * `descriptionEdits`（锚点外科编辑，另一个原语）**互斥**。
+ *
+ * 同传 ⇒ 立即 VALIDATION 报错（绝不静默择一，也绝不在发出写请求后再报错）；
+ * 只给 `descriptionEdits` ⇒ 报「尚未实现」而不是静默无操作 —— 后者会让调用方
+ * 以为改成功了（#42 记载的事故形态正是「以为改了」）。
+ */
+function assertDescriptionSourcesExclusive(input: {
+	description?: string;
+	descriptionEdits?: unknown;
+}): void {
+	if (input.descriptionEdits === undefined) return;
+	if (input.description !== undefined) {
+		throw new OneDevError(
+			"description 与 descriptionEdits 互斥：整篇覆盖/追加 与 锚点外科编辑 不能在同一次 update 中同时提供（未发出任何写请求）",
+			undefined,
+			true,
+			{
+				code: "VALIDATION",
+				hint: "二选一：整篇（replace/append）请只传 description；锚点编辑请只传 descriptionEdits（#42 落地后才可用）",
+			}
+		);
+	}
+	throw new OneDevError(
+		"descriptionEdits 尚未实现（pi-onedev#42）：当前不支持锚点外科编辑（未发出任何写请求）",
+		undefined,
+		true,
+		{
+			code: "VALIDATION",
+			hint: "暂用 description + descriptionMode=append 追加；整篇改写用 descriptionMode=replace",
+		}
+	);
+}
+
+/**
+ * `descriptionMode=append` 必须带着新正文 —— 只 append 而无 `description` 是一个
+ * **什么都不会发生**的请求；静默放过会让调用方误以为追加成功。故响亮报错
+ * （VALIDATION），且校验发生在任何 REST 调用**之前**（正文逐字不变）。
+ */
+function assertDescriptionModeSatisfiable(input: {
+	description?: string;
+	descriptionMode?: "replace" | "append";
+}): void {
+	if (input.descriptionMode !== "append" || input.description !== undefined) return;
+	throw new OneDevError(
+		"descriptionMode=append 需要同时提供 description：只 append 而无新正文没有任何可写入的内容（未发出任何写请求）",
+		undefined,
+		true,
+		{
+			code: "VALIDATION",
+			hint: "要改标题请只传 title（不要带 descriptionMode）；要保留旧正文再追加请传 description + descriptionMode=append",
+		}
+	);
 }
 
 /**
@@ -150,6 +216,10 @@ export async function updateIssue(
 	defaultProject?: string
 ): Promise<BatchUpdateResult> {
 	try {
+		// #92 前置校验（任何 REST 调用之前）：append 必须有新正文；#42 的
+		// descriptionEdits 与 description 互斥。两者都属「静默无操作」形态，故响亮失败。
+		assertDescriptionModeSatisfiable(input);
+		assertDescriptionSourcesExclusive(input);
 		const wire = await resolveIssue(cli, ref, defaultProject);
 		const changed: string[] = [];
 		const hygieneLists: string[][] = [];

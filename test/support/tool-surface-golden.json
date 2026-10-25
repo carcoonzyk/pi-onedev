@@ -58,6 +58,19 @@
 						"type": "string",
 						"description": "工单正文 markdown"
 					},
+					"descriptionMode": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "replace"
+							},
+							{
+								"type": "string",
+								"const": "append"
+							}
+						],
+						"description": "update: 正文写入模式。\"replace\"(默认)=整篇覆盖；\"append\"=先读当前正文再追加（用空行分隔，非原子读改写）。不传 descriptionMode 时行为与旧版完全一致"
+					},
 					"parentRef": {
 						"type": "string",
 						"description": "create: 直挂的父工单引用 (自动建立 Spec 1 Sub Issues)"
@@ -161,8 +174,25 @@
 					},
 					"limit": {
 						"type": "number",
-						"description": "list: 最大评论条数",
+						"description": "list: 窗口大小（返回条数上限，默认 50，客户端上限 200；超上限直接报错，绝不静默钳制）",
 						"default": 50
+					},
+					"offset": {
+						"type": "number",
+						"description": "list: 0-based 窗口起点（作用在 order 排序之后，默认 0）；超出总数 ⇒ 返回空集而非从头重来"
+					},
+					"order": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "asc"
+							},
+							{
+								"type": "string",
+								"const": "desc"
+							}
+						],
+						"description": "list: 评论顺序。\"asc\"(默认，最早在前，向后兼容) | \"desc\"(最新在前，直接读长命工单/地图的尾部裁决)"
 					},
 					"account": {
 						"type": "string",
@@ -175,15 +205,18 @@
 		{
 			"name": "onedev_ready",
 			"label": "OneDev Ready",
-			"description": "onedev_ready(project[, ...]) — wayfinder frontier：非终态（closedStates 配置，默认 [\"Closed\"]）+ 未指派 + （blockingSpecIds 给定时）无开放阻塞链。排除 wayfinder:map 根工单及有 Sub Issues 的父工单，仅返可认领的叶子工单。触发：wayfinder 地图推进——找可认领 ticket、查 ready frontier；支持 titlePrefix/query 服务端过滤。关键契约：blockingSpecIds 是实例配置的 link spec id（stock OneDev 无专门 blocking），方向性——仅入边阻塞，SOURCE 侧开放邻居不阻塞。失败：结构化信封按 code 分支。",
+			"description": "onedev_ready(project | mapRef[, ...]) — wayfinder frontier：非终态（closedStates 配置，默认 [\"Closed\"]）+ 未指派 + 叶子工单（无 Sub Issues）+ （mapRef 给定时）属于该地图 + （blockingSpecIds 给定时）无开放阻塞链。除阻塞过滤外全部下推为单条 query（恒 1 请求）。触发：wayfinder 地图推进——找可认领 ticket、查 ready frontier；mapRef 把前沿锚定到某张地图（如 \"pi-onedev#84\"），省略则按整项目扫描。关键契约：blockingSpecIds 是实例配置的 link spec id（stock OneDev 无专门 blocking），方向性——仅入边阻塞，SOURCE 侧开放邻居不阻塞。失败：结构化信封按 code 分支。",
 			"promptSnippet": "OneDev ready: open+unassigned+unblocked frontier",
 			"parameters": {
 				"type": "object",
-				"required": ["project"],
 				"properties": {
 					"project": {
 						"type": "string",
-						"description": "project path to scan"
+						"description": "project path to scan（完整路径）。给 mapRef 时可省——此时项目取 mapRef 的项目前缀；两者都给且不一致会 fail-fast 报错，不发请求"
+					},
+					"mapRef": {
+						"type": "string",
+						"description": "wayfinder map 锚点（既有引用文法：\"#84\" / \"pi-onedev#84\" / \"84\"）；给定时前沿只含该地图的 Sub Issues 子单。\"#84\"/\"84\" 需配合 project"
 					},
 					"blockingSpecIds": {
 						"type": "array",

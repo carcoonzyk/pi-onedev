@@ -1,120 +1,113 @@
 /**
- * Directional blocking semantics for onedev_ready (issue pi-onedev#2):
- * only INCOMING edges block — being the SOURCE of a Blocks edge (this issue
- * blocks someone else) must never make it not-ready. Closed neighbors never
- * block, regardless of side. Runs against built dist/.
+ * Directional blocking semantics for onedev_ready (issue pi-onedev#2) +
+ * wayfinder map exclusion / leaf-only frontier (pi-onedev#32).
+ *
+ * pi-onedev#96: 本文件的夹具从"假 client（直接吐数组）"迁到**真 HTTP 假服务端**
+ * （`test/support/fake-issues-server.ts`）。这不是为了好看——旧的假 client 让
+ * `getPaged()` 直接返回 `data.open`，于是"服务端过滤"这一整层在测试里根本不存在；
+ * 下推之后那种夹具会退化成恒真。现在 query 真的被解析求值，改坏即 406。
+ *
+ * 每条用例保留原有的语义判据（方向性 / 地图排除 / 叶子性），并额外钉住 1 请求。
  */
 import { describe, expect, it } from "vitest";
-import type { ReadyIssue } from "../src/ready.js";
+
+import { startFakeIssues } from "./support/fake-issues-server.js";
+import type { EvalIssue, EvalLink } from "./support/issue-query-eval.js";
 
 type Client = InstanceType<typeof import("../dist/client.js")["OneDevClient"]>;
 
+const readyUrl = new URL("../dist/ready.js", import.meta.url).pathname;
 const { readyIssues, isWayfinderMapTitle, hasSubIssueChildren, SPEC_SUB_ISSUES } = await import(
-	new URL("../dist/ready.js", import.meta.url).pathname
+	readyUrl
 );
+type ReadyIssue = import("../dist/ready.js").ReadyIssue;
 
-interface Wire {
-	id: number;
-	number: number;
-	title: string;
-	state: string;
+const PROJECT = "demo";
+
+const issue = (id: number, number: number, over: Partial<EvalIssue> = {}): EvalIssue => ({
+	id,
+	number,
+	title: `issue ${number}`,
+	state: "Open",
+	projectPath: PROJECT,
+	...over,
+});
+
+const link = (id: number, sourceId: number, targetId: number, specId: number): EvalLink => ({
+	id,
+	sourceId,
+	targetId,
+	specId,
+});
+
+const blockedSpec = [5];
+
+async function withServer<T>(
+	world: { issues: EvalIssue[]; links: EvalLink[] },
+	fn: (cli: Client, requests: { method: string; path: string }[]) => Promise<T>
+): Promise<T> {
+	const srv = await startFakeIssues(world);
+	try {
+		return await fn(srv.cli, srv.requests);
+	} finally {
+		await srv.close();
+	}
 }
-
-interface FakeData {
-	open: Wire[];
-	fields?: Record<number, unknown>;
-	links?: Record<number, unknown[]>;
-	issues?: Record<number, { id: number; state: string }>;
-	requests: string[];
-}
-
-function makeCli(data: FakeData): Client {
-	return {
-		async getPaged(): Promise<Wire[]> {
-			return data.open;
-		},
-		async get(path: string): Promise<unknown> {
-			data.requests.push(path);
-			let m = /^\/issues\/(\d+)\/fields$/.exec(path);
-			if (m) return data.fields?.[Number(m[1])] ?? { Assignees: [] };
-			m = /^\/issues\/(\d+)\/links$/.exec(path);
-			if (m) return data.links?.[Number(m[1])] ?? [];
-			m = /^\/issues\/(\d+)$/.exec(path);
-			if (m) {
-				const hit = data.issues?.[Number(m[1])];
-				if (!hit) throw new Error("neighbor not found");
-				return hit;
-			}
-			throw new Error(`unexpected GET ${path}`);
-		},
-	} as unknown as Client;
-}
-
-const CANDIDATE: Wire = { id: 10, number: 1, title: "candidate", state: "Open" };
-const SPEC = [5];
 
 describe("findOpenBlockers directional semantics via readyIssues", () => {
 	it("SOURCE-side open neighbor does NOT block (issue#2 regression)", async () => {
-		const data: FakeData = {
-			open: [CANDIDATE],
-			fields: {},
-			links: { 10: [{ id: 1, sourceId: 10, targetId: 20, specId: 5 }] },
-			issues: { 20: { id: 20, state: "Open" } },
-			requests: [],
+		const world = {
+			issues: [issue(10, 1), issue(20, 2)],
+			links: [link(1, 10, 20, 5)], // 10 is the SOURCE ⇒ 10 blocks 20, never the reverse
 		};
-		const r = await readyIssues(makeCli(data), {
-			project: "demo",
-			blockingSpecIds: SPEC,
-			verbose: true,
+		await withServer(world, async (cli, requests) => {
+			const r = await readyIssues(cli, {
+				project: PROJECT,
+				blockingSpecIds: blockedSpec,
+				verbose: true,
+			});
+			expect(r.readyCount).toBe(1);
+			expect(r.issues.map((i: ReadyIssue) => i.number)).toEqual([1]);
+			// direction check: the open neighbor must not even be fetched as a blocker
+			expect(requests.some((p) => p.path === "/~api/issues/20")).toBe(false);
 		});
-		expect(r.readyCount).toBe(1);
-		expect(r.issues.map((i: ReadyIssue) => i.number)).toEqual([1]);
-		// direction check: the open neighbor must not even be fetched as a blocker
-		expect(data.requests.some((p) => p === "/issues/20")).toBe(false);
 	});
 
 	it("TARGET-side open neighbor DOES block", async () => {
-		const data: FakeData = {
-			open: [CANDIDATE],
-			fields: {},
-			links: { 10: [{ id: 1, sourceId: 20, targetId: 10, specId: 5 }] },
-			issues: { 20: { id: 20, state: "Open" } },
-			requests: [],
+		const world = {
+			issues: [issue(10, 1), issue(20, 2, { projectPath: "other" })],
+			links: [link(1, 20, 10, 5)], // incoming: 20 (另一项目) blocks 10
 		};
-		const r = await readyIssues(makeCli(data), {
-			project: "demo",
-			blockingSpecIds: SPEC,
-			verbose: true,
+		await withServer(world, async (cli, requests) => {
+			const r = await readyIssues(cli, {
+				project: PROJECT,
+				blockingSpecIds: blockedSpec,
+				verbose: true,
+			});
+			expect(r.readyCount).toBe(0);
+			expect(r.issues).toEqual([]);
+			expect(r.checked).toBe(1); // 服务端过滤后只有 1 行候选
+			expect(requests.some((p) => p.path === "/~api/issues/20")).toBe(true);
 		});
-		expect(r.readyCount).toBe(0);
-		expect(r.issues).toEqual([]);
-		expect(r.checked).toBe(1);
-		expect(data.requests.some((p) => p === "/issues/20")).toBe(true);
 	});
 
 	it("CLOSED neighbor does not block on EITHER side", async () => {
-		const data: FakeData = {
-			open: [CANDIDATE],
-			fields: {},
-			links: {
-				10: [
-					{ id: 1, sourceId: 30, targetId: 10, specId: 5 }, // incoming from closed
-					{ id: 2, sourceId: 10, targetId: 31, specId: 5 }, // outgoing to closed
-				],
-			},
-			issues: {
-				30: { id: 30, state: "Closed" },
-				31: { id: 31, state: "Closed" },
-			},
-			requests: [],
+		const world = {
+			issues: [issue(10, 1), issue(30, 3, { state: "Closed" }), issue(31, 4, { state: "Closed" })],
+			links: [
+				link(1, 30, 10, 5), // incoming from a CLOSED issue
+				link(2, 10, 31, 5), // outgoing to a CLOSED issue
+			],
 		};
-		const r = await readyIssues(makeCli(data), {
-			project: "demo",
-			blockingSpecIds: SPEC,
-			verbose: true,
+		await withServer(world, async (cli) => {
+			const r = await readyIssues(cli, {
+				project: PROJECT,
+				blockingSpecIds: blockedSpec,
+				verbose: true,
+			});
+			expect(r.readyCount).toBe(1);
+			expect(r.issues.map((i: ReadyIssue) => i.number)).toEqual([1]);
 		});
-		expect(r.readyCount).toBe(1);
-		expect(r.issues.map((i: ReadyIssue) => i.number)).toEqual([1]);
 	});
 });
 
@@ -131,133 +124,94 @@ describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32)", () => 
 
 	it("hasSubIssueChildren detects parent issues with spec 1 Sub Issues", () => {
 		expect(SPEC_SUB_ISSUES).toBe(1);
-		const parentLinks = [{ id: 1, sourceId: 1, targetId: 10, specId: 1 }];
+		const parentLinks = [link(1, 1, 10, 1)];
 		// Parent side (sourceId === 1) has sub-issues
 		expect(hasSubIssueChildren(parentLinks, 1)).toBe(true);
 		// Child side (targetId === 10) does NOT have sub-issues
 		expect(hasSubIssueChildren(parentLinks, 10)).toBe(false);
 		// Non-spec-1 links do not count as sub-issues
-		const blockingLinks = [{ id: 2, sourceId: 1, targetId: 10, specId: 3 }];
-		expect(hasSubIssueChildren(blockingLinks, 1)).toBe(false);
+		expect(hasSubIssueChildren([link(2, 1, 10, 3)], 1)).toBe(false);
 		// Self-links are ignored
-		const selfLink = [{ id: 3, sourceId: 1, targetId: 1, specId: 1 }];
-		expect(hasSubIssueChildren(selfLink, 1)).toBe(false);
+		expect(hasSubIssueChildren([link(3, 1, 1, 1)], 1)).toBe(false);
 	});
 
-	it("excludes wayfinder map by title even when it has no links yet", async () => {
-		const MAP: Wire = { id: 1, number: 1, title: "[wayfinder:map] Roadmap", state: "Open" };
-		const TICKET1: Wire = { id: 2, number: 2, title: "Ticket 1", state: "Open" };
-		const TICKET2: Wire = { id: 3, number: 3, title: "Ticket 2", state: "Open" };
-		const data: FakeData = {
-			open: [MAP, TICKET1, TICKET2],
-			fields: {},
-			links: {},
-			requests: [],
+	it("excludes wayfinder map by title even when it has no links yet (no extra HTTP)", async () => {
+		const world = {
+			issues: [
+				issue(1, 1, { title: "[wayfinder:map] Roadmap" }),
+				issue(2, 2, { title: "Ticket 1" }),
+				issue(3, 3, { title: "Ticket 2" }),
+			],
+			links: [] as EvalLink[],
 		};
-		const r = await readyIssues(makeCli(data), {
-			project: "demo",
-			verbose: true,
+		await withServer(world, async (cli, requests) => {
+			const r = await readyIssues(cli, { project: PROJECT, verbose: true });
+			expect(r.readyCount).toBe(2);
+			expect(r.issues.map((i: ReadyIssue) => i.number)).toEqual([2, 3]);
+			// 无 Sub Issues 的空地图只能靠标题判据挡掉，而该判据是纯本地的（0 请求）。
+			expect(requests.length).toBe(1);
+			expect(requests[0].path).toBe("/~api/issues");
 		});
-		expect(r.readyCount).toBe(2);
-		expect(r.issues.map((i: ReadyIssue) => i.number)).toEqual([2, 3]);
-		// Early skip: fields/links must not even be requested for the map
-		expect(data.requests.some((p) => p === "/issues/1/fields")).toBe(false);
-		expect(data.requests.some((p) => p === "/issues/1/links")).toBe(false);
 	});
 
-	it("excludes map/parent issue with spec 1 Sub Issues child edges (even without map in title)", async () => {
-		const PARENT: Wire = { id: 1, number: 1, title: "Root Milestone Planning", state: "Open" };
-		const CHILD1: Wire = { id: 10, number: 10, title: "Implement feature A", state: "Open" };
-		const CHILD2: Wire = { id: 11, number: 11, title: "Implement feature B", state: "Open" };
-		const data: FakeData = {
-			open: [PARENT, CHILD1, CHILD2],
-			fields: {},
-			links: {
-				1: [
-					{ id: 101, sourceId: 1, targetId: 10, specId: 1 },
-					{ id: 102, sourceId: 1, targetId: 11, specId: 1 },
-				],
-				10: [{ id: 101, sourceId: 1, targetId: 10, specId: 1 }],
-				11: [{ id: 102, sourceId: 1, targetId: 11, specId: 1 }],
-			},
-			requests: [],
+	it("excludes parent issue with spec 1 Sub Issues child edges (server-side, even without map title)", async () => {
+		const world = {
+			issues: [
+				issue(1, 1, { title: "Root Milestone Planning" }),
+				issue(10, 10, { title: "Implement feature A" }),
+				issue(11, 11, { title: "Implement feature B" }),
+			],
+			links: [link(101, 1, 10, 1), link(102, 1, 11, 1)],
 		};
-		const r = await readyIssues(makeCli(data), {
-			project: "demo",
-			verbose: true,
+		await withServer(world, async (cli, requests) => {
+			const r = await readyIssues(cli, { project: PROJECT, verbose: true });
+			expect(r.readyCount).toBe(2);
+			expect(r.issues.map((i: ReadyIssue) => i.number)).toEqual([10, 11]);
+			// 叶子性已下推：父工单在**服务端**就被排除，故客户端根本没看见它。
+			expect(r.checked).toBe(2);
+			expect(requests.some((p) => p.path.endsWith("/links"))).toBe(false);
 		});
-		expect(r.readyCount).toBe(2);
-		expect(r.issues.map((i: ReadyIssue) => i.number)).toEqual([10, 11]);
 	});
 
 	it("full Wayfinder scenario: map excluded, blocked child excluded, assigned excluded, only unblocked leaf ready", async () => {
-		const MAP: Wire = {
-			id: 1,
-			number: 1,
-			title: "[wayfinder:map] LivingMemory Map",
-			state: "Open",
+		const map = issue(1, 1, { title: "[wayfinder:map] LivingMemory Map" });
+		const ticketA = issue(10, 10, { title: "Research DB Schema" });
+		const ticketB = issue(11, 11, { title: "Build Migration" });
+		const ticketC = issue(12, 12, { title: "Setup Test Pipeline", assignees: ["carcoonzyk"] });
+		const emptyMap = issue(20, 20, { title: "[wayfinder:map] Uncharted Area" });
+		const world = {
+			issues: [map, ticketA, ticketB, ticketC, emptyMap],
+			links: [
+				link(1, 1, 10, 1),
+				link(2, 1, 11, 1),
+				link(3, 1, 12, 1),
+				// Ticket A blocks Ticket B (spec 3 Blocks: blocker 置 source)
+				link(50, 10, 11, 3),
+			],
 		};
-		const TICKET_A: Wire = { id: 10, number: 10, title: "Research DB Schema", state: "Open" };
-		const TICKET_B: Wire = { id: 11, number: 11, title: "Build Migration", state: "Open" };
-		const TICKET_C: Wire = { id: 12, number: 12, title: "Setup Test Pipeline", state: "Open" };
-		const EMPTY_MAP: Wire = {
-			id: 20,
-			number: 20,
-			title: "[wayfinder:map] Uncharted Area",
-			state: "Open",
-		};
+		const srv = await startFakeIssues(world);
+		try {
+			// 1. Ticket A still Open: only Ticket A is ready
+			const r1 = await readyIssues(srv.cli, {
+				project: PROJECT,
+				blockingSpecIds: [3],
+				verbose: true,
+			});
+			expect(r1.readyCount).toBe(1);
+			expect(r1.issues.map((i: ReadyIssue) => i.number)).toEqual([10]);
 
-		const data: FakeData = {
-			open: [MAP, TICKET_A, TICKET_B, TICKET_C, EMPTY_MAP],
-			fields: {
-				12: { Assignees: ["carcoonzyk"] }, // assigned -> not ready
-			},
-			links: {
-				1: [
-					{ id: 1, sourceId: 1, targetId: 10, specId: 1 },
-					{ id: 2, sourceId: 1, targetId: 11, specId: 1 },
-					{ id: 3, sourceId: 1, targetId: 12, specId: 1 },
-				],
-				10: [
-					{ id: 1, sourceId: 1, targetId: 10, specId: 1 },
-					// Ticket A blocks Ticket B (spec 3 Blocks)
-					{ id: 50, sourceId: 10, targetId: 11, specId: 3 },
-				],
-				11: [
-					{ id: 2, sourceId: 1, targetId: 11, specId: 1 },
-					// Ticket B is blocked by Ticket A (incoming edge: sourceId=10, targetId=11)
-					{ id: 50, sourceId: 10, targetId: 11, specId: 3 },
-				],
-				12: [{ id: 3, sourceId: 1, targetId: 12, specId: 1 }],
-			},
-			issues: {
-				10: { id: 10, state: "Open" },
-			},
-			requests: [],
-		};
-
-		// 1. Initial frontier with Ticket A still Open: only Ticket A is ready
-		const r1 = await readyIssues(makeCli(data), {
-			project: "LivingMemory",
-			blockingSpecIds: [3],
-			verbose: true,
-		});
-		expect(r1.readyCount).toBe(1);
-		expect(r1.issues.map((i: ReadyIssue) => i.number)).toEqual([10]);
-
-		// 2. When Ticket A is Closed: Ticket B becomes unblocked and enters the frontier
-		data.open = [MAP, TICKET_B, TICKET_C, EMPTY_MAP];
-		data.issues = {
-			10: { id: 10, state: "Closed" },
-		};
-		data.requests = [];
-
-		const r2 = await readyIssues(makeCli(data), {
-			project: "LivingMemory",
-			blockingSpecIds: [3],
-			verbose: true,
-		});
-		expect(r2.readyCount).toBe(1);
-		expect(r2.issues.map((i: ReadyIssue) => i.number)).toEqual([11]);
+			// 2. When Ticket A is Closed: Ticket B becomes unblocked and enters the frontier
+			srv.setIssues([map, ticketB, ticketC, emptyMap, issue(10, 10, { state: "Closed" })]);
+			srv.reset();
+			const r2 = await readyIssues(srv.cli, {
+				project: PROJECT,
+				blockingSpecIds: [3],
+				verbose: true,
+			});
+			expect(r2.readyCount).toBe(1);
+			expect(r2.issues.map((i: ReadyIssue) => i.number)).toEqual([11]);
+		} finally {
+			await srv.close();
+		}
 	});
 });

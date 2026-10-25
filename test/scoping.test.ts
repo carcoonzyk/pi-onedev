@@ -22,12 +22,12 @@ import { describe, expect, it } from "vitest";
 const { OneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
 const { listIssues } = await import(new URL("../dist/issues.js", import.meta.url).pathname);
 const { readyIssues } = await import(new URL("../dist/ready.js", import.meta.url).pathname);
+const { evaluateIssueQuery, QueryError } = await import("./support/issue-query-eval.js");
 
 interface MockState {
 	queries: string[];
 	rawUrls: string[];
 	nameStyleQueries: number;
-	malformedProjectQueries: number;
 }
 
 const PATH_R2 = "trial-import-issue2-r2/carcoonzyk/pi-inject";
@@ -39,7 +39,14 @@ const PROJECTS: { id: number; path: string }[] = [
 // Mixed fixture: 3 open + 1 closed in r2; 2 open + 1 closed in smoke.
 const ISSUES = [
 	{ id: 101, number: 1, title: "r2 one", state: "Open", projectId: 9 },
-	{ id: 102, number: 2, title: "r2 two (assigned)", state: "Open", projectId: 9 },
+	{
+		id: 102,
+		number: 2,
+		title: "r2 two (assigned)",
+		state: "Open",
+		projectId: 9,
+		assignees: ["bob"],
+	},
 	{ id: 103, number: 3, title: "r2 three", state: "Open", projectId: 9 },
 	{ id: 104, number: 4, title: "r2 closed", state: "Closed", projectId: 9 },
 	{ id: 201, number: 1, title: "smoke open A", state: "Open", projectId: 1 },
@@ -47,16 +54,16 @@ const ISSUES = [
 	{ id: 203, number: 3, title: "smoke closed", state: "Closed", projectId: 1 },
 ];
 
-/** Emulate ProjectCriteria.matchPath: full-path match with `*`/`**` wildcards. */
-function matchPath(pattern: string, path: string): boolean {
-	const re = new RegExp(
-		`^${pattern
-			.replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-			.replace(/\*\*/g, "::GLOBSTAR::")
-			.replace(/\*/g, "[^/]*")
-			.replace(/::GLOBSTAR::/g, ".*")}$`
-	);
-	return re.test(path);
+/**
+ * 名字式（非完整路径）Project 作用域的计数——只做记账，判据本身在
+ * `test/support/issue-query-eval.ts` 的 ProjectCriteria.matchPath 等价物里。
+ */
+function countNameStyleProjectScopes(query: string): number {
+	let n = 0;
+	for (const m of query.matchAll(/"Project"\s+is\s+"((?:[^"\\]|\\.)*)"/g)) {
+		if (!m[1].includes("/")) n += 1;
+	}
+	return n;
 }
 
 function makeMock(state: MockState): Promise<{ server: http.Server }> {
@@ -79,28 +86,26 @@ function makeMock(state: MockState): Promise<{ server: http.Server }> {
 			const q = url.searchParams.get("query") ?? "";
 			state.queries.push(q);
 
-			// Parse criteria like OneDev's IssueQuery would: "Field" op "value"
-			let rows = ISSUES;
-			// vNext E: non-terminal chain — "State" is not "<X>" (and-combined).
-			for (const m of q.matchAll(/"([A-Za-z]+)"\s+is\s+not\s+"((?:[^"\\]|\\.)*)"/g)) {
-				const [, field, value] = m;
-				if (field === "State") rows = rows.filter((i) => i.state !== value);
-			}
-			for (const m of q.matchAll(/"([A-Za-z]+)"\s+(is)\s+"((?:[^"\\]|\\.)*)"/g)) {
-				const [, field, , value] = m;
-				if (field === "Project") {
-					if (!value.includes("/")) state.nameStyleQueries += 1; // full-path rule
-					rows = rows.filter((i) => {
-						const p = PROJECTS.find((pr) => pr.id === i.projectId);
-						return p !== undefined && matchPath(value, p.path);
-					});
-				} else if (field === "State") {
-					rows = rows.filter((i) => i.state === value);
+			// 真语法求值（pi-onedev#96）：query 写坏即 406，绝不静默零行。
+			const evalIssues = ISSUES.map((i) => ({
+				id: i.id,
+				number: i.number,
+				title: i.title,
+				state: i.state,
+				projectPath: PROJECTS.find((p) => p.id === i.projectId)?.path ?? "",
+				assignees: (i as { assignees?: string[] }).assignees ?? [],
+			}));
+			let rows: typeof evalIssues;
+			try {
+				rows = evaluateIssueQuery(q, { issues: evalIssues, links: [] });
+			} catch (err) {
+				if (err instanceof QueryError) {
+					reply(err.status, { error: err.message });
+					return;
 				}
+				throw err;
 			}
-			if (/["/]Project/.test(q) && !/"Project"\s+is\s+"/.test(q)) {
-				state.malformedProjectQueries += 1;
-			}
+			state.nameStyleQueries += countNameStyleProjectScopes(q);
 			const offset = Number(url.searchParams.get("offset")) || 0;
 			const count = Number(url.searchParams.get("count")) || 100;
 			reply(200, rows.slice(offset, offset + count));
@@ -124,7 +129,6 @@ async function withMock<T>(
 		queries: [],
 		rawUrls: [],
 		nameStyleQueries: 0,
-		malformedProjectQueries: 0,
 	};
 	const { server } = await makeMock(state);
 	try {
@@ -192,7 +196,7 @@ describe("readyIssues / resolveIssue", () => {
 			expect(state.queries[0]).toContain(`"Project" is "${PATH_R2}"`);
 			expect(state.queries[0]).toContain('"State" is not "Closed"');
 			expect(state.queries[0]).not.toContain('"State" is "Open"');
-			expect(r.checked).toBe(3);
+			expect(r.checked).toBe(2); // #96：已指派票在**服务端**被过滤，不在候选行里
 			expect(r.issues.map((i) => i.number)).toEqual([1, 3]);
 		});
 	});
