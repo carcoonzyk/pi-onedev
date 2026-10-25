@@ -1,10 +1,11 @@
 /**
  * 工具注册：`onedev_comment`（Tier-1 记忆留痕中枢）。
- * 支持 add / list / edit，用于将重大架构决议 (ADR)、反转铁证与门禁测试证据沉淀至工单评论。
+ * 支持 add / list / edit / delete，用于将重大架构决议 (ADR)、反转铁证与门禁测试证据沉淀至工单评论。
  *
- * 🔴 edit 不是薄 HTTP 壳（pi-onedev#98；#88 实测服务端零审计）：
- *   - edit = 就地改 + **同事务追加一条 append-only 更正评论**（写不进去就回滚）；
- * 策略门放在 ops 层（./comments-lifecycle.ts —— 单独成文件是因为塞回
+ * 🔴 edit / delete 不是薄 HTTP 壳（pi-onedev#98 / #99；#88 实测服务端零审计 + 硬删）：
+ *   - edit  = 就地改 + **同事务追加一条 append-only 更正评论**（写不进去就回滚）；
+ *   - delete = **默认关闭** + 显式 reason(>=10) + 拒删决议/更正/墓碑 + 删除后必留墓碑。
+ * 两个动作都把策略门放在 ops 层（./comments-lifecycle.ts —— 单独成文件是因为塞回
  * comments.ts 会把那个文件推过 500 行硬线，#45 尺寸门禁），本文件只负责接线与参数透传。
  */
 
@@ -21,11 +22,11 @@ export function registerCommentTool(api: ExtensionAPI): void {
 		name: "onedev_comment",
 		label: "OneDev Comment",
 		description:
-			"onedev_comment(action[, ...]) — OneDev 工单留痕中枢。action: add | list | edit。触发场景：动手前立项、重大架构决策（ADR）、排障反转铁证与测试门禁证据沉淀。未沉淀至工单评论的技术推演生命周期为 0。edit 就地改正并**自动追加一条更正评论**（服务端编辑零审计，痕迹只能由本工具补）。",
+			"onedev_comment(action[, ...]) — OneDev 工单留痕中枢。action: add | list | edit | delete。触发场景：动手前立项、重大架构决策（ADR）、排障反转铁证与测试门禁证据沉淀。未沉淀至工单评论的技术推演生命周期为 0。edit 就地改正并**自动追加一条更正评论**（服务端编辑零审计，痕迹只能由本工具补）；delete **默认关闭**且删除后必留不含原文的墓碑。",
 		promptSnippet: "OneDev issue comment & evidence anchor",
 		parameters: Type.Object({
-			action: StringEnum(["add", "list", "edit"], {
-				description: "Comments action: add | list | edit",
+			action: StringEnum(["add", "list", "edit", "delete"], {
+				description: "Comments action: add | list | edit | delete",
 			}),
 			ref: Type.String({ description: '工单引用: "projectPath#12" 或结合 project 的 "#12"' }),
 			content: Type.Optional(
@@ -42,6 +43,11 @@ export function registerCommentTool(api: ExtensionAPI): void {
 			note: Type.Optional(
 				Type.String({
 					description: "edit: 修改原因（写进自动追加的更正评论；缺省记作“未提供”）",
+				})
+			),
+			reason: Type.Optional(
+				Type.String({
+					description: `delete: 删除理由（非空且 >= ${lifecycleOps.MIN_DELETE_REASON} 字符，写进墓碑评论）。删除默认关闭，需服务端环境变量 ${lifecycleOps.DELETE_ENABLE_ENV}=1 显式开启`,
 				})
 			),
 			project: projectScopeParam(),
@@ -85,6 +91,15 @@ export function registerCommentTool(api: ExtensionAPI): void {
 						commentId: params.commentId as number,
 						content: params.content ?? "",
 						note: params.note,
+						defaultProject: params.project,
+					});
+					return JSON.stringify(r, null, 2);
+				}
+				if (params.action === "delete") {
+					const r = await lifecycleOps.deleteComment(cli, {
+						ref: params.ref,
+						commentId: params.commentId as number,
+						reason: params.reason ?? "",
 						defaultProject: params.project,
 					});
 					return JSON.stringify(r, null, 2);
