@@ -79,6 +79,27 @@ else
 fi
 echo
 
+# ---------------------------------------------------------------------------
+# 🔴 守卫清点前置（pi-onedev#46 F4）：防「守卫被连根拔」
+# ---------------------------------------------------------------------------
+# #45 r2 实测：把守卫 + 采集器 + golden 一起删掉，再叠 label/schema 变异 ⇒ **gate=0**。
+# 根因不是判据弱，而是"没人看守卫还在不在场"——守卫被删，它的断言自然消失。
+# 所以这件事必须由**门禁入口**自己回答，不能指望守卫自查。判据在
+# `scripts/check-guard-inventory.mjs`（git 跟踪表 + TypeScript AST 结构 + 数量地板）。
+#
+# 接线证明：`test/gate-legs.guard.test.ts` 的正向用例断言本轮输出里出现
+# `GUARD INVENTORY: GREEN` —— 把这个前置从 gate.sh 里删掉，那条守卫立即判红。
+INVENTORY="$REPO_ROOT/scripts/check-guard-inventory.mjs"
+if [ ! -f "$INVENTORY" ]; then
+	echo "GUARD INVENTORY: HAS RED —— 缺少 $INVENTORY" >&2
+	exit 2
+fi
+if ! node "$INVENTORY"; then
+	echo "GUARD INVENTORY: HAS RED —— 守卫清点前置判红（见上方逐条点名）" >&2
+	exit 2
+fi
+echo
+
 stopped=0
 for i in "${!LEGS[@]}"; do
 	name="${LEGS[$i]%%|*}"

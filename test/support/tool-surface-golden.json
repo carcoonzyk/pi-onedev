@@ -247,7 +247,8 @@
 					}
 				}
 			},
-			"executeArity": 2
+			"executeArity": 2,
+			"executeDigest": "c9fa0b4079b41677318c618fd5347b130791e52a33954082f836775e2673698d"
 		},
 		{
 			"name": "onedev_comment",
@@ -311,7 +312,8 @@
 					}
 				}
 			},
-			"executeArity": 2
+			"executeArity": 2,
+			"executeDigest": "35e3b0bafc9fb38688baa462c4c893eb80a5e4417f14ec344ce39fbe07ef17a0"
 		},
 		{
 			"name": "onedev_ready",
@@ -368,7 +370,8 @@
 					}
 				}
 			},
-			"executeArity": 2
+			"executeArity": 2,
+			"executeDigest": "3ac066019aff652d00002680c4cc71fd2ff1b0f3a0da60d7513fffe4c420ac09"
 		},
 		{
 			"name": "onedev_act",
@@ -651,7 +654,8 @@
 					}
 				}
 			},
-			"executeArity": 2
+			"executeArity": 2,
+			"executeDigest": "1ab01dd6ab2fc8f13241ec74d413c90ba9c27ea3001ce292f87387dc6e676cc5"
 		}
 	]
 }

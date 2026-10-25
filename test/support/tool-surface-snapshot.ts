@@ -1,5 +1,11 @@
 /**
- * 判据工具：11 个 `onedev_*` 工具的**注册面快照**（pi-onedev#45；reviewer F1/F2）。
+ * 判据工具：4 个 `onedev_*` 工具的**注册面快照**（pi-onedev#45；reviewer F1/F2）。
+ *
+ * 头注口径（pi-onedev#46 F3 修正）：本条此前只承诺 6 字段且 `execute` 只采**形参个数**，
+ * 于是「execute 实现体调包」（把 A 的实现换给 B，形参个数不变）零守卫（N3b 实测 gate=0，
+ * biome-clean、oracle 判 IDENTICAL）。现每一工具额外记录 `executeDigest`：
+ * **实现体源码指纹**（去注释 + 空白归一后取 sha256），调包 ⇒ 两处指纹互换 ⇒ 必红。
+ * 指纹是 `Function.prototype.toString()` 的**运行时事实**，不是源码文本 grep。
  *
  * ---------------------------------------------------------------------------
  * 为什么现有守卫不够（reviewer 的变异矩阵实测）
@@ -15,16 +21,37 @@
  * ---------------------------------------------------------------------------
  * 本模块的契约
  * ---------------------------------------------------------------------------
- * 快照 = 11 条**按注册顺序**（数组下标即注册序）的条目，每条 6 个字段：
+ * 快照 = 4 条**按注册顺序**（数组下标即注册序）的条目，每条 7 个字段：
  * `name` / `label` / `description` / `promptSnippet` / `parameters`（完整 JSON Schema）
- * / `executeArity`（execute 形参个数）。**顺序是契约的一部分**（`src/index.ts` 头注
- * 「🔴 注册顺序即工具面契约的一部分」），因此比对**禁止 sort**。
+ * / `executeArity`（execute 形参个数） / `executeDigest`（execute 实现体指纹）。
+ * **顺序是契约的一部分**（`src/index.ts` 头注「🔴 注册顺序即工具面契约的一部分」），
+ * 因此比对**禁止 sort**。
+ *
+ * ## `executeDigest` 的归一化口径（为什么不是简单哈希全文）
+ * `toString()` 会把缩进、换行、注释一并带出来，直接哈希等于把**排版**也钉成契约，
+ * 改个注释就假红，最后只能养成"无脑重刷 golden"的习惯。故先归一：
+ *   ① 去块注释 `/* … *\/`；② 去行注释（避开 `://` 里的双斜杠，免得把 URL 字面量当注释吃掉）；
+ *   ③ 空白压成单空格；④ 去掉**标点旁的空白**（`f( x )` → `f(x)`）。
+ * 于是**注释/排版变更不影响指纹，任何一条语句的变化都会改变指纹**——这才是我们
+ * 想钉的性质（"实现体没被调包/没被改"），而不是"字节没变"。
+ *
+ * ## 口径边界（N4b：已声明、不掩盖）
+ * `toString()` 是**运行时**事实，而运行时源码文本取决于**加载环境**：本仓的守卫全跑在
+ * vitest 下，Vite 的 SSR 转换会重写 import 绑定（`run(...)` → `__vite_ssr_import_0__.run(...)`），
+ * 所以 golden 里的指纹必须在**同一个环境下**取值/重刷：
+ * ```sh
+ * PI_UPDATE_TOOL_SURFACE_GOLDEN=1 npx vitest run test/guards/tool-surface-golden.guard.test.ts
+ * npx biome format --write test/support/tool-surface-golden.json
+ * ```
+ * 用裸 `node` 重刷会得到一组不同（且永远不会被本测试用到）的值。升级 vitest/vite
+ * 大版本后 4 个指纹会一起变——那不是缺陷，按上面两条命令重刷即可（与 N4b 同一边界）。
  *
  * 判据全在**运行时行为**上：真 import 编译产物、真调默认导出、真收 `registerTool`，
  * 没有一处是源码文本的 grep / `toContain`。
  */
+import { createHash } from "node:crypto";
 
-/** 单个工具的注册面条目（6 字段全等即契约）。仅模块内使用，故不导出（knip 会判无用导出）。 */
+/** 单个工具的注册面条目（7 字段全等即契约）。仅模块内使用，故不导出（knip 会判无用导出）。 */
 interface ToolSurfaceEntry {
 	name: string;
 	label: string;
@@ -34,6 +61,8 @@ interface ToolSurfaceEntry {
 	parameters: Record<string, unknown>;
 	/** `execute` 的形参个数：M11（加第三个形参）必须被它抓到。 */
 	executeArity: number;
+	/** `execute` 实现体指纹（去注释 + 空白归一的 sha256）：调换实现体必须被它抓到。 */
+	executeDigest: string;
 }
 
 /** 注册面快照：`tools` 的**数组下标即注册顺序**。 */
@@ -54,6 +83,24 @@ interface RawToolDef {
 /** JSON 归一：去掉函数 / undefined，只留可深比较的纯数据。 */
 function normalizeSchema(value: unknown): Record<string, unknown> {
 	return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+}
+
+/**
+ * `execute` 实现体指纹：`toString()` → 去注释 → 空白归一（含标点旁空白）→ sha256。
+ * 归一化口径、边界与刷新路径见文件头「executeDigest 的归一化口径」。
+ */
+function executeBodyDigest(fn: (...args: never[]) => unknown): string {
+	const body = fn
+		.toString()
+		.replace(/\/\*[\s\S]*?\*\//g, " ")
+		.replace(/(^|[^:])\/\/[^\n]*/g, "$1")
+		.replace(/\s+/g, " ")
+		.replace(/\s*([^A-Za-z0-9_$\s])\s*/g, "$1")
+		.trim();
+	if (body.length === 0) {
+		throw new Error("execute 的源码文本归一后为空：无法为它建指纹（fail-closed）");
+	}
+	return createHash("sha256").update(body, "utf8").digest("hex");
 }
 
 /** fail-closed：字段缺失或类型不对时**抛错**，绝不把 `undefined` 静默快照成"合法值"。 */
@@ -95,6 +142,7 @@ export async function collectToolSurface(entryUrl: string): Promise<ToolSurfaceS
 			promptSnippet: requireString(def, "promptSnippet"),
 			parameters: schema,
 			executeArity: def.execute.length,
+			executeDigest: executeBodyDigest(def.execute),
 		};
 	});
 	return { tools };
@@ -119,6 +167,9 @@ export function snapshotProblems(snapshot: ToolSurfaceSnapshot): string[] {
 				problems.push(`tools[${i}].${f} 非非空字符串`);
 		}
 		if (typeof t.executeArity !== "number") problems.push(`tools[${i}].executeArity 非数字`);
+		if (typeof t.executeDigest !== "string" || !/^[0-9a-f]{64}$/.test(t.executeDigest)) {
+			problems.push(`tools[${i}].executeDigest 不是 64 位 sha256 十六进制（防实现体指纹缺失）`);
+		}
 		const p = t.parameters;
 		if (p === null || typeof p !== "object" || p.type !== "object") {
 			problems.push(`tools[${i}].parameters 不是 type:"object" 的 schema（防 JSON 归一掏空）`);
@@ -156,6 +207,9 @@ function walk(path: string, a: unknown, b: unknown, out: string[]): void {
 	if (ta === "object") {
 		const ao = a as Record<string, unknown>;
 		const bo = b as Record<string, unknown>;
+		// 对象**键的声明顺序不参与判据**（按名排序后比对）：JSON Schema 的 `properties`
+		// 键重排是**语义等价**的合法重构（#46 已声明的 N2 边界：应判绿，不是漏判）。
+		// 数组下标则不排序——注册顺序是契约的一部分（M6 必须红），两者不要混同。
 		const keys = [...new Set([...Object.keys(ao), ...Object.keys(bo)])].sort();
 		for (const k of keys) {
 			if (!(k in ao)) {
