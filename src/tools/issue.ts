@@ -16,33 +16,62 @@ import { Type } from "typebox";
 
 import { OneDevError } from "../client.js";
 import { briefGlobalIssues } from "../issues/brief.js";
-import { assertConfidentialFlag } from "../issues/confidential.js";
-import { createIssue } from "../issues/create.js";
+import type { DescriptionEdit } from "../issues/description-edits.js";
 import { listIssuesDetailed } from "../issues/query.js";
 import { READ_METHODS, issueRead, resolveReadMethod } from "../issues/read-ops.js";
+import {
+	TEMPLATE_KINDS,
+	describeIssueTemplates,
+	renderIssueTemplate,
+} from "../issues/templates.js";
 import { closeIssue, reopenIssue, stateCandidateNames } from "../issues/transition.js";
 import { updateIssue } from "../issues/update.js";
-import { addLink } from "../links.js";
-import * as projectsOps from "../projects.js";
 import { StringEnum, accountParam, verboseParam } from "../tool-params.js";
 import { makeClient, run, stateConfig } from "../tool-runtime.js";
+import { createIssueFlow } from "./issue-create.js";
 
 export function registerIssueTool(api: ExtensionAPI): void {
 	api.registerTool({
 		name: "onedev_issue",
 		label: "OneDev Issue",
 		description:
-			'onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 "all" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:["all"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护。',
+			'onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 "all" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:["all"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填。',
 		promptSnippet: "OneDev issue lifecycle & sub-issues tree management",
 		parameters: Type.Object({
-			action: StringEnum(["get", "create", "update", "close", "reopen", "list"], {
-				description: "Issue action: get | create | update | close | reopen | list",
+			action: StringEnum(["get", "create", "update", "close", "reopen", "list", "template"], {
+				description: "Issue action: get | create | update | close | reopen | list | template",
 			}),
 			account: accountParam(),
 			project: Type.Optional(Type.String({ description: "项目路径 (例如 'my-proj')" })),
 			ref: Type.Optional(Type.String({ description: "工单引用 (例如 'proj#12')" })),
 			title: Type.Optional(Type.String({ description: "工单标题" })),
 			description: Type.Optional(Type.String({ description: "工单正文 markdown" })),
+			descriptionEdits: Type.Optional(
+				Type.Array(
+					Type.Object({
+						oldText: Type.String({
+							description: "锚点：必须在原始正文里恰好命中一次（0 次 / ≥2 次 ⇒ 报错且零写入）",
+						}),
+						newText: Type.String({ description: "替换文本（删除片段用空字符串）" }),
+					}),
+					{
+						description:
+							"update: 锚点外科编辑列表，与 description 互斥。所有 edits 对同一份原始正文匹配（非增量），命中区间重叠也会被拒；原子：一次 GET → 全或无 splice → 一次 POST",
+					}
+				)
+			),
+			templateKind: Type.Optional(
+				StringEnum(TEMPLATE_KINDS, {
+					description:
+						"template/create: 内置模板 kind。action=template 时不传则返回模板目录；action=create 时不传 description 则由它自动回填正文",
+				})
+			),
+			templateVars: Type.Optional(
+				Type.Record(Type.String(), Type.String(), {
+					description:
+						"template/create: 模板变量表。未知变量名 / 必填缺失 ⇒ VALIDATION；可选变量缺失渲染为 <!-- TODO(name) -->",
+				})
+			),
 			descriptionMode: Type.Optional(
 				StringEnum(["replace", "append"], {
 					description:
@@ -126,69 +155,45 @@ export function registerIssueTool(api: ExtensionAPI): void {
 		}),
 		async execute(_id, params) {
 			return run(async () => {
+				// 参数只在其作用动作上有意义：静默忽略会让调用方以为生效了（零 HTTP 即报错）。
+				if (params.action !== "update" && params.descriptionEdits !== undefined)
+					throw new OneDevError(
+						`descriptionEdits 只用于 action=update（当前 action=${String(params.action)}，未发出任何请求）`,
+						undefined,
+						true,
+						{
+							code: "VALIDATION",
+							hint: '要改正文请用 onedev_issue({action:"update", ref, descriptionEdits})',
+						}
+					);
+				// #81：template 是**纯本地渲染**（零 HTTP / 零凭据）⇒ 必须在 makeClient 之前返回。
+				// 不带 templateKind ⇒ 返回模板目录（自省），而**不**猜一个默认模板。
+				if (params.action === "template") {
+					if (params.templateKind === undefined)
+						return JSON.stringify({ templates: describeIssueTemplates() }, null, 2);
+					return JSON.stringify(
+						renderIssueTemplate(params.templateKind, params.templateVars),
+						null,
+						2
+					);
+				}
 				const cli = await makeClient(params.account);
 				switch (params.action) {
 					case "create": {
 						if (!params.project || !params.title) {
 							return "error: action=create requires project + title";
 						}
-						// #66 前置校验：密级形状错时**一张票都不建**（连项目解析都不发）。
-						if (params.confidential !== undefined) assertConfidentialFlag(params.confidential);
-						const proj = await projectsOps.resolveProject(cli, params.project);
-						const created = await createIssue(cli, {
-							projectId: proj.id,
+						// 建档流程（前置校验链 → 建单 → parent/sub 关联）在 ./issue-create.ts。
+						return createIssueFlow(cli, {
+							project: params.project,
 							title: params.title,
 							description: params.description,
 							confidential: params.confidential,
+							parentRef: params.parentRef,
+							subIssues: params.subIssues,
+							templateKind: params.templateKind,
+							templateVars: params.templateVars,
 						});
-						const currentRef = `${proj.path}#${created.number}`;
-						let parentLinked = false;
-						if (params.parentRef) {
-							try {
-								await addLink(cli, {
-									source: params.parentRef,
-									target: currentRef,
-									specId: 1,
-									defaultProject: proj.path,
-								});
-								parentLinked = true;
-							} catch (e) {
-								console.warn(`[onedev_issue] Failed to link parent ${params.parentRef}:`, e);
-							}
-						}
-						const generatedSubs: Array<{ ref: string; title: string }> = [];
-						if (params.subIssues && params.subIssues.length > 0) {
-							for (const sub of params.subIssues) {
-								try {
-									const subCreated = await createIssue(cli, {
-										projectId: proj.id,
-										title: sub.title,
-										description: sub.description,
-									});
-									const subRef = `${proj.path}#${subCreated.number}`;
-									await addLink(cli, {
-										source: currentRef,
-										target: subRef,
-										specId: 1,
-										defaultProject: proj.path,
-									});
-									generatedSubs.push({ ref: subRef, title: sub.title });
-								} catch (err) {
-									console.warn(`[onedev_issue] Failed to create sub-issue ${sub.title}:`, err);
-								}
-							}
-						}
-						return JSON.stringify(
-							{
-								...created,
-								project: proj.path,
-								parentRef: params.parentRef ?? null,
-								parentLinked,
-								...(generatedSubs.length > 0 ? { subIssues: generatedSubs } : {}),
-							},
-							null,
-							2
-						);
 					}
 					case "get": {
 						if (!params.ref) return "error: action=get requires ref";
@@ -246,6 +251,8 @@ export function registerIssueTool(api: ExtensionAPI): void {
 								description: params.description,
 								// pi-onedev#92：能力(a)与可达性(b)的接线段——不传则仍是 replace。
 								descriptionMode: params.descriptionMode,
+								// pi-onedev#42：锚点外科编辑（与 description 互斥，全或无）。
+								descriptionEdits: params.descriptionEdits as DescriptionEdit[] | undefined,
 								// pi-onedev#66：密级写（写后回读校验）。
 								confidential: params.confidential,
 							},
