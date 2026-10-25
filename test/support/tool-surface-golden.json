@@ -205,15 +205,18 @@
 		{
 			"name": "onedev_ready",
 			"label": "OneDev Ready",
-			"description": "onedev_ready(project[, ...]) — wayfinder frontier：非终态（closedStates 配置，默认 [\"Closed\"]）+ 未指派 + （blockingSpecIds 给定时）无开放阻塞链。排除 wayfinder:map 根工单及有 Sub Issues 的父工单，仅返可认领的叶子工单。触发：wayfinder 地图推进——找可认领 ticket、查 ready frontier；支持 titlePrefix/query 服务端过滤。关键契约：blockingSpecIds 是实例配置的 link spec id（stock OneDev 无专门 blocking），方向性——仅入边阻塞，SOURCE 侧开放邻居不阻塞。失败：结构化信封按 code 分支。",
+			"description": "onedev_ready(project | mapRef[, ...]) — wayfinder frontier：非终态（closedStates 配置，默认 [\"Closed\"]）+ 未指派 + 叶子工单（无 Sub Issues）+ （mapRef 给定时）属于该地图 + （blockingSpecIds 给定时）无开放阻塞链。除阻塞过滤外全部下推为单条 query（恒 1 请求）。触发：wayfinder 地图推进——找可认领 ticket、查 ready frontier；mapRef 把前沿锚定到某张地图（如 \"pi-onedev#84\"），省略则按整项目扫描。关键契约：blockingSpecIds 是实例配置的 link spec id（stock OneDev 无专门 blocking），方向性——仅入边阻塞，SOURCE 侧开放邻居不阻塞。失败：结构化信封按 code 分支。",
 			"promptSnippet": "OneDev ready: open+unassigned+unblocked frontier",
 			"parameters": {
 				"type": "object",
-				"required": ["project"],
 				"properties": {
 					"project": {
 						"type": "string",
-						"description": "project path to scan"
+						"description": "project path to scan（完整路径）。给 mapRef 时可省——此时项目取 mapRef 的项目前缀；两者都给且不一致会 fail-fast 报错，不发请求"
+					},
+					"mapRef": {
+						"type": "string",
+						"description": "wayfinder map 锚点（既有引用文法：\"#84\" / \"pi-onedev#84\" / \"84\"）；给定时前沿只含该地图的 Sub Issues 子单。\"#84\"/\"84\" 需配合 project"
 					},
 					"blockingSpecIds": {
 						"type": "array",

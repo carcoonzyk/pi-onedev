@@ -66,7 +66,7 @@ await onedev_links({action:"add", source:`infra#${m.number}`, target:`infra#${t1
 - **Comments**: `onedev_comments({action:"add", ref:"infra#42", content:"..."})`; read the LATEST N with `{action:"list", ref:"...", order:"desc", limit:5}` (client-side windowing: `order`/`offset`/`totalCount`/`truncated`/`nextOffset` — the server endpoint has no paging params)
 - **Assignees / claim**: `onedev_assignees({action:"claim", ref:"infra#42"})` — anti-race: check→set→verify
 - **Links**: `onedev_links({action:"add", source:"infra#1", target:"infra#2", specId:3})`, `list`, `remove`
-- **Ready (frontier)**: `onedev_ready({project:"infra", blockingSpecIds:[3]})` — non-terminal (closedStates) + unassigned + no open incoming blockers (directional incoming-only via `blockingSpecIds`: target-side with open source blocker); 自动排除 wayfinder:map 根工单及有 Sub Issues 的父工单，仅返可认领叶子工单；vNext adds optional `titlePrefix` (`"Title" contains`), raw `query` passthrough, and per-call `closedStates` override
+- **Ready (frontier)**: `onedev_ready({mapRef:"infra#84", blockingSpecIds:[3]})` — non-terminal (closedStates) + unassigned + leaf-only + 属于该地图 + no open incoming blockers (directional incoming-only via `blockingSpecIds`: target-side with open source blocker). `mapRef` 走**既有 ref 文法**（`#84` / `infra#84` / `84`），项目取其前缀（`project` 可省；两者都给且不一致会 fail-fast）；省略 `mapRef` 即**纯项目扫描** `onedev_ready({project:"infra"})`。除阻塞过滤外全部下推为**单条 query**（恒 1 请求）；另有可选 `titlePrefix` (`"Title" contains`)、raw `query` 透传与 per-call `closedStates` override
 - **Search**: `onedev_search({q:'"State" is "Open" and "Title" contains "fix"', project:"infra"})`
 
 ## Wayfinding operations
@@ -76,7 +76,7 @@ Used by `/wayfinder`. The **map** is an issue labelled `wayfinder:map`; **ticket
 - **Map**: `onedev_issues({action:"create", project:"infra", title:"Map: <destination>"})` + label `wayfinder:map` via issue fields.
 - **Child ticket**: `onedev_issues({action:"create", project:"infra", title:"Ticket: <question>"})` then `onedev_links({action:"add", source:mapRef, target:ticketRef, specId:1})`. Label `wayfinder:<type>`.
 - **Blocking**: `onedev_links({action:"add", source:blockerRef, target:blockedRef, specId:3})` — wayfinder:blocks N:N (directional incoming-only: blocker 恒置 source，blocked 恒置 target). Only incoming open source neighbors block; `onedev_ready` filters by `blockingSpecIds:[3]`.
-- **Frontier query**: `onedev_ready({project:"infra", blockingSpecIds:[3]})` — unblocked, unassigned open children of the map.
+- **Frontier query**: `onedev_ready({mapRef:"infra#84", blockingSpecIds:[3]})` — 该地图下无阻塞、未指派、无子单的开放子工单（叶子）。
 - **Claim**: `onedev_assignees({action:"claim", ref:"infra#N"})`
 - **Resolve**: `onedev_comments({action:"add", ref:"...", content:"resolution"})` + `onedev_issues({action:"close", refs:["..."]})` + append pointer to map Decisions-so-far.
 
