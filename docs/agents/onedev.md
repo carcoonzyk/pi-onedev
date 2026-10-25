@@ -27,6 +27,15 @@
 - `onedev_issues action=list` 单批 count 与调用方期望条数 `limit` 解耦（#39 / #40）：未传 `offset` 时客户端自动翻页拉满 `limit`（单批请求 count 限制在服务端上限 100，跨页无缝拼接）；
 - `onedev_issues` 工具参数显式暴露可选的 `offset` 参数（0-based）；传入 `offset` 时为**单页窗口**语义：只发一次 GET（offset+count），单页 count 依然安全钳制在 <= 100，超限时在响应 `hint` 字段说明；不做续页循环。list 返回形状为 `{total, issues, hint?}`。
 
+### 正文写入模式 descriptionMode（#92）
+
+- `onedev_issue action=update` 支持可选 `descriptionMode`：`"replace"`（默认，整篇覆盖，与旧行为完全一致）| `"append"`（**先读当前正文**再以空行分隔追加，GET-modify-write，**非原子**，并发编辑可能丢失）；
+- 不传 `descriptionMode` 时行为与接线前**逐字相同**（默认且唯一可达路径仍是 replace）；
+- 两条前置校验发生在**任何 REST 调用之前**（正文逐字不变，绝不"先写半篇再报错"）：
+  - `descriptionMode:"append"` 但无 `description` ⇒ `code: VALIDATION` 报错（只 append 而无新正文是"什么都不会发生"的请求，静默放过会被误读成追加成功）；
+  - `description` 与 `descriptionEdits` 同传 ⇒ `code: VALIDATION` 报错（#42 锚点外科编辑另一个原语，尚未实现；此互斥挂点已就位）。
+- 守卫：`test/guards/description-mode-wiring.guard.test.ts` 全部**穿过注册面**（真 import dist、真调 `registerTool` 定义、真 `execute`、真 HTTP mock），断言落在**回读正文的逐字相等**上。
+
 ### 全局 list 的 urlHint（R2 #15）
 
 - 不带 project 的全局 list 会把每个 brief 的 urlHint 从 `"#N"` 补全为完整 `"path#N"`

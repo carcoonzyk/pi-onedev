@@ -58,6 +58,19 @@
 						"type": "string",
 						"description": "工单正文 markdown"
 					},
+					"descriptionMode": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "replace"
+							},
+							{
+								"type": "string",
+								"const": "append"
+							}
+						],
+						"description": "update: 正文写入模式。\"replace\"(默认)=整篇覆盖；\"append\"=先读当前正文再追加（用空行分隔，非原子读改写）。不传 descriptionMode 时行为与旧版完全一致"
+					},
 					"parentRef": {
 						"type": "string",
 						"description": "create: 直挂的父工单引用 (自动建立 Spec 1 Sub Issues)"

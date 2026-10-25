@@ -15,6 +15,7 @@ wayfinder「pi-onedev vNext」决议实施（契约 A–H）：
 - close 批量破坏式（D.2）：`closeIssue(cli, refs:string[])` 返回傻瓜化聚合 `{total, succeeded, failed, results}`——成功项=OpBrief（含幂等 noop，计入 succeeded）、失败项=`{ref, code?, message}`；部分失败不中断其余
 - transition 406 候选状态名提示（D.1/D.5）：目标态被服务端拒绝时抛 STATE_TRANSITION 错误，hint 列出候选状态名（stock 四态 Open/Closed/Released/Discarded + config closedStates/reopenState）；CUSTOM_STATE_HINT 升级为 `customStateHintText(candidates)`
 - update descriptionMode（D.4）：`"replace"`(默认)|`"append"`；append 先 GET 当前描述再拼接写回（读改写，非原子，JSDoc 明示并发编辑可能丢失）
+- update `descriptionMode` **工具层接线**（pi-onedev#92）：`onedev_issue` parameters 补 `descriptionMode: "replace"|"append"` 并透传到 `updateIssue()` —— 此前 ops 层已实现但工具面不可达，用户唯一可达路径是整篇覆盖；同时补两处前置校验（任何 REST 调用之前，故正文逐字不变）：`descriptionMode:"append"` 无 `description` ⇒ VALIDATION 报错；`description` 与 #42 的 `descriptionEdits` 同传 ⇒ VALIDATION 报错（互斥挂点）
 - onedev_ready 新参数（E）：`titlePrefix`（Title contains）、`query`（原始查询透传）、`closedStates`（多终态排除链，工具层从 config 注入）；阻塞者判定从 `state==="Open"` 改为「不在 closedStates 中」（大小写不敏感）
 
 ### Fixed
