@@ -247,12 +247,13 @@
 					}
 				}
 			},
-			"executeArity": 2
+			"executeArity": 2,
+			"executeDigest": "c9fa0b4079b41677318c618fd5347b130791e52a33954082f836775e2673698d"
 		},
 		{
 			"name": "onedev_comment",
 			"label": "OneDev Comment",
-			"description": "onedev_comment(action[, ...]) — OneDev 工单留痕中枢。action: add | list。触发场景：动手前立项、重大架构决策（ADR）、排障反转铁证与测试门禁证据沉淀。未沉淀至工单评论的技术推演生命周期为 0。",
+			"description": "onedev_comment(action[, ...]) — OneDev 工单留痕中枢。action: add | list | edit | delete。触发场景：动手前立项、重大架构决策（ADR）、排障反转铁证与测试门禁证据沉淀。未沉淀至工单评论的技术推演生命周期为 0。edit 就地改正并**自动追加一条更正评论**（服务端编辑零审计，痕迹只能由本工具补）；delete **默认关闭**且删除后必留不含原文的墓碑。",
 			"promptSnippet": "OneDev issue comment & evidence anchor",
 			"parameters": {
 				"type": "object",
@@ -267,9 +268,17 @@
 							{
 								"type": "string",
 								"const": "list"
+							},
+							{
+								"type": "string",
+								"const": "edit"
+							},
+							{
+								"type": "string",
+								"const": "delete"
 							}
 						],
-						"description": "Comments action: add | list"
+						"description": "Comments action: add | list | edit | delete"
 					},
 					"ref": {
 						"type": "string",
@@ -277,7 +286,19 @@
 					},
 					"content": {
 						"type": "string",
-						"description": "add: 评论正文 (markdown 格式)"
+						"description": "add/edit: 评论正文 (markdown 格式)。edit 时为**新正文**（裸字符串上线，不会被再包一层引号）"
+					},
+					"commentId": {
+						"type": "number",
+						"description": "edit/delete: 评论 id（action=list 返回的 brief.id，不是工单号）"
+					},
+					"note": {
+						"type": "string",
+						"description": "edit: 修改原因（写进自动追加的更正评论；缺省记作“未提供”）"
+					},
+					"reason": {
+						"type": "string",
+						"description": "delete: 删除理由（非空且 >= 10 字符，写进墓碑评论）。删除默认关闭，需服务端环境变量 PI_ONEDEV_ALLOW_COMMENT_DELETE=1 显式开启"
 					},
 					"project": {
 						"type": "string",
@@ -311,7 +332,8 @@
 					}
 				}
 			},
-			"executeArity": 2
+			"executeArity": 2,
+			"executeDigest": "5955345e3023b35eff71fabf4fa3159350d53c9bbbff0831c5a48bcd11e47ebf"
 		},
 		{
 			"name": "onedev_ready",
@@ -368,7 +390,8 @@
 					}
 				}
 			},
-			"executeArity": 2
+			"executeArity": 2,
+			"executeDigest": "3ac066019aff652d00002680c4cc71fd2ff1b0f3a0da60d7513fffe4c420ac09"
 		},
 		{
 			"name": "onedev_act",
@@ -651,7 +674,8 @@
 					}
 				}
 			},
-			"executeArity": 2
+			"executeArity": 2,
+			"executeDigest": "1ab01dd6ab2fc8f13241ec74d413c90ba9c27ea3001ce292f87387dc6e676cc5"
 		}
 	]
 }
