@@ -3,6 +3,8 @@
  * POST /issue-comments {issueId,userId,content} -> new comment id
  * GET  /issues/{id}/comments
  * (userId is required in practice by OneDev 16.x — we use the account's own id.)
+ *
+ * 编辑（以及策略门：强制追加的更正评论）在 ./comments-lifecycle.ts。
  */
 
 import { type OneDevClient, OneDevError } from "./client.js";

@@ -252,7 +252,7 @@
 		{
 			"name": "onedev_comment",
 			"label": "OneDev Comment",
-			"description": "onedev_comment(action[, ...]) — OneDev 工单留痕中枢。action: add | list。触发场景：动手前立项、重大架构决策（ADR）、排障反转铁证与测试门禁证据沉淀。未沉淀至工单评论的技术推演生命周期为 0。",
+			"description": "onedev_comment(action[, ...]) — OneDev 工单留痕中枢。action: add | list | edit。触发场景：动手前立项、重大架构决策（ADR）、排障反转铁证与测试门禁证据沉淀。未沉淀至工单评论的技术推演生命周期为 0。edit 就地改正并**自动追加一条更正评论**（服务端编辑零审计，痕迹只能由本工具补）。",
 			"promptSnippet": "OneDev issue comment & evidence anchor",
 			"parameters": {
 				"type": "object",
@@ -267,9 +267,13 @@
 							{
 								"type": "string",
 								"const": "list"
+							},
+							{
+								"type": "string",
+								"const": "edit"
 							}
 						],
-						"description": "Comments action: add | list"
+						"description": "Comments action: add | list | edit"
 					},
 					"ref": {
 						"type": "string",
@@ -277,7 +281,15 @@
 					},
 					"content": {
 						"type": "string",
-						"description": "add: 评论正文 (markdown 格式)"
+						"description": "add/edit: 评论正文 (markdown 格式)。edit 时为**新正文**（裸字符串上线，不会被再包一层引号）"
+					},
+					"commentId": {
+						"type": "number",
+						"description": "edit/delete: 评论 id（action=list 返回的 brief.id，不是工单号）"
+					},
+					"note": {
+						"type": "string",
+						"description": "edit: 修改原因（写进自动追加的更正评论；缺省记作“未提供”）"
 					},
 					"project": {
 						"type": "string",
