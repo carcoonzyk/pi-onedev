@@ -174,8 +174,25 @@
 					},
 					"limit": {
 						"type": "number",
-						"description": "list: 最大评论条数",
+						"description": "list: 窗口大小（返回条数上限，默认 50，客户端上限 200；超上限直接报错，绝不静默钳制）",
 						"default": 50
+					},
+					"offset": {
+						"type": "number",
+						"description": "list: 0-based 窗口起点（作用在 order 排序之后，默认 0）；超出总数 ⇒ 返回空集而非从头重来"
+					},
+					"order": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "asc"
+							},
+							{
+								"type": "string",
+								"const": "desc"
+							}
+						],
+						"description": "list: 评论顺序。\"asc\"(默认，最早在前，向后兼容) | \"desc\"(最新在前，直接读长命工单/地图的尾部裁决)"
 					},
 					"account": {
 						"type": "string",
