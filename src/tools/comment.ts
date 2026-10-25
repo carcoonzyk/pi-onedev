@@ -1,11 +1,18 @@
 /**
  * 工具注册：`onedev_comment`（Tier-1 记忆留痕中枢）。
- * 支持 add / list，用于将重大架构决议 (ADR)、反转铁证与门禁测试证据沉淀至工单评论。
+ * 支持 add / list / edit / delete，用于将重大架构决议 (ADR)、反转铁证与门禁测试证据沉淀至工单评论。
+ *
+ * 🔴 edit / delete 不是薄 HTTP 壳（pi-onedev#98 / #99；#88 实测服务端零审计 + 硬删）：
+ *   - edit  = 就地改 + **同事务追加一条 append-only 更正评论**（写不进去就回滚）；
+ *   - delete = **默认关闭** + 显式 reason(>=10) + 拒删决议/更正/墓碑 + 删除后必留墓碑。
+ * 两个动作都把策略门放在 ops 层（./comments-lifecycle.ts —— 单独成文件是因为塞回
+ * comments.ts 会把那个文件推过 500 行硬线，#45 尺寸门禁），本文件只负责接线与参数透传。
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
+import * as lifecycleOps from "../comments-lifecycle.js";
 import * as commentsOps from "../comments.js";
 import { StringEnum, accountParam, projectScopeParam } from "../tool-params.js";
 import { makeClient, run } from "../tool-runtime.js";
@@ -15,12 +22,34 @@ export function registerCommentTool(api: ExtensionAPI): void {
 		name: "onedev_comment",
 		label: "OneDev Comment",
 		description:
-			"onedev_comment(action[, ...]) — OneDev 工单留痕中枢。action: add | list。触发场景：动手前立项、重大架构决策（ADR）、排障反转铁证与测试门禁证据沉淀。未沉淀至工单评论的技术推演生命周期为 0。",
+			"onedev_comment(action[, ...]) — OneDev 工单留痕中枢。action: add | list | edit | delete。触发场景：动手前立项、重大架构决策（ADR）、排障反转铁证与测试门禁证据沉淀。未沉淀至工单评论的技术推演生命周期为 0。edit 就地改正并**自动追加一条更正评论**（服务端编辑零审计，痕迹只能由本工具补）；delete **默认关闭**且删除后必留不含原文的墓碑。",
 		promptSnippet: "OneDev issue comment & evidence anchor",
 		parameters: Type.Object({
-			action: StringEnum(["add", "list"], { description: "Comments action: add | list" }),
+			action: StringEnum(["add", "list", "edit", "delete"], {
+				description: "Comments action: add | list | edit | delete",
+			}),
 			ref: Type.String({ description: '工单引用: "projectPath#12" 或结合 project 的 "#12"' }),
-			content: Type.Optional(Type.String({ description: "add: 评论正文 (markdown 格式)" })),
+			content: Type.Optional(
+				Type.String({
+					description:
+						"add/edit: 评论正文 (markdown 格式)。edit 时为**新正文**（裸字符串上线，不会被再包一层引号）",
+				})
+			),
+			commentId: Type.Optional(
+				Type.Number({
+					description: "edit/delete: 评论 id（action=list 返回的 brief.id，不是工单号）",
+				})
+			),
+			note: Type.Optional(
+				Type.String({
+					description: "edit: 修改原因（写进自动追加的更正评论；缺省记作“未提供”）",
+				})
+			),
+			reason: Type.Optional(
+				Type.String({
+					description: `delete: 删除理由（非空且 >= ${lifecycleOps.MIN_DELETE_REASON} 字符，写进墓碑评论）。删除默认关闭，需服务端环境变量 ${lifecycleOps.DELETE_ENABLE_ENV}=1 显式开启`,
+				})
+			),
 			project: projectScopeParam(),
 			limit: Type.Optional(
 				Type.Number({
@@ -50,6 +79,27 @@ export function registerCommentTool(api: ExtensionAPI): void {
 					const r = await commentsOps.addComment(cli, {
 						ref: params.ref,
 						content: params.content,
+						defaultProject: params.project,
+					});
+					return JSON.stringify(r, null, 2);
+				}
+				if (params.action === "edit") {
+					// 缺 content / 缺 reason 的结构化报错（VALIDATION 信封 + 点名哪个参数）由 ops 层统一发，
+					// 工具层不另发裸字符串 —— 否则调用方要 parse prose 才能分支。
+					const r = await lifecycleOps.editComment(cli, {
+						ref: params.ref,
+						commentId: params.commentId as number,
+						content: params.content ?? "",
+						note: params.note,
+						defaultProject: params.project,
+					});
+					return JSON.stringify(r, null, 2);
+				}
+				if (params.action === "delete") {
+					const r = await lifecycleOps.deleteComment(cli, {
+						ref: params.ref,
+						commentId: params.commentId as number,
+						reason: params.reason ?? "",
 						defaultProject: params.project,
 					});
 					return JSON.stringify(r, null, 2);
