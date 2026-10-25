@@ -1,6 +1,6 @@
 # pi-onedev
 
-OneDev 集成扩展 for [Pi](https://pi.dev/) —— 11 个工具覆盖身份、项目、issue 全生命周期、PR、构建、搜索与 wayfinder frontier 查询。
+OneDev 集成扩展 for [Pi](https://pi.dev/) —— **4 个工具**（`onedev_issue` / `onedev_comment` / `onedev_ready` / `onedev_act`）覆盖工单生命周期、子母工单树、评论留痕、wayfinder 就绪前沿与平台运维。工具面的唯一真相源是 [src/tool-surface.ts](src/tool-surface.ts) 的 `EXPECTED_ONEDEV_TOOLS`。
 
 [![Pi Package](https://img.shields.io/badge/Pi-Package-blue)](https://pi.dev/packages)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -8,12 +8,14 @@ OneDev 集成扩展 for [Pi](https://pi.dev/) —— 11 个工具覆盖身份、
 
 ## Features
 
-- **11 工具全家桶**：`onedev_context` / `projects` / `issues` / `comments` / `assignees` / `links` / `pulls` / `builds` / `search` / `ready` / `iterations`（v2 候选，只读）
-- **认领防竞争**：`onedev_assignees claim` 走 check→set→verify 三步，争用时返回持有人而非静默失败
-- **frontier 查询**：`onedev_ready` 直达 open + 未指派 + 无开放阻塞的工单前沿（wayfinder 核心操作）
-- **批量感知**：issues / comments / links 批量接口返回逐项成败清单
+- **4 工具唯一注册面**：`onedev_issue`（生命周期＋子母工单树）/ `onedev_comment`（ADR、反证、门禁证据留痕）/ `onedev_ready`（wayfinder 就绪前沿）/ `onedev_act`（平台运维聚合，12 个 action）。`#54` 收敛前的 11 个原子工具已不存在
+- **认领防竞争**：`onedev_act({action:"claim"})` 走 check→set→verify 三步，争用时返回持有人而非静默失败
+- **frontier 查询**：`onedev_ready` 直达「非终态＋未指派＋叶子＋无开放阻塞」前沿（wayfinder 核心操作）；`blockingSpecIds` **必填**（fail-closed，缺省即 VALIDATION 而非静默返回未过滤候选），`mapRef` 把前沿锚定到某张地图
+- **子母工单一等公民**：建票即挂边——`parentRef` 直挂父工单、`subIssues` 批量派生；读树用 `method:"get_sub_issues"` ＋ `depth:"all"`（真递归，超节点预算回 `truncated:true`）
+- **成批与留痕**：`close` 接受 `refs[]` 批量关闭并内置 Map Guard（防服务端工作流连带误关父地图），流转可带评论留痕；评论读取客户端窗口化（`limit` / `offset` / `order`）
 - **阻塞语义**：Blocks N:N link spec（specId 见各仓 `docs/agents/issue-tracker.md`），方向性入边阻断（blocker 恒置 source，blocked 恒置 target）
-- **懒加载文档**：`docs/agents/onedev.md` 由工具 description 指路，agent 按需读取不常驻上下文
+- **懒加载文档**：工具 description 指路 `docs/agents/issue-tracker.md` / `docs/agents/onedev.md`，agent 按需读取不常驻上下文
+- **文档不得教不存在的工具**：`test/guards/docs-tool-names.guard.test.ts` 全量抽取 `README.md` / `SPEC.md` / `docs/agents/issue-tracker.md` 里每一个 `onedev_*` 名并与 `EXPECTED_ONEDEV_TOOLS` 求成员资格（`#93` 立、`#100` 扩域到本文与 SPEC）
 - **符合 pi-ts-toolkit 标准**：verify L1 PASS，toolkit-guard 三断言守卫
 
 ## 安装（本地路径包）
@@ -41,23 +43,16 @@ chmod 600 ~/.config/pi-onedev/config.json
 export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 ```
 
-然后直接对话调用，例如：`onedev_issues({action:"list", project:"infra", state:"Open"})`。
+然后直接对话调用，例如：`onedev_issue({action:"list", project:"infra", state:"Open"})`。
 
 ## 工具面
 
-| 工具 | 用途 |
-| --- | --- |
-| `onedev_context` | whoami / health / config 连接上下文 |
-| `onedev_projects` | list / get / create（返回 cloneUrl） |
-| `onedev_issues` | list / get / create / update / **transition** / close（批量 `refs[]`）/ reopen |
-| `onedev_comments` | add / list（批量感知） |
-| `onedev_assignees` | get / set / clear / **claim**（防竞争） |
-| `onedev_links` | add / list / remove（Sub Issues / Related / Blocks） |
-| `onedev_pulls` | list / get（v1 只读） |
-| `onedev_builds` | list / get / logs |
-| `onedev_search` | OneDev 查询语言全文搜 |
-| `onedev_ready` | 非终态＋unassigned＋叶子-only＋无阻塞 frontier；`mapRef` 锚定到某张地图（单条 query，恒 1 请求），另支持 `titlePrefix` / `query` 服务端过滤 |
-| `onedev_iterations` | 迭代只读 list/get（v2 候选；startDay/dueDay 为 epoch days） |
+| 工具 | Tier | 用途 |
+| --- | --- | --- |
+| `onedev_issue` | 1 | `get`（`method` 选读法：get / get_comments / get_sub_issues / get_parent / get_fields；`include`/`exclude` 裁剪字段族）· `create`（`parentRef` 直挂父票、`subIssues` 批量派生、`templateKind` 模板回填）· `update`（`descriptionMode` ＋ `descriptionEdits` 锚点外科编辑）· `close`（单个 `ref` 或批量 `refs[]`，内置 Map Guard）· `reopen` · `list` · `template` |
+| `onedev_comment` | 1 | `add` / `list`（窗口化：`limit` / `offset` / `order`） |
+| `onedev_ready` | 1 | 非终态＋未指派＋叶子＋无阻塞 frontier；`blockingSpecIds` 必填（fail-closed），`mapRef` 锚定到某张地图；除阻塞过滤外全部下推为**单条 query（恒 1 请求）**，另支持 `titlePrefix` / `query` / `closedStates` 服务端过滤 |
+| `onedev_act` | 2 | 运维聚合：`claim` · `link`（add / list / remove）· `pulls` · `builds` · `iterations`（含排期与工时同源）· `projects` · `search` · `context`（whoami / health / config）· `attachment`（二进制证据上传）· `audit`（变更时间线）· `worklog`（工时）· `schema`（契约自省） |
 
 查询语言注意：项目路径必须全路径加引号（`"Project" is "infra"`），裸名匹配不到。
 
@@ -68,12 +63,12 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 ### 傻瓜化操作
 
 - **统一操作简报（OpBrief）**：单操作成功即返 `ref/number/state/title/urlHint/webUrl/oneLiner`，调用方零回查续链。
-- **批量聚合三件套**：issues.close 接受 `refs[]`、comments/links 批量感知——统一返 `{total, succeeded, failed, results}`，部分失败不中断其余，失败项自带 `{ref, code?, message}`。
-- **幂等 noop**：close/reopen/transition 目标态已是当前态时直接成功返 `{noop: true, ...}`（不发请求），聚合计入 succeeded——重试安全。
+- **批量聚合**：`onedev_issue({action:"close"})` 接受 `refs[]`，统一返 `{total, succeeded, failed, results}`，部分失败不中断其余，失败项自带 `{ref, code?, message}`。
+- **幂等 noop**：close/reopen 目标态已是当前态时直接成功返 `{noop: true, ...}`（不发请求），聚合计入 succeeded——重试安全。
 - **认领防竞争**：claim 走 check→set→verify 三步，争用时返回持有人与时间而非静默覆盖。
 - **写入卫生（text-hygiene）**：create/update/comment 发 REST 前自动把字面转义（字面反斜杠 n、t 等，代码段内除外）修复为真实字符，提示经结果的 `hygiene` 字段回报；疑似乱码只告警不阻断。
 - **标量体直发＋WIRE_HYGIENE 断言**：description/title 等标量端点字符串体原样上送（OneDev 逐字存储）；发送前检测到二次 JSON 编码特征（引号开头＋字面转义换行）即拒发报 `WIRE_HYGIENE`——bug 级异常绝不静默修。
-- **状态流转防呆**：`transition` 在目标态未命中转换规则（HTTP 406）时，错误 hint 列出候选状态名，LLM 无需瞎猜。
+- **状态流转防呆**：close / reopen 在目标态未命中转换规则（HTTP 406）时，错误 hint 列出候选状态名，LLM 无需瞎猜。
 
 ### 傻瓜化通知
 
@@ -99,14 +94,16 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 
 | 路径 | 用途 |
 | --- | --- |
-| [src/index.ts](src/index.ts) | register(api) 接线；11 个工具注册面的调用顺序 |
+| [src/index.ts](src/index.ts) | register(api) 接线；4 个工具的注册顺序 ＋《OneDev 施工闭环宪法》段注入 |
 | [src/tools/](src/tools/) | 一个工具一个文件：`register<Name>Tool(api)` 装 name/label/description/parameters/execute |
+| [src/tool-surface.ts](src/tool-surface.ts) | 工具面唯一真相源（`EXPECTED_ONEDEV_TOOLS` ＋ `diffToolSurface`）；文档守卫与注册面守卫都对齐它 |
 | [src/tool-params.ts](src/tool-params.ts) | 跨工具参数 schema 工厂（typebox 运行时 import 的唯一入口） |
 | [src/tool-runtime.ts](src/tool-runtime.ts) | 跨工具执行横切：`makeClient`（凭据）/ `run`（错误信封）/ `stateConfig` |
 | [src/issues.ts](src/issues.ts) | issue ops 门面（对外导入路径）；实现按生命周期阶段在 [src/issues/](src/issues/) |
 | [SPEC.md](SPEC.md) | 工具面规格与验收标准 |
 | [test/toolkit-guard.test.ts](test/toolkit-guard.test.ts) | 三断言加载守卫（retrofit 强制恢复集） |
-| [docs/agents/onedev.md](docs/agents/onedev.md) | agent 操作手册 |
+| [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md) | wayfinder canonical tracker 操作手册（工具面 ＋ 踩过的硬事实） |
+| [docs/agents/onedev.md](docs/agents/onedev.md) | agent 操作手册（深水区细节） |
 
 ## Troubleshooting
 
