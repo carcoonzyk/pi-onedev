@@ -2,8 +2,10 @@
  * pi-onedev#96 行为验收：ready 前沿的**下推**（单请求）+ 与本地扫描的逐 id 对账。
  *
  * 四条验收轴（对齐工单）：
- *  1. 请求数上界：未给 blockingSpecIds ⇒ **恒 1**（与候选数 N 无关；改造前 ≥2N）；
- *     给了 ⇒ `1 + K + M` 精确值（K=页面行数、M=其入边开放邻居去重数）。
+ *  1. 请求数上界：显式 `blockingSpecIds: []`（未启用阻塞过滤）⇒ **恒 1**（与候选数 N 无关；
+ *     改造前 ≥2N）；给了非空 spec ids ⇒ `1 + K + M` 精确值（K=页面行数、M=其入边开放邻居去重数）。
+ *     （pi-onedev#82：**省略**该参数已不再是『未过滤的 1 请求』，而是 fail-closed 的 0 请求 +
+ *     VALIDATION 错误 —— 那种形态由 `test/guards/ready-blocking-filter.guard.test.ts` 坐镇。）
  *  2. `"Assignees" is empty` 的服务端命中集与逐票 `GET /issues/{id}/fields` **逐 id 相等**
  *     （`withFields=true` 分支已按 #86 实测作废，故对账对象是 `/fields` 真相）。
  *  3. `not (has any "Sub Issues")` 命中集与本地 `/links` 扫描 **逐 id 相等**；
@@ -45,12 +47,16 @@ function mapWithChildren(count: number): { issues: EvalIssue[]; links: EvalLink[
 const MAP_REF = `${PROJECT}#84`;
 
 describe("#96 轴 1 · 请求数上界（断言在真实 HTTP 往返上，不是「变快了」）", () => {
-	it("未给 blockingSpecIds ⇒ 恰好 1 次请求，且与候选数 N 无关（改造前 ≥2N）", async () => {
+	it("显式 blockingSpecIds: [] ⇒ 恰好 1 次请求，且与候选数 N 无关（改造前 ≥2N）", async () => {
 		for (const n of [1, 5, 25]) {
 			const world = mapWithChildren(n);
 			const srv = await startFakeIssues(world);
 			try {
-				const r = await readyIssues(srv.cli, { mapRef: MAP_REF, verbose: true });
+				const r = await readyIssues(srv.cli, {
+					mapRef: MAP_REF,
+					blockingSpecIds: [],
+					verbose: true,
+				});
 				expect(r.readyCount, `N=${n} 的前沿应含全部未指派叶子子单`).toBe(n);
 				expect(sortedIds(r.issues), `N=${n}`).toEqual(sortedIds(world.issues.slice(1)));
 				// 改造前该形状的成本是 2N（每票一次 /fields + 一次 /links）。
@@ -140,7 +146,7 @@ describe('#96 轴 2 · "Assignees" is empty 与逐票 /fields 对账', () => {
 	it("readyIssues 全程不读 /fields（该判据已下推，留着就是死代码）", async () => {
 		const srv = await startFakeIssues(makeWorld());
 		try {
-			await readyIssues(srv.cli, { mapRef: MAP_REF });
+			await readyIssues(srv.cli, { mapRef: MAP_REF, blockingSpecIds: [] });
 			expect(srv.requests.some((q) => q.path.endsWith("/fields"))).toBe(false);
 		} finally {
 			await srv.close();
@@ -204,7 +210,11 @@ describe("#96 轴 4 · 图归属（mapRef 收紧 / 纯项目扫描保留）", ()
 		const world = makeWorld();
 		const srv = await startFakeIssues(world);
 		try {
-			const r = await readyIssues(srv.cli, { mapRef: MAP_REF, verbose: true });
+			const r = await readyIssues(srv.cli, {
+				mapRef: MAP_REF,
+				blockingSpecIds: [],
+				verbose: true,
+			});
 			expect(sortedIds(r.issues)).toEqual([10, 11]);
 			expect(r.mapRef).toBe(MAP_REF);
 			expect(r.project).toBe(PROJECT);
@@ -221,7 +231,11 @@ describe("#96 轴 4 · 图归属（mapRef 收紧 / 纯项目扫描保留）", ()
 		const world = makeWorld();
 		const srv = await startFakeIssues(world);
 		try {
-			const r = await readyIssues(srv.cli, { project: PROJECT, verbose: true });
+			const r = await readyIssues(srv.cli, {
+				project: PROJECT,
+				blockingSpecIds: [],
+				verbose: true,
+			});
 			expect(sortedIds(r.issues)).toEqual([10, 11, 20, 25, 26, 31, 32]);
 			expect(srv.queries[0]).not.toContain('"Parent Issue"');
 			expect(r.mapRef).toBeNull();

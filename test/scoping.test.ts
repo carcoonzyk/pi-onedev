@@ -189,7 +189,8 @@ describe("listIssues scoping via Project criterion", () => {
 describe("readyIssues / resolveIssue", () => {
 	it("readyIssues checks only scoped non-terminal issues and skips assigned ones", async () => {
 		await withMock(async (cli, state) => {
-			const r = await readyIssues(cli, { project: PATH_R2 });
+			// pi-onedev#82：blockingSpecIds 必填；[] = 显式关闭阻塞过滤（本用例只验证作用域/状态链）。
+			const r = await readyIssues(cli, { project: PATH_R2, blockingSpecIds: [] });
 			// vNext E contract: readiness rides a per-terminal-state "State" is not
 			// chain over closedStates — NOT a hardcoded "State" is "Open".
 			expect(state.queries.length).toBe(1);
