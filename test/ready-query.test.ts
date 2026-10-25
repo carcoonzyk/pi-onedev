@@ -42,20 +42,24 @@ describe("readStateConfig (vNext C)", () => {
 });
 
 describe("buildReadyQuery (vNext E)", () => {
-	it("single terminal state -> one not-criterion", () => {
-		expect(buildReadyQuery({ closedStates: ["Closed"] })).toBe('"State" is not "Closed"');
+	it("single terminal state -> one not-criterion, plus the pushed-down leaf/unassigned predicates", () => {
+		expect(buildReadyQuery({ closedStates: ["Closed"] })).toBe(
+			'"State" is not "Closed" and not (has any "Sub Issues") and "Assignees" is empty'
+		);
 	});
 
 	it("multi-terminal chain is order-stable and and-combined", () => {
 		expect(buildReadyQuery({ closedStates: ["Closed", "Discarded"] })).toBe(
-			'"State" is not "Closed" and "State" is not "Discarded"'
+			'"State" is not "Closed" and "State" is not "Discarded" and not (has any "Sub Issues") and "Assignees" is empty'
 		);
 	});
 
 	it("escapes titlePrefix through qv (embedded quote AND backslash survive)", () => {
 		expect(
 			buildReadyQuery({ closedStates: ["Closed"], titlePrefix: 'fix "regression" \\ done' })
-		).toBe(`"State" is not "Closed" and "Title" contains "fix \\"regression\\" \\\\ done"`);
+		).toBe(
+			`"State" is not "Closed" and not (has any "Sub Issues") and "Assignees" is empty and "Title" contains "fix \\"regression\\" \\\\ done"`
+		);
 	});
 
 	it("appends the caller query LAST, verbatim, after the state chain + prefix", () => {
@@ -65,11 +69,33 @@ describe("buildReadyQuery (vNext E)", () => {
 				titlePrefix: "wf",
 				query: '"Assignee" is "me"',
 			})
-		).toBe('"State" is not "Closed" and "Title" contains "wf" and "Assignee" is "me"');
+		).toBe(
+			'"State" is not "Closed" and not (has any "Sub Issues") and "Assignees" is empty and "Title" contains "wf" and "Assignee" is "me"'
+		);
 	});
 
-	it("empty inputs compose to the empty query (caller decides whether to send)", () => {
-		expect(buildReadyQuery({ closedStates: [], titlePrefix: "", query: "" })).toBe("");
+	it("empty closedStates still emits the two pushed-down predicates (no Project part here)", () => {
+		expect(buildReadyQuery({ closedStates: [], titlePrefix: "", query: "" })).toBe(
+			'not (has any "Sub Issues") and "Assignees" is empty'
+		);
+	});
+
+	it('map anchor = two separate Project conjuncts (pi-onedev#96 / #87: "Number" is "path#N" is a 406)', () => {
+		const q = buildReadyQuery({
+			closedStates: ["Closed"],
+			map: { projectPath: "demo/proj", number: 84 },
+		});
+		expect(q).toBe(
+			'"State" is not "Closed" and any "Parent Issue" matching ("Project" is "demo/proj" and "Number" is "84") and not (has any "Sub Issues") and "Assignees" is empty'
+		);
+		// 语法陷阱 1/2：括号是语法、算子不加引号。
+		expect(q).toContain('not (has any "Sub Issues")');
+		expect(q).not.toContain('"has any"');
+		expect(q).not.toMatch(/not has any/);
+	});
+
+	it("without a map the anchor clause is absent (project-wide scan preserved)", () => {
+		expect(buildReadyQuery({ closedStates: ["Closed"] })).not.toContain('"Parent Issue"');
 	});
 });
 
@@ -109,7 +135,11 @@ describe("readyIssues wire encoding of titlePrefix/query (vNext E)", () => {
 		const sent = new URL(String(url)).searchParams.get("query") ?? "";
 		expect(sent).toBe(
 			'"Project" is "demo/proj" and "State" is not "Closed" and "State" is not "Discarded" ' +
+				'and not (has any "Sub Issues") and "Assignees" is empty ' +
 				'and "Title" contains "wf fix" and "Assignee" is "me"'
 		);
+		// #96: 单页窗口（offset 路径）——恒 1 次请求，不走 getPaged 续页。
+		expect(fetchMock.mock.calls.length).toBe(1);
+		expect(String(url)).toContain("offset=0");
 	});
 });

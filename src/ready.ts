@@ -1,41 +1,57 @@
 /**
  * onedev_ready: frontier composite query for wayfinder.
  *
- * ready = not-in-any-terminal-state AND no unclosed blocking dependencies AND
- * unassigned AND leaf-only (excludes wayfinder maps / parent issues with Sub Issues).
+ * ready = non-terminal AND unassigned AND leaf-only AND (optional) inside one
+ * map's sub-issue graph AND no open INCOMING blockers.
  *
- * Implementation over live-verified endpoints:
- * 1. page GET /issues with query `"Project" is "<full path>"` + a `"State" is
- *    not "<X>"` and-chain over closedStates (vNext E; default ["Closed"],
- *    multi-terminal instance states configurable) + optional `"Title" contains
- *    "<titlePrefix>"` + optional caller query passthrough — values escaped via
- *    qv() (project value must be the full path — see issues.ts)
- * 2. per candidate:
- *    - exclude wayfinder maps by title (e.g. "wayfinder:map")
- *    - GET /issues/{id}/fields -> "Assignees" must be empty
- *    - GET /issues/{id}/links -> exclude parent issues with spec 1 Sub Issues child edges
- * 3. optional blocking filter: blockingSpecIds (OneDev link specs are
- *    instance-configured and NOT enumerable via REST, so the caller supplies
- *    them). Blocking is DIRECTIONAL: only INCOMING edges count — an issue is
- *    blocked when it is the TARGET of a link via those specs whose SOURCE
- *    issue is still open (NOT in any configured terminal state). Being the
- *    SOURCE of such a link (this issue blocks others) never makes it not-ready.
+ * ---------------------------------------------------------------------------
+ * pi-onedev#96 — everything the server can decide rides ONE list request
+ * ---------------------------------------------------------------------------
+ * The pre-#96 shape did two per-candidate GETs (`/fields` + `/links`) ⇒ 2N
+ * requests. Both decisions are now query clauses; the query itself (and its
+ * request budget + the three live-verified grammar traps) lives in
+ * `./issues/ready-query.ts` — read that module header before touching a clause.
+ *
+ * What is left here is what the server CANNOT decide:
+ *   - empty maps: a map without children has no Sub Issues edge to filter on,
+ *     so the title rule (`isWayfinderMapTitle`) stays a local, zero-HTTP filter;
+ *   - the blocking filter: this instance's `Blocks` spec has no opposite name,
+ *     so DSL link directionality is flattened (#87 finding 11) and `#97` owns
+ *     that channel. `blockingSpecIds` therefore stays a per-candidate link scan
+ *     with unchanged semantics: DIRECTIONAL, incoming-only — being the SOURCE
+ *     of such a link never makes an issue not-ready (regression: pi-onedev#2).
  */
 
 import type { OneDevClient } from "./client.js";
-import { briefIssue, qv } from "./format.js";
-import { listIssues } from "./issues.js";
+import { briefIssue } from "./format.js";
+import { ONEDEV_MAX_PAGE_SIZE, listIssuesDetailed } from "./issues/query.js";
+import {
+	DEFAULT_READY_CLOSED_STATES,
+	type ReadyScope,
+	SUB_ISSUES_LINK_NAME,
+	buildReadyQuery,
+	resolveReadyScope,
+} from "./issues/ready-query.js";
 import { SPEC_SUB_ISSUES, isWayfinderMapTitle } from "./map-guard.js";
 import type { IssueBrief, IssueLink } from "./types.js";
 
 export { isWayfinderMapTitle, SPEC_SUB_ISSUES };
-
-/** vNext E fallback when the tool layer passes no config-derived list. */
-export const DEFAULT_READY_CLOSED_STATES = ["Closed"];
+// #96 公开面保持稳定：查询构造/作用域解析搬到 issues/ready-query.ts，但仍从这里再导出。
+export {
+	DEFAULT_READY_CLOSED_STATES,
+	SUB_ISSUES_LINK_NAME,
+	buildReadyQuery,
+	resolveReadyScope,
+} from "./issues/ready-query.js";
+export type { ReadyScope };
 
 /**
  * Check whether links indicate this issue is a parent with Sub Issues child edges.
  * In OneDev spec 1, source is parent and target is child.
+ *
+ * #96: `readyIssues` no longer calls this — leaf-only moved into the query
+ * (`not (has any "Sub Issues")`). Kept exported as the local-scan oracle the
+ * pushdown guard reconciles the server-side hit set against (逐 id).
  */
 export function hasSubIssueChildren(links: IssueLink[], issueId: number): boolean {
 	return links.some(
@@ -58,6 +74,9 @@ export interface ReadyIssue extends IssueBrief {
 
 export interface ReadyResult {
 	project: string;
+	/** Echo of the map anchor the frontier was scoped to (null = project-wide scan). */
+	mapRef: string | null;
+	/** Rows the server returned for the frontier query (post-pushdown: rows examined === rows matched). */
 	checked: number;
 	readyCount: number;
 	blockingSpecIds: number[] | null;
@@ -65,31 +84,13 @@ export interface ReadyResult {
 	issues: ReadyIssue[];
 }
 
-const MAX_SCAN = 500;
-
-/**
- * vNext E: compose the non-Project part of the ready query.
- * Per-terminal-state `"State" is not "<X>"` and-chain, then the optional title
- * prefix filter, then any raw caller query verbatim (last, wins precedence on
- * collision). All injected values pass through qv() escaping.
- */
-export function buildReadyQuery(params: {
-	closedStates: readonly string[];
-	titlePrefix?: string;
-	query?: string;
-}): string {
-	const parts: string[] = [];
-	for (const cs of params.closedStates) parts.push(`"State" is not ${qv(cs)}`);
-	if (params.titlePrefix && params.titlePrefix.length > 0)
-		parts.push(`"Title" contains ${qv(params.titlePrefix)}`);
-	if (params.query && params.query.length > 0) parts.push(params.query);
-	return parts.join(" and ");
-}
-
 export async function readyIssues(
 	cli: OneDevClient,
 	params: {
-		project: string;
+		/** Project path (full path). Optional when `mapRef` carries its own project prefix. */
+		project?: string;
+		/** Wayfinder map anchor, existing ref grammar (`#84` / `pi-onedev#84` / `84`). */
+		mapRef?: string;
 		blockingSpecIds?: number[];
 		limit?: number;
 		verbose?: boolean;
@@ -101,60 +102,67 @@ export async function readyIssues(
 		query?: string;
 	}
 ): Promise<ReadyResult> {
-	const limit = Math.max(1, params.limit ?? 50);
+	const limit = Math.max(1, Math.floor(params.limit ?? 50));
 	const specIds = params.blockingSpecIds ?? null;
 	const closedStates = params.closedStates?.length
 		? params.closedStates
 		: DEFAULT_READY_CLOSED_STATES;
+	const scope: ReadyScope = resolveReadyScope(params);
 
 	const readyQuery = buildReadyQuery({
 		closedStates,
-		titlePrefix: params.titlePrefix,
-		query: params.query,
+		...(scope.mapNumber !== undefined
+			? { map: { projectPath: scope.project, number: scope.mapNumber } }
+			: {}),
+		...(params.titlePrefix ? { titlePrefix: params.titlePrefix } : {}),
+		...(params.query ? { query: params.query } : {}),
 	});
-	const open = await listIssues(cli, {
-		project: params.project,
-		...(readyQuery.length > 0 ? { query: readyQuery } : {}),
-		limit: MAX_SCAN,
+
+	// ONE request: the single-page window (`offset` path) never pages, so the
+	// bound stays 1 regardless of how many rows match (see ready-query.ts header).
+	// `limit + 1` rows are requested so truncation is provable rather than guessed.
+	const pageSize = Math.min(limit + 1, ONEDEV_MAX_PAGE_SIZE);
+	const { issues: rows } = await listIssuesDetailed(cli, {
+		project: scope.project,
+		query: readyQuery,
+		offset: 0,
+		limit: pageSize,
 	});
+
+	const notes: string[] = [];
+	if (!specIds)
+		notes.push(
+			"no blockingSpecIds given — blocking-dependency filter skipped (link specs are instance-configured; see IMPLEMENTATION-NOTES.md)"
+		);
+	if (rows.length >= pageSize)
+		notes.push(`结果可能被单页窗口截断：已返回 ${rows.length} 行达 count=${pageSize}`);
 
 	const issues: ReadyIssue[] = [];
-	let note: string | null = null;
-	if (!specIds)
-		note =
-			"no blockingSpecIds given — blocking-dependency filter skipped (link specs are instance-configured; see IMPLEMENTATION-NOTES.md)";
-
-	for (const wire of open) {
+	for (const wire of rows) {
 		if (issues.length >= limit) break;
-
-		// Exclude map root issues by title
+		// Empty maps have no Sub Issues edge to filter on, so the title rule stays local (no HTTP).
 		if (isWayfinderMapTitle(wire.title)) continue;
 
-		const fields = await cli.get<Record<string, unknown>>(`/issues/${wire.id}/fields`);
-		const assignees = normalizeAssigneeField(fields.Assignees);
-		if (assignees.length > 0) continue; // assigned -> not ready
-
-		// Fetch links to check for Sub Issues child edges and blockers
-		const links = await fetchIssueLinks(cli, wire.id);
-
-		// Exclude parent issues with Sub Issues child edges (non-leaf issues)
-		if (hasSubIssueChildren(links, wire.id)) continue;
+		// The query already guarantees emptiness; read inline when the payload carries it.
+		const assignees = normalizeAssigneeField((wire as { assignees?: unknown }).assignees);
 
 		let blockedBy: number[] | undefined;
 		if (specIds && specIds.length > 0) {
+			const links = await fetchIssueLinks(cli, wire.id);
 			blockedBy = await findOpenBlockers(cli, wire.id, specIds, closedStates, links);
 			if (blockedBy.length > 0) continue;
 		}
 
-		issues.push({ ...briefIssue(wire, { project: params.project, assignees }), blockedBy });
+		issues.push({ ...briefIssue(wire, { project: scope.project, assignees }), blockedBy });
 	}
 
 	return {
-		project: params.project,
-		checked: open.length,
+		project: scope.project,
+		mapRef: params.mapRef ?? null,
+		checked: rows.length,
 		readyCount: issues.length,
 		blockingSpecIds: specIds,
-		note,
+		note: notes.length > 0 ? notes.join("；") : null,
 		issues: params.verbose ? issues : issues.map((i) => ({ ...i, blockedBy: undefined })),
 	};
 }

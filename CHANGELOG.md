@@ -16,6 +16,11 @@ wayfinder「pi-onedev vNext」决议实施（契约 A–H）：
 - transition 406 候选状态名提示（D.1/D.5）：目标态被服务端拒绝时抛 STATE_TRANSITION 错误，hint 列出候选状态名（stock 四态 Open/Closed/Released/Discarded + config closedStates/reopenState）；CUSTOM_STATE_HINT 升级为 `customStateHintText(candidates)`
 - update descriptionMode（D.4）：`"replace"`(默认)|`"append"`；append 先 GET 当前描述再拼接写回（读改写，非原子，JSDoc 明示并发编辑可能丢失）
 - onedev_ready 新参数（E）：`titlePrefix`（Title contains）、`query`（原始查询透传）、`closedStates`（多终态排除链，工具层从 config 注入）；阻塞者判定从 `state==="Open"` 改为「不在 closedStates 中」（大小写不敏感）
+- onedev_ready 单 query 下推（pi-onedev#96）：未指派（`"Assignees" is empty`）、叶子性（`not (has any "Sub Issues")`）与图归属（`any "Parent Issue" matching (…)`）全部下推为一条 list query，**未给 `blockingSpecIds` 时恒 1 次 HTTP**（改造前 2N）；新增 `mapRef` 参数（既有 ref 文法）把前沿锚定到某张地图，`project` 降为可省（仅当 `mapRef` 带项目前缀）；两者都给且不一致 ⇒ fail-fast 不发请求
+
+### Removed
+
+- `onedev_ready` 的 per-candidate `GET /issues/{id}/fields` 与 `GET /issues/{id}/links` 两趟跟单（#96）——判据已下推；`/links` 仅保留给**阻塞过滤**（方向性不可查询化，由 #97 处理）
 
 ### Fixed
 

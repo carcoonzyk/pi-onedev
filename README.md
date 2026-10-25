@@ -56,7 +56,7 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 | `onedev_pulls` | list / get（v1 只读） |
 | `onedev_builds` | list / get / logs |
 | `onedev_search` | OneDev 查询语言全文搜 |
-| `onedev_ready` | 非终态＋unassigned＋无阻塞 frontier；支持 `titlePrefix` / `query` 服务端过滤 |
+| `onedev_ready` | 非终态＋unassigned＋叶子-only＋无阻塞 frontier；`mapRef` 锚定到某张地图（单条 query，恒 1 请求），另支持 `titlePrefix` / `query` 服务端过滤 |
 | `onedev_iterations` | 迭代只读 list/get（v2 候选；startDay/dueDay 为 epoch days） |
 
 查询语言注意：项目路径必须全路径加引号（`"Project" is "infra"`），裸名匹配不到。
