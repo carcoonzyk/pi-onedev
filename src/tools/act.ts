@@ -25,6 +25,7 @@ import * as assigneesOps from "../assignees.js";
 import * as attachmentsOps from "../attachments.js";
 import * as auditOps from "../audit.js";
 import * as buildsOps from "../builds.js";
+import { type InstanceCapability, withCapability } from "../capability.js";
 import * as contextOps from "../context.js";
 import * as iterationsOps from "../iterations.js";
 import * as linksOps from "../links.js";
@@ -33,6 +34,7 @@ import * as pullsOps from "../pulls.js";
 import * as searchOps from "../search.js";
 import { run } from "../tool-runtime.js";
 import { makeClient } from "../tool-runtime.js";
+import * as worklogOps from "../worklog.js";
 import { ACT_ACTIONS, ACT_PARAMETERS, type ActParams } from "./act-params.js";
 
 /**
@@ -46,6 +48,12 @@ import { ACT_ACTIONS, ACT_PARAMETERS, type ActParams } from "./act-params.js";
 function asActParams(params: unknown): ActParams {
 	return params as ActParams;
 }
+
+/** 工时面可归因的能力缺口（订阅 / 项目时间跟踪开关）。 */
+const WORK_CAPABILITIES: readonly InstanceCapability[] = ["subscription", "project-time-tracking"];
+
+/** 排期端点只有权限闸门，没有"能力"闸门 ⇒ 406 一律按参数错误处理。 */
+const NO_CAPABILITIES: readonly InstanceCapability[] = [];
 
 function json(payload: unknown): string {
 	return JSON.stringify(payload, null, 2);
@@ -129,16 +137,61 @@ export function registerActTool(api: ExtensionAPI): void {
 						return json(r);
 					}
 					case "iterations": {
-						if (params.iterationId !== undefined) {
+						const sub = params.iterationAction ?? (params.ref ? "list" : "get");
+						if (sub === "get") {
+							if (params.iterationId === undefined)
+								return "error: iterations get requires iterationId";
 							const r = await iterationsOps.getIteration(cli, params.iterationId);
-							return JSON.stringify(iterationsOps.briefIteration(r), null, 2);
+							return json(iterationsOps.briefIteration(r));
 						}
+						if (sub === "list") {
+							if (!params.ref) return "error: iterations list requires ref";
+							const r = await iterationsOps.listIssueIterations(cli, {
+								ref: params.ref,
+								defaultProject: params.project,
+							});
+							return json(r);
+						}
+						if (sub === "schedule") {
+							if (!params.ref) return "error: iterations schedule requires ref";
+							if (!params.iterationIds || params.iterationIds.length === 0)
+								return json({
+									status: "error",
+									code: "VALIDATION",
+									message: "iterations schedule 需要非空 iterationIds",
+									hint: '要清空所属迭代请用 iterationAction:"unschedule"（服务端语义是发空数组）',
+								});
+							const r = await withCapability(
+								() =>
+									iterationsOps.setIssueIterations(cli, {
+										ref: params.ref as string,
+										iterationIds: params.iterationIds as number[],
+										defaultProject: params.project,
+									}),
+								NO_CAPABILITIES
+							);
+							return json(r);
+						}
+						if (sub === "unschedule") {
+							if (!params.ref) return "error: iterations unschedule requires ref";
+							const r = await withCapability(
+								() =>
+									iterationsOps.setIssueIterations(cli, {
+										ref: params.ref as string,
+										iterationIds: [],
+										defaultProject: params.project,
+									}),
+								NO_CAPABILITIES
+							);
+							return json(r);
+						}
+						// 项目级迭代列表（原有只读面）
 						if (!params.project) return "error: iterations list requires project";
 						const r = await iterationsOps.listIterations(cli, {
 							project: params.project,
 							limit: params.limit,
 						});
-						return JSON.stringify(r, null, 2);
+						return json(r);
 					}
 					case "attachment": {
 						if (!params.ref) return "error: attachment requires ref";
@@ -161,6 +214,45 @@ export function registerActTool(api: ExtensionAPI): void {
 							offset: params.offset,
 						});
 						return json(r);
+					}
+					case "worklog": {
+						const sub = params.worklogAction ?? "list";
+						if (!params.ref) return `error: worklog ${sub} requires ref`;
+						if (sub === "list") {
+							const r = await worklogOps.listIssueWorks(cli, {
+								ref: params.ref,
+								defaultProject: params.project,
+							});
+							return json(r);
+						}
+						if (sub === "log") {
+							if (params.minutes === undefined) return "error: worklog log requires minutes";
+							const r = await withCapability(
+								() =>
+									worklogOps.logIssueWork(cli, {
+										ref: params.ref as string,
+										minutes: params.minutes as number,
+										note: params.note,
+										defaultProject: params.project,
+									}),
+								WORK_CAPABILITIES
+							);
+							return json(r);
+						}
+						if (sub === "estimate") {
+							if (params.minutes === undefined) return "error: worklog estimate requires minutes";
+							const r = await withCapability(
+								() =>
+									worklogOps.setOwnEstimatedTime(cli, {
+										ref: params.ref as string,
+										minutes: params.minutes as number,
+										defaultProject: params.project,
+									}),
+								WORK_CAPABILITIES
+							);
+							return json(r);
+						}
+						return `unknown worklogAction: ${String(sub)}`;
 					}
 					case "context": {
 						const sub = (params.contextAction as string | undefined) ?? "whoami";

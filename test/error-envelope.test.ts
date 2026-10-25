@@ -54,6 +54,12 @@ describe("errorEnvelope shape (vNext F)", () => {
 describe("status/code resolution feeding the envelope", () => {
 	it("errorCodeFromStatus covers the documented mapping", () => {
 		expect(errorCodeFromStatus(401)).toBe("AUTH");
+		// #73：403 是**授权失败**（端点存在、身份无权限），与 404（端点/资源不存在）
+		// 是两条不同的行动路线（换账号 vs 换实例/版本）。旧实现把 403 落进 UNKNOWN，
+		// 调用方无法区分「无权限」与「未知失败」。
+		expect(errorCodeFromStatus(403)).toBe("AUTH");
+		expect(errorCodeFromStatus(401)).toBe(errorCodeFromStatus(403));
+		expect(errorCodeFromStatus(403)).not.toBe(errorCodeFromStatus(404));
 		expect(errorCodeFromStatus(404)).toBe("NOT_FOUND");
 		expect(errorCodeFromStatus(400)).toBe("VALIDATION");
 		expect(errorCodeFromStatus(406)).toBe("STATE_TRANSITION");

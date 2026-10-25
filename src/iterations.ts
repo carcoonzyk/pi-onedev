@@ -25,6 +25,7 @@
 import { OneDevError } from "./client.js";
 import type { OneDevClient } from "./client.js";
 import { translateError } from "./errors.js";
+import { issueOpBrief, resolveIssue } from "./issues.js";
 import { resolveProject } from "./projects.js";
 import type { Iteration, IterationBrief, Project } from "./types.js";
 
@@ -102,4 +103,86 @@ export function briefIteration(wire: Iteration): IterationBrief {
 		dueDay: wire.dueDay ?? null,
 		project: proj ? { id: proj.id, path: proj.path } : null,
 	};
+}
+
+// ---------------------------------------------------------------------------
+// 工单 ↔ 迭代（pi-onedev#65 排期轴）
+// ---------------------------------------------------------------------------
+// `POST /issues/{issueId}/iterations`（IssueResource.setIterations）的实体体是
+// `List<Long>`——**数组本体**，不是 `{iterationIds:[...]}`；`[]` 即清空。
+// 闸门：`canScheduleIssues`（403）；迭代必须属于工单所在项目的自/祖先层级，
+// 否则 406 “Iteration is not defined in project hierarchy of the issue”。
+// ---------------------------------------------------------------------------
+
+export interface IssueIterationListResult {
+	ref: string;
+	number: number;
+	id: number;
+	totalCount: number;
+	iterations: IterationBrief[];
+}
+
+/** 读工单所属迭代（`GET /issues/{id}/iterations`）。 */
+export async function listIssueIterations(
+	cli: OneDevClient,
+	params: { ref: string; defaultProject?: string }
+): Promise<IssueIterationListResult> {
+	try {
+		const wire = await resolveIssue(cli, params.ref, params.defaultProject);
+		const op = await issueOpBrief(cli, wire, { projectPath: params.defaultProject });
+		const raw = await cli.get<Iteration[]>(`/issues/${wire.id}/iterations`);
+		const iterations = (Array.isArray(raw) ? raw : []).map(briefIteration);
+		return {
+			ref: op.ref,
+			number: op.number,
+			id: op.id ?? wire.id,
+			totalCount: iterations.length,
+			iterations,
+		};
+	} catch (err) {
+		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
+	}
+}
+
+export interface IssueIterationSetResult {
+	ref: string;
+	number: number;
+	id: number;
+	iterationIds: number[];
+}
+
+/** 排期/取消排期：`POST /issues/{id}/iterations`，体是 id 数组本体。 */
+export async function setIssueIterations(
+	cli: OneDevClient,
+	params: { ref: string; iterationIds: number[]; defaultProject?: string }
+): Promise<IssueIterationSetResult> {
+	// 入参校验在任何 HTTP 之前
+	const ids = params.iterationIds.map((id) => {
+		if (typeof id !== "number" || !Number.isInteger(id) || id <= 0)
+			throw new OneDevError(
+				`iterationIds 必须全部为 >=1 的整数（实际 ${JSON.stringify(id)}）`,
+				undefined,
+				true,
+				{
+					code: "VALIDATION",
+					hint: '先用 onedev_act({action:"iterations"}) 列出项目迭代拿 id；清空用 iterationAction:"unschedule"',
+				}
+			);
+		return id;
+	});
+	try {
+		const wire = await resolveIssue(cli, params.ref, params.defaultProject);
+		const op = await issueOpBrief(cli, wire, { projectPath: params.defaultProject });
+		await cli.post(`/issues/${wire.id}/iterations`, ids);
+		return { ref: op.ref, number: op.number, id: op.id ?? wire.id, iterationIds: ids };
+	} catch (err) {
+		// 406 在本端点几乎只有一种含义：迭代不在工单项目的层级里（参数问题，不是能力缺口）
+		const status = (err as { status?: number })?.status;
+		if (status === 406 && /iteration/i.test((err as Error).message))
+			throw new OneDevError((err as Error).message, 406, true, {
+				code: "VALIDATION",
+				hint: '迭代必须在工单所属项目的自/祖先层级内；用 onedev_act({action:"iterations"}) 查看该项目的迭代',
+			});
+		throw new OneDevError(translateError(err), status, true);
+	}
 }

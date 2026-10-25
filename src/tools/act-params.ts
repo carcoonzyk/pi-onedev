@@ -21,6 +21,7 @@ export const ACT_ACTIONS = [
 	"context",
 	"attachment",
 	"audit",
+	"worklog",
 ] as const;
 
 /**
@@ -48,6 +49,8 @@ export interface ActParams {
 	buildId?: number;
 	buildLogs?: boolean;
 	iterationId?: number;
+	iterationAction?: "list" | "get" | "schedule" | "unschedule";
+	iterationIds?: number[];
 	name?: string;
 	description?: string;
 	query?: string;
@@ -56,6 +59,9 @@ export interface ActParams {
 	attachmentPath?: string;
 	attachmentName?: string;
 	auditOrder?: "asc" | "desc";
+	worklogAction?: "list" | "log" | "estimate";
+	minutes?: number;
+	note?: string;
 }
 
 export const ACT_PARAMETERS = Type.Object({
@@ -91,6 +97,17 @@ export const ACT_PARAMETERS = Type.Object({
 	),
 	// 迭代参数
 	iterationId: Type.Optional(Type.Number({ description: "iterations get: 迭代 ID" })),
+	iterationAction: Type.Optional(
+		StringEnum(["list", "get", "schedule", "unschedule"], {
+			description:
+				"iterations: 子动作 list(工单所属迭代) | get(按 iterationId) | schedule(排期，需 ref+iterationIds) | unschedule(清空，需 ref)",
+		})
+	),
+	iterationIds: Type.Optional(
+		Type.Array(Type.Number(), {
+			description: "iterations schedule: 迭代 id 数组（服务端实体体就是 List<Long> 本体）",
+		})
+	),
 	// 项目参数
 	name: Type.Optional(Type.String({ description: "projects create: 项目名称" })),
 	description: Type.Optional(Type.String({ description: "projects create: 项目描述" })),
@@ -116,5 +133,17 @@ export const ACT_PARAMETERS = Type.Object({
 		})
 	),
 	// 工时参数（#65）
+	worklogAction: Type.Optional(
+		StringEnum(["list", "log", "estimate"], {
+			description:
+				"worklog: 子动作 list(读消耗流水) | log(填一条消耗，需 minutes) | estimate(覆写预估工时，需 minutes；0=清空)",
+		})
+	),
+	minutes: Type.Optional(
+		Type.Number({
+			description: "worklog: 分钟数（log 需 >0，estimate 允许 0=清空；单位是分钟不是小时）",
+		})
+	),
+	note: Type.Optional(Type.String({ description: "worklog log: 工时备注（<=1000 字符）" })),
 	// 契约自省参数（#73）
 });

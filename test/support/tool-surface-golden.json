@@ -325,7 +325,7 @@
 		{
 			"name": "onedev_act",
 			"label": "OneDev Act",
-			"description": "onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: claim | link | pulls | builds | iterations | projects | search | context | attachment | audit。特性：① attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；② audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；③ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；④ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）。",
+			"description": "onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: claim | link | pulls | builds | iterations | projects | search | context | attachment | audit | worklog。特性：① attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；② audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；③ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；④ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）。",
 			"promptSnippet": "OneDev secondary action aggregator (claim/link/pulls/builds/iterations/projects/search/context/attachment/audit/worklog/schema)",
 			"parameters": {
 				"type": "object",
@@ -372,9 +372,13 @@
 							{
 								"type": "string",
 								"const": "audit"
+							},
+							{
+								"type": "string",
+								"const": "worklog"
 							}
 						],
-						"description": "Act action: claim | link | pulls | builds | iterations | projects | search | context | attachment | audit"
+						"description": "Act action: claim | link | pulls | builds | iterations | projects | search | context | attachment | audit | worklog"
 					},
 					"contextAction": {
 						"anyOf": [
@@ -459,6 +463,34 @@
 						"type": "number",
 						"description": "iterations get: 迭代 ID"
 					},
+					"iterationAction": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "list"
+							},
+							{
+								"type": "string",
+								"const": "get"
+							},
+							{
+								"type": "string",
+								"const": "schedule"
+							},
+							{
+								"type": "string",
+								"const": "unschedule"
+							}
+						],
+						"description": "iterations: 子动作 list(工单所属迭代) | get(按 iterationId) | schedule(排期，需 ref+iterationIds) | unschedule(清空，需 ref)"
+					},
+					"iterationIds": {
+						"type": "array",
+						"items": {
+							"type": "number"
+						},
+						"description": "iterations schedule: 迭代 id 数组（服务端实体体就是 List<Long> 本体）"
+					},
 					"name": {
 						"type": "string",
 						"description": "projects create: 项目名称"
@@ -501,6 +533,31 @@
 							}
 						],
 						"description": "audit: \"asc\"(默认，最早在前) | \"desc\"(最新在前)"
+					},
+					"worklogAction": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "list"
+							},
+							{
+								"type": "string",
+								"const": "log"
+							},
+							{
+								"type": "string",
+								"const": "estimate"
+							}
+						],
+						"description": "worklog: 子动作 list(读消耗流水) | log(填一条消耗，需 minutes) | estimate(覆写预估工时，需 minutes；0=清空)"
+					},
+					"minutes": {
+						"type": "number",
+						"description": "worklog: 分钟数（log 需 >0，estimate 允许 0=清空；单位是分钟不是小时）"
+					},
+					"note": {
+						"type": "string",
+						"description": "worklog log: 工时备注（<=1000 字符）"
 					}
 				}
 			},

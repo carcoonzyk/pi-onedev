@@ -13,12 +13,18 @@ export type { ErrorCode } from "./client.js";
 
 /**
  * vNext: map an HTTP status to its stable error code.
- * 401→AUTH、404→NOT_FOUND、400→VALIDATION、406→STATE_TRANSITION、409→CONFLICT、
+ * 401/403→AUTH、404→NOT_FOUND、400→VALIDATION、406→STATE_TRANSITION、409→CONFLICT、
  * ≥500→UPSTREAM、其余（含 undefined）→UNKNOWN。
+ *
+ * 为何 403 也归 AUTH（pi-onedev#73）：403 是**授权失败**（端点存在、身份没权限），
+ * 与 404（端点/资源不存在）是两条完全不同的行动路线（换账号 vs 换实例）。旧实现把 403
+ * 落进 UNKNOWN，调用方无法区分"无权限"与"未知失败"，只能重试——那是最贵的一种无知。
+ * 枚举成员数不变（仍是九个 code）。
  */
 export function errorCodeFromStatus(status: number | undefined): ErrorCode {
 	switch (status) {
 		case 401:
+		case 403:
 			return "AUTH";
 		case 404:
 			return "NOT_FOUND";
