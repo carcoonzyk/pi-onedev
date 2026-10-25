@@ -146,6 +146,13 @@
 						"type": "string",
 						"description": "close/reopen: 流转留痕评论"
 					},
+					"fields": {
+						"type": "object",
+						"patternProperties": {
+							"^.*$": {}
+						},
+						"description": "close/reopen: 状态流转的字段写入（工作流 promptFields 强约束靠它过关）。形如 {\"Resolution\":\"Fixed\"}；批量 close 时同一份字段应用到每个 ref"
+					},
 					"closeMap": {
 						"type": "boolean",
 						"description": "close: 允许关闭 wayfinder:map 主地图而不触发复活"

@@ -55,6 +55,11 @@ export interface FakeIssueServerOptions {
 	projectIds?: Record<string, number>;
 	/** state-transitions 的失败注入：返回非 null 时以该状态码 + 该 body 拒绝。 */
 	transitionFailure?: { status: number; body: string } | null;
+	/**
+	 * 模拟工作流 `promptFields` 强约束：body.fields 未给这些字段之一 ⇒ 400
+	 * `Field "<name>" is required for this transition`（#69 的判据形态）。
+	 */
+	requireTransitionFields?: string[];
 }
 
 export interface FakeIssueServer {
@@ -99,6 +104,7 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 	const transitions: { id: number; body: Record<string, unknown> }[] = [];
 	const confidential = new Map<number, boolean>();
 	let transitionFailure = opts.transitionFailure ?? null;
+	const requiredFields = opts.requireTransitionFields ?? [];
 
 	const paths = [...new Set(issues.map((i) => i.projectPath))];
 	const projectIds: Record<string, number> =
@@ -215,6 +221,13 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 				if (transitionFailure)
 					return replyText(res, transitionFailure.status, transitionFailure.body);
 				const body = JSON.parse(b) as Record<string, unknown>;
+				const given = (body.fields ?? {}) as Record<string, unknown>;
+				const missing = requiredFields.filter((f) => {
+					const v = given[f];
+					return v === undefined || v === null || v === "";
+				});
+				if (missing.length > 0)
+					return replyText(res, 400, `Field "${missing[0]}" is required for this transition`);
 				transitions.push({ id, body });
 				const hit = issues.find((i) => i.id === id);
 				if (hit) hit.state = String(body.state ?? hit.state);

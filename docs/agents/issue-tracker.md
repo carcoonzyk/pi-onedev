@@ -94,11 +94,13 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
   - 父/子通道是 **DSL 下推**：子票 `any "Parent Issue" matching (…)`、父票 `any "Sub Issues" matching (…)` —— 一次请求取整层（含 state/title/number），不是逐票 `GET /links`。
 - `create`: `project` + `title`，可选 `description`、`parentRef`（直挂父单，自动建 spec 1 边）、`subIssues:[{title,description}]`（批量派生并挂载）
 - `update`: `ref` + `title` / `description`，可选 `descriptionMode:"replace"`(默认，整段覆盖) | `"append"`（先读当前正文再追加，用空行分隔；GET-modify-write，**非原子**）。不传 `descriptionMode` 时行为与旧版完全一致；`append` 不带 `description`、或 `description` 与 `descriptionEdits` 同传 ⇒ VALIDATION（均在任何 REST 调用之前报错）
-- `close`: `ref` 或 `refs:[...]`（批量、部分失败不中断 → `{total,succeeded,failed,results}`，成功项=op brief、失败项=`{ref,code,message}`）+ 可选 `comment`；内置 **Map Guard**：命中 `wayfinder:map` 标题的根单不会被连带关闭（真要关须显式 `closeMap:true`）
-- `reopen`: `ref`（单个）+ 可选 `comment`
+- `close`: `ref` 或 `refs:[...]`（批量、部分失败不中断 → `{total,succeeded,failed,results}`，成功项=op brief、失败项=`{ref,code,message}`）+ 可选 `comment` + 可选 `fields`（状态流转字段写入：工作流 **promptFields** 强约束靠它过关；批量时同一份字段应用到每个 ref，形状在发请求前校验）；内置 **Map Guard**：命中 `wayfinder:map` 标题的根单不会被连带关闭（真要关须显式 `closeMap:true`）
+- `reopen`: `ref`（单个）+ 可选 `comment` + 可选 `fields`（同 `close`）
 - `list`: `project` / `state` / `query`（原始 DSL）/ `limit`（默认 50）/ `offset`（单页窗口；给了 offset 即绕过自动翻页）
 
-转换都走 `POST /issues/{id}/state-transitions`；已在目标态时幂等（`noop:true`）。目标态取自配置 `closedStates` / `reopenState`；406 自定义态拒绝时 hint 会列出候选状态名。
+转换都走 `POST /issues/{id}/state-transitions`（载荷 `{state, fields, comment}`）；已在目标态时幂等（`noop:true`）。目标态取自配置 `closedStates` / `reopenState`；406 自定义态拒绝时 hint 会列出候选状态名。
+
+**promptFields 缺字段（#69）**：若实例给流转配了 `promptFields`（如强制 `Resolution`），不带 `fields` 会被服务端拒绝。拒绝文案命中必填语义时，错误信封升格为 `code:"STATE_TRANSITION"` 并在 **message + hint** 里点名缺的字段（服务端未给字段名时明说"未给出字段名"，不臆造），照提示在 `fields` 里补齐即可过关。
 
 ### `onedev_comment` — 留痕锚点
 

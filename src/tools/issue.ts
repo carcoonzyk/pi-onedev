@@ -80,6 +80,12 @@ export function registerIssueTool(api: ExtensionAPI): void {
 			),
 			refs: Type.Optional(Type.Array(Type.String(), { description: "close: 批量关闭的工单列表" })),
 			comment: Type.Optional(Type.String({ description: "close/reopen: 流转留痕评论" })),
+			fields: Type.Optional(
+				Type.Record(Type.String(), Type.Unknown(), {
+					description:
+						'close/reopen: 状态流转的字段写入（工作流 promptFields 强约束靠它过关）。形如 {"Resolution":"Fixed"}；批量 close 时同一份字段应用到每个 ref',
+				})
+			),
 			closeMap: Type.Optional(
 				Type.Boolean({ description: "close: 允许关闭 wayfinder:map 主地图而不触发复活" })
 			),
@@ -200,6 +206,7 @@ export function registerIssueTool(api: ExtensionAPI): void {
 						if (targets.length === 0) return "error: action=close requires ref or refs:[]";
 						const r = await closeIssue(cli, targets, {
 							comment: params.comment,
+							fields: params.fields,
 							defaultProject: params.project,
 							closedStates: cfg.closedStates,
 							stateCandidates: candidates,
@@ -215,6 +222,7 @@ export function registerIssueTool(api: ExtensionAPI): void {
 						const r = await reopenIssue(cli, params.ref, params.comment, params.project, {
 							reopenState: cfg.reopenState,
 							stateCandidates: candidates,
+							fields: params.fields,
 						});
 						return JSON.stringify(r, null, 2);
 					}

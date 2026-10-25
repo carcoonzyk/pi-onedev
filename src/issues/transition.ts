@@ -11,6 +11,11 @@ import { DEFAULT_CLOSED_STATES, DEFAULT_REOPEN_STATE } from "../config.js";
 import { batchItemError, classifyErrorCode } from "../errors.js";
 import { guardWayfinderMaps } from "../map-guard.js";
 import type { OpBrief } from "../types.js";
+import {
+	extractPromptFields,
+	isPromptFieldRejection,
+	promptFieldsHintText,
+} from "./prompt-fields.js";
 import { issueOpBrief } from "./read.js";
 import { resolveIssue } from "./ref.js";
 
@@ -67,14 +72,40 @@ function isCustomStateRejection(err: unknown): boolean {
 	return msg.includes("No applicable manual transition spec") || msg.includes("HTTP 406");
 }
 
+/**
+ * #69：`fields` 入参的形状校验（在任何 HTTP 之前）。
+ *
+ * 只接受**平凡对象**：数组 / null / 字符串都不是字段集，静默当作 `{}` 会让调用方以为
+ * 字段已写入（而服务端照样拒绝或写错字段）。
+ */
+function normalizeTransitionFields(
+	fields: Record<string, unknown> | undefined
+): Record<string, unknown> {
+	if (fields === undefined) return {};
+	if (fields === null || typeof fields !== "object" || Array.isArray(fields))
+		throw new OneDevError(
+			`fields 必须是对象（字段名 → 值），实际 ${Array.isArray(fields) ? "array" : typeof fields}（未发出任何请求）`,
+			undefined,
+			true,
+			{
+				code: "VALIDATION",
+				hint: '形如 fields:{"Resolution":"Fixed"}；工作流 promptFields 要求的字段名/取值以实例配置为准',
+			}
+		);
+	return fields;
+}
+
 export async function transitionIssue(
 	cli: OneDevClient,
 	ref: string,
 	toState: string,
 	comment?: string,
 	defaultProject?: string,
-	stateCandidates?: readonly string[]
+	stateCandidates?: readonly string[],
+	/** #69：状态流转的字段写入（promptFields 强约束靠它过关）。形状校验在发请求之前。 */
+	fields?: Record<string, unknown>
 ): Promise<TransitionResult> {
+	const fieldValues = normalizeTransitionFields(fields);
 	const wire = await resolveIssue(cli, ref, defaultProject);
 	// #6 idempotent no-op: target state already current -> skip the POST entirely.
 	// Live probe (pi-onedev#7, 2025): OneDev answers redundant transitions with
@@ -100,10 +131,24 @@ export async function transitionIssue(
 	try {
 		await cli.post(`/issues/${wire.id}/state-transitions`, {
 			state: toState,
-			fields: {},
+			fields: fieldValues,
 			...(comment ? { comment } : {}),
 		});
 	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		const status = err instanceof OneDevError ? err.status : undefined;
+		// #69：promptFields 缺失先认 —— 它既可能是 400 也可能是 406，若让下面那条
+		// "自定义状态名"分支抢答，会把"缺字段"误报成"状态名不存在"（方向性误诊）。
+		if (isPromptFieldRejection(msg)) {
+			const missing = extractPromptFields(msg);
+			throw new OneDevError(`${msg} ${promptFieldsHintText(missing)}`, status, true, {
+				code: "STATE_TRANSITION",
+				hint:
+					missing.length > 0
+						? `请在 onedev_issue 的 fields 参数里补齐：${missing.join("、")}（工作流 promptFields 强约束）`
+						: "服务端未给出具体字段名：请查实例对该流转配置的 promptFields，并用 fields 参数补齐",
+			});
+		}
 		if (isCustomStateRejection(err)) {
 			const status = err instanceof OneDevError ? err.status : undefined;
 			const candidates = stateCandidateNames(stateCandidates);
@@ -135,6 +180,8 @@ export async function transitionIssue(
 export interface CloseOptions {
 	/** Transition comment delivered on real transitions (not on idempotent no-ops). */
 	comment?: string;
+	/** #69：状态流转的字段写入（promptFields 强约束）。批量 close 时同一份字段应用到每个 ref。 */
+	fields?: Record<string, unknown>;
 	defaultProject?: string;
 	/** vNext C: terminal states from config; target = closedStates[0]. Default ["Closed"]. */
 	closedStates?: string[];
@@ -193,7 +240,15 @@ export async function closeIssue(
 	for (const ref of refs) {
 		try {
 			results.push(
-				await transitionIssue(cli, ref, targetState, opts.comment, opts.defaultProject, candidates)
+				await transitionIssue(
+					cli,
+					ref,
+					targetState,
+					opts.comment,
+					opts.defaultProject,
+					candidates,
+					opts.fields
+				)
 			);
 		} catch (err) {
 			results.push({ ref, code: classifyErrorCode(err), message: batchItemError(err) });
@@ -236,6 +291,8 @@ export interface ReopenOptions {
 	reopenState?: string;
 	/** Full candidate list for the 406 hint. */
 	stateCandidates?: readonly string[];
+	/** #69：状态流转的字段写入（promptFields 强约束）。 */
+	fields?: Record<string, unknown>;
 }
 
 /**
@@ -255,6 +312,7 @@ export function reopenIssue(
 		opts.reopenState ?? DEFAULT_REOPEN_STATE,
 		comment,
 		defaultProject,
-		opts.stateCandidates
+		opts.stateCandidates,
+		opts.fields
 	);
 }
