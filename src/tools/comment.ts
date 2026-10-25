@@ -22,7 +22,24 @@ export function registerCommentTool(api: ExtensionAPI): void {
 			ref: Type.String({ description: '工单引用: "projectPath#12" 或结合 project 的 "#12"' }),
 			content: Type.Optional(Type.String({ description: "add: 评论正文 (markdown 格式)" })),
 			project: projectScopeParam(),
-			limit: Type.Optional(Type.Number({ description: "list: 最大评论条数", default: 50 })),
+			limit: Type.Optional(
+				Type.Number({
+					description: `list: 窗口大小（返回条数上限，默认 50，客户端上限 ${commentsOps.MAX_COMMENT_WINDOW}；超上限直接报错，绝不静默钳制）`,
+					default: 50,
+				})
+			),
+			offset: Type.Optional(
+				Type.Number({
+					description:
+						"list: 0-based 窗口起点（作用在 order 排序之后，默认 0）；超出总数 ⇒ 返回空集而非从头重来",
+				})
+			),
+			order: Type.Optional(
+				StringEnum(["asc", "desc"], {
+					description:
+						'list: 评论顺序。"asc"(默认，最早在前，向后兼容) | "desc"(最新在前，直接读长命工单/地图的尾部裁决)',
+				})
+			),
 			account: accountParam(),
 		}),
 		async execute(_id, params) {
@@ -40,6 +57,8 @@ export function registerCommentTool(api: ExtensionAPI): void {
 				const r = await commentsOps.listComments(cli, {
 					ref: params.ref,
 					limit: params.limit,
+					offset: params.offset,
+					order: params.order,
 					defaultProject: params.project,
 				});
 				return JSON.stringify(r, null, 2);

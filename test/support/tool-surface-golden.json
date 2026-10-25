@@ -58,6 +58,19 @@
 						"type": "string",
 						"description": "工单正文 markdown"
 					},
+					"descriptionMode": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "replace"
+							},
+							{
+								"type": "string",
+								"const": "append"
+							}
+						],
+						"description": "update: 正文写入模式。\"replace\"(默认)=整篇覆盖；\"append\"=先读当前正文再追加（用空行分隔，非原子读改写）。不传 descriptionMode 时行为与旧版完全一致"
+					},
 					"parentRef": {
 						"type": "string",
 						"description": "create: 直挂的父工单引用 (自动建立 Spec 1 Sub Issues)"
@@ -161,8 +174,25 @@
 					},
 					"limit": {
 						"type": "number",
-						"description": "list: 最大评论条数",
+						"description": "list: 窗口大小（返回条数上限，默认 50，客户端上限 200；超上限直接报错，绝不静默钳制）",
 						"default": 50
+					},
+					"offset": {
+						"type": "number",
+						"description": "list: 0-based 窗口起点（作用在 order 排序之后，默认 0）；超出总数 ⇒ 返回空集而非从头重来"
+					},
+					"order": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "asc"
+							},
+							{
+								"type": "string",
+								"const": "desc"
+							}
+						],
+						"description": "list: 评论顺序。\"asc\"(默认，最早在前，向后兼容) | \"desc\"(最新在前，直接读长命工单/地图的尾部裁决)"
 					},
 					"account": {
 						"type": "string",
