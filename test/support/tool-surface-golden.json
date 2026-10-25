@@ -325,8 +325,8 @@
 		{
 			"name": "onedev_act",
 			"label": "OneDev Act",
-			"description": "onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: claim | link | pulls | builds | iterations | projects | search。聚合低频与次要运维接口，释放顶层命名空间。",
-			"promptSnippet": "OneDev secondary action aggregator (claim/link/pulls/builds/iterations/projects/search)",
+			"description": "onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: claim | link | pulls | builds | iterations | projects | search | context | attachment | audit。特性：① attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；② audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；③ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；④ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）。",
+			"promptSnippet": "OneDev secondary action aggregator (claim/link/pulls/builds/iterations/projects/search/context/attachment/audit/worklog/schema)",
 			"parameters": {
 				"type": "object",
 				"required": ["action"],
@@ -364,9 +364,17 @@
 							{
 								"type": "string",
 								"const": "context"
+							},
+							{
+								"type": "string",
+								"const": "attachment"
+							},
+							{
+								"type": "string",
+								"const": "audit"
 							}
 						],
-						"description": "Act action: claim | link | pulls | builds | iterations | projects | search | context"
+						"description": "Act action: claim | link | pulls | builds | iterations | projects | search | context | attachment | audit"
 					},
 					"contextAction": {
 						"anyOf": [
@@ -467,6 +475,32 @@
 						"type": "number",
 						"description": "列表查询最大条数 (默认 50)",
 						"default": 50
+					},
+					"offset": {
+						"type": "number",
+						"description": "audit: 0-based 窗口起点（作用在排序之后）",
+						"default": 0
+					},
+					"attachmentPath": {
+						"type": "string",
+						"description": "attachment: 本机文件路径（本工具不做远程抓取；上限 64MB）"
+					},
+					"attachmentName": {
+						"type": "string",
+						"description": "attachment: 覆盖上传名（默认 basename；不得含 / \\ .. 与控制字符）"
+					},
+					"auditOrder": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "asc"
+							},
+							{
+								"type": "string",
+								"const": "desc"
+							}
+						],
+						"description": "audit: \"asc\"(默认，最早在前) | \"desc\"(最新在前)"
 					}
 				}
 			},

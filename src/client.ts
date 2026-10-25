@@ -70,9 +70,21 @@ export class OneDevError extends Error {
  * \\n sequences plus wrapping quotes corrupted stored markdown; wayfinder wf-G1).
  * String bodies therefore go out as-is; object bodies are JSON-encoded.
  */
-export function encodeRequestBody(body: unknown): string {
+export function encodeRequestBody(body: unknown): string | Uint8Array {
 	if (typeof body === "string") return body;
+	// 二进制端点（附件上传）：原始字节**直通**，绝不 JSON/base64 包装。
+	if (body instanceof Uint8Array) return body;
 	return JSON.stringify(body);
+}
+
+/**
+ * 字节体 → fetch 的 `BodyInit`（**仅类型桥接，不做任何编码转换**）。
+ * lib 的 `BodyInit` 联合要求 `Uint8Array<ArrayBuffer>`，而 Node 的 `Buffer` 是
+ * `Uint8Array<ArrayBufferLike>`（成员含 SharedArrayBuffer）——运行时完全合法。
+ */
+function asFetchBody(payload: string | Uint8Array): BodyInit {
+	// SAFETY: fetch 在运行时接受 Uint8Array 作请求体；此处只桥接 lib 类型，字节不变。
+	return payload as unknown as BodyInit;
 }
 
 /**
@@ -114,6 +126,12 @@ export interface RequestOptions {
 	body?: unknown;
 	/** Return the body as ArrayBuffer instead of decoded text (binary endpoints, e.g. build log streams). */
 	binary?: boolean;
+	/**
+	 * 覆盖请求 `content-type`。默认 `application/json`（仅当有 body 时）。
+	 * 需要精确头的端点必须显式给：附件上传是 `application/octet-stream`
+	 * （`IssueResource.uploadAttachment` 的 `@Consumes`，发 json 会 415）。
+	 */
+	contentType?: string;
 }
 
 export const PAGE_SIZE = 100;
@@ -149,10 +167,11 @@ export class OneDevClient {
 		return Buffer.from(`${this.accountName}:${this.credential}`, "utf8").toString("base64");
 	}
 
-	private headers(withJson: boolean): Record<string, string> {
+	private headers(withBody: boolean, contentType?: string): Record<string, string> {
 		const h: Record<string, string> = {};
 		h.authorization = `Basic ${this.basicValue()}`;
-		if (withJson) h["content-type"] = "application/json";
+		if (contentType) h["content-type"] = contentType;
+		else if (withBody) h["content-type"] = "application/json";
 		return h;
 	}
 
@@ -189,12 +208,13 @@ export class OneDevClient {
 	async request(method: string, path: string, opts: RequestOptions = {}): Promise<unknown> {
 		if (typeof opts.body === "string") assertCleanStringBody(opts.body);
 		const requestUrl = this.url(path, opts.query);
+		const payload = opts.body === undefined ? undefined : asFetchBody(encodeRequestBody(opts.body));
 		let res: Response;
 		try {
 			res = await fetch(requestUrl, {
 				method,
-				headers: this.headers(opts.body !== undefined),
-				body: opts.body === undefined ? undefined : encodeRequestBody(opts.body),
+				headers: this.headers(opts.body !== undefined, opts.contentType),
+				body: payload,
 			});
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);

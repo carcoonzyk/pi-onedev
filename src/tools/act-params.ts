@@ -1,0 +1,120 @@
+/**
+ * `onedev_act` 的**参数 schema**（从 `src/tools/act.ts` 拆出：动作面长到会把派发逻辑淹掉）。
+ *
+ * 聚合工具的代价是"一个大 schema 服务多个动作"，所以每个参数都必须**点名归属动作**，
+ * 否则调用方（LLM）无法判断该给哪个。这里的 description 就是那条唯一指引。
+ */
+
+import { Type } from "typebox";
+
+import { StringEnum, accountParam, projectScopeParam } from "../tool-params.js";
+
+/** 动作枚举（工具描述与派发 switch 的单一真相源顺序）。 */
+export const ACT_ACTIONS = [
+	"claim",
+	"link",
+	"pulls",
+	"builds",
+	"iterations",
+	"projects",
+	"search",
+	"context",
+	"attachment",
+	"audit",
+] as const;
+
+/**
+ * 派发面的**手写静态类型**。
+ *
+ * 为何不写 `Static<typeof ACT_PARAMETERS>`：本仓 TS 版本上，这个 30+ 属性、掺多个
+ * 字符串 literal union 的对象会让 `Static` 退化（`action` ← `never`、
+ * `schemaAction` ← `undefined`），于是 `switch` 的每一分支都被推成"不可能的比较"。
+ * 运行时校验仍然由注册面的 typebox schema 负责（golden 守卫钉住 schema 本体），
+ * 这里只补上编译器看不懂的那一层——**两边描述的是同一组字段**。
+ */
+export interface ActParams {
+	action: (typeof ACT_ACTIONS)[number];
+	contextAction?: "whoami" | "health" | "config";
+	account?: string;
+	project?: string;
+	ref?: string;
+	user?: string;
+	linkAction?: "add" | "list" | "remove";
+	source?: string;
+	target?: string;
+	specId?: number;
+	linkId?: number;
+	pullId?: number;
+	buildId?: number;
+	buildLogs?: boolean;
+	iterationId?: number;
+	name?: string;
+	description?: string;
+	query?: string;
+	limit?: number;
+	offset?: number;
+	attachmentPath?: string;
+	attachmentName?: string;
+	auditOrder?: "asc" | "desc";
+}
+
+export const ACT_PARAMETERS = Type.Object({
+	action: StringEnum([...ACT_ACTIONS], {
+		description: `Act action: ${ACT_ACTIONS.join(" | ")}`,
+	}),
+	contextAction: Type.Optional(
+		StringEnum(["whoami", "health", "config"], {
+			description: "context: 子动作 whoami | health | config",
+		})
+	),
+	account: accountParam(),
+	project: projectScopeParam(),
+	ref: Type.Optional(Type.String({ description: "工单/项目引用" })),
+	// claim 参数
+	user: Type.Optional(Type.String({ description: "claim: 指定认领者用户名 (默认当前登录账号)" })),
+	// link 参数
+	linkAction: Type.Optional(
+		StringEnum(["add", "list", "remove"], { description: "link: 子动作 add | list | remove" })
+	),
+	source: Type.Optional(Type.String({ description: "link add: source 工单引用 (阻塞者/父侧)" })),
+	target: Type.Optional(Type.String({ description: "link add: target 工单引用 (被阻塞者/子侧)" })),
+	specId: Type.Optional(
+		Type.Number({ description: "link add: specId (1=Sub, 2=Related, 3=Blocks)", default: 1 })
+	),
+	linkId: Type.Optional(Type.Number({ description: "link remove: 关系链接 ID" })),
+	// PR 参数
+	pullId: Type.Optional(Type.Number({ description: "pulls get: PR ID" })),
+	// 构建参数
+	buildId: Type.Optional(Type.Number({ description: "builds get/logs: 构建 ID" })),
+	buildLogs: Type.Optional(
+		Type.Boolean({ description: "builds: 是否抓取构建日志流 (默认 false)" })
+	),
+	// 迭代参数
+	iterationId: Type.Optional(Type.Number({ description: "iterations get: 迭代 ID" })),
+	// 项目参数
+	name: Type.Optional(Type.String({ description: "projects create: 项目名称" })),
+	description: Type.Optional(Type.String({ description: "projects create: 项目描述" })),
+	// 搜索与通用查询
+	query: Type.Optional(Type.String({ description: "search/pulls/builds: 查询语法过滤字符串" })),
+	limit: Type.Optional(Type.Number({ description: "列表查询最大条数 (默认 50)", default: 50 })),
+	offset: Type.Optional(
+		Type.Number({ description: "audit: 0-based 窗口起点（作用在排序之后）", default: 0 })
+	),
+	// 附件参数（#64）
+	attachmentPath: Type.Optional(
+		Type.String({ description: "attachment: 本机文件路径（本工具不做远程抓取；上限 64MB）" })
+	),
+	attachmentName: Type.Optional(
+		Type.String({
+			description: "attachment: 覆盖上传名（默认 basename；不得含 / \\ .. 与控制字符）",
+		})
+	),
+	// 审计参数（#64）
+	auditOrder: Type.Optional(
+		StringEnum(["asc", "desc"], {
+			description: 'audit: "asc"(默认，最早在前) | "desc"(最新在前)',
+		})
+	),
+	// 工时参数（#65）
+	// 契约自省参数（#73）
+});
