@@ -38,8 +38,20 @@
 - 不传 `descriptionMode` 时行为与接线前**逐字相同**（默认且唯一可达路径仍是 replace）；
 - 两条前置校验发生在**任何 REST 调用之前**（正文逐字不变，绝不"先写半篇再报错"）：
   - `descriptionMode:"append"` 但无 `description` ⇒ `code: VALIDATION` 报错（只 append 而无新正文是"什么都不会发生"的请求，静默放过会被误读成追加成功）；
-  - `description` 与锚点编辑原语（#42）同传 ⇒ `code: VALIDATION`（两套正文来源并存时“谁赢”是歧义）；
+  - `description` 与 `descriptionEdits` 同传 ⇒ `code: VALIDATION` 报错（#42 锚点外科编辑是另一个原语，两套正文来源并存时“谁赢”是歧义）；
 - 守卫：`test/guards/description-mode-wiring.guard.test.ts` 全部**穿过注册面**（真 import dist、真调 `registerTool` 定义、真 `execute`、真 HTTP mock），断言落在**回读正文的逐字相等**上。
+
+### 正文锚点外科编辑 descriptionEdits（#42）
+
+`onedev_issue({action:"update", ref, descriptionEdits:[{oldText,newText}]})`——把 `edit` 工具的语义搬进 issue 正文。
+
+- **每个 `oldText` 必须恰好命中一次**：`0 次` 或 `≥2 次` ⇒ `code: VALIDATION`，报出**命中次数**，并附**最近的锚点候选**（0 命中：按字符三元组 Dice 相似度给 top-3 行；≥2 命中：直接列出每处命中的行号与该行原文）。失败时**零写入**（全或无）。
+- **所有 edits 对同一份原始正文匹配**（非增量应用）⇒ 命中区间重叠会被检出并拒（`重叠 splice 语义歧义`）。若改成“每改一条就在新文本上再匹配”，后续锚点会被前一条的产物污染——而那条逆命题恰好是守卫轴 1b 的判据（`alpha/beta` 夹具：增量应用会得到 `gamma\nbeta`，正确答案是 `beta\ngamma`）。
+- **原子**：一次 `GET /issues/{id}`（正文唯一真相源）→ 全或无 splice → 一次 `POST /issues/{id}/description`。`matchOffsets` 统计**含重叠出现**的全部命中（`aaa` 在 `aaaa` 里算 2 次，非重叠计数会把歧义错算成唯一）。
+- **与 `description` / `descriptionMode` 互斥**，且校验在**任何 REST 调用之前**（零请求就报错）。形状校验（空数组 / 非数组 / 空 `oldText` / `oldText===newText`）同样前置（非空数组里任何一项错 ⇒ 全批不写入）。
+- **content-type 硬约束**：正文写入只走 `updateIssueDescription` 这一条通道（`application/json`）。工单记载的静默陷阱是 `text/plain` **返回 200 但完全不生效**（`descriptionRevisionCount` 纹丝不动、无任何报错）——所以守卫 mock **复刻了该陷阱**（非 json 的写入 200 但不落盘），并把判据钉在请求头 + 服务端存储正文的逐字相等上。
+- 返回：常规 brief + `descriptionDeltas`（逐条 `anchor` / `matches` / `startLine` / `endLine` / `oldLength` / `newLength` / `deltaLength`）。
+- 守卫：`test/guards/description-edits.guard.test.ts`（轴 1/1b/2/3 负控/4/5/5b/6/7/7b + 引擎算法面）。
 
 ### 工单模板 template（#81）
 

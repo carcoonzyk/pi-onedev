@@ -3,7 +3,7 @@
 		{
 			"name": "onedev_issue",
 			"label": "OneDev Issue",
-			"description": "onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 \"all\" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:[\"all\"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填。",
+			"description": "onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 \"all\" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:[\"all\"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填。",
 			"promptSnippet": "OneDev issue lifecycle & sub-issues tree management",
 			"parameters": {
 				"type": "object",
@@ -61,6 +61,24 @@
 					"description": {
 						"type": "string",
 						"description": "工单正文 markdown"
+					},
+					"descriptionEdits": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"required": ["oldText", "newText"],
+							"properties": {
+								"oldText": {
+									"type": "string",
+									"description": "锚点：必须在原始正文里恰好命中一次（0 次 / ≥2 次 ⇒ 报错且零写入）"
+								},
+								"newText": {
+									"type": "string",
+									"description": "替换文本（删除片段用空字符串）"
+								}
+							}
+						},
+						"description": "update: 锚点外科编辑列表，与 description 互斥。所有 edits 对同一份原始正文匹配（非增量），命中区间重叠也会被拒；原子：一次 GET → 全或无 splice → 一次 POST"
 					},
 					"templateKind": {
 						"anyOf": [

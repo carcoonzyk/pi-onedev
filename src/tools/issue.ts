@@ -16,6 +16,7 @@ import { Type } from "typebox";
 
 import { OneDevError } from "../client.js";
 import { briefGlobalIssues } from "../issues/brief.js";
+import type { DescriptionEdit } from "../issues/description-edits.js";
 import { listIssuesDetailed } from "../issues/query.js";
 import { READ_METHODS, issueRead, resolveReadMethod } from "../issues/read-ops.js";
 import {
@@ -34,7 +35,7 @@ export function registerIssueTool(api: ExtensionAPI): void {
 		name: "onedev_issue",
 		label: "OneDev Issue",
 		description:
-			'onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 "all" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:["all"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填。',
+			'onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 "all" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:["all"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填。',
 		promptSnippet: "OneDev issue lifecycle & sub-issues tree management",
 		parameters: Type.Object({
 			action: StringEnum(["get", "create", "update", "close", "reopen", "list", "template"], {
@@ -45,6 +46,20 @@ export function registerIssueTool(api: ExtensionAPI): void {
 			ref: Type.Optional(Type.String({ description: "工单引用 (例如 'proj#12')" })),
 			title: Type.Optional(Type.String({ description: "工单标题" })),
 			description: Type.Optional(Type.String({ description: "工单正文 markdown" })),
+			descriptionEdits: Type.Optional(
+				Type.Array(
+					Type.Object({
+						oldText: Type.String({
+							description: "锚点：必须在原始正文里恰好命中一次（0 次 / ≥2 次 ⇒ 报错且零写入）",
+						}),
+						newText: Type.String({ description: "替换文本（删除片段用空字符串）" }),
+					}),
+					{
+						description:
+							"update: 锚点外科编辑列表，与 description 互斥。所有 edits 对同一份原始正文匹配（非增量），命中区间重叠也会被拒；原子：一次 GET → 全或无 splice → 一次 POST",
+					}
+				)
+			),
 			templateKind: Type.Optional(
 				StringEnum(TEMPLATE_KINDS, {
 					description:
@@ -140,6 +155,17 @@ export function registerIssueTool(api: ExtensionAPI): void {
 		}),
 		async execute(_id, params) {
 			return run(async () => {
+				// 参数只在其作用动作上有意义：静默忽略会让调用方以为生效了（零 HTTP 即报错）。
+				if (params.action !== "update" && params.descriptionEdits !== undefined)
+					throw new OneDevError(
+						`descriptionEdits 只用于 action=update（当前 action=${String(params.action)}，未发出任何请求）`,
+						undefined,
+						true,
+						{
+							code: "VALIDATION",
+							hint: '要改正文请用 onedev_issue({action:"update", ref, descriptionEdits})',
+						}
+					);
 				// #81：template 是**纯本地渲染**（零 HTTP / 零凭据）⇒ 必须在 makeClient 之前返回。
 				// 不带 templateKind ⇒ 返回模板目录（自省），而**不**猜一个默认模板。
 				if (params.action === "template") {
@@ -225,6 +251,8 @@ export function registerIssueTool(api: ExtensionAPI): void {
 								description: params.description,
 								// pi-onedev#92：能力(a)与可达性(b)的接线段——不传则仍是 replace。
 								descriptionMode: params.descriptionMode,
+								// pi-onedev#42：锚点外科编辑（与 description 互斥，全或无）。
+								descriptionEdits: params.descriptionEdits as DescriptionEdit[] | undefined,
 								// pi-onedev#66：密级写（写后回读校验）。
 								confidential: params.confidential,
 							},
