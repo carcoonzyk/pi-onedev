@@ -1,13 +1,32 @@
 /**
- * 守卫：4 个现代化 `onedev_*` 工具的**注册面 golden 全等**（pi-onedev#54 现代化收敛）。
+ * 守卫：4 个现代化 `onedev_*` 工具的**注册面 golden 全等**（pi-onedev#54 现代化收敛；
+ * pi-onedev#46 F3 补上「execute 实现体调包」这条零守卫面）。
  *
  * 契约：
  *   - onedev_issue   (Tier-1 核心中枢)
  *   - onedev_comment (Tier-1 留痕中枢)
  *   - onedev_ready   (Tier-1 前沿探针)
  *   - onedev_act     (Tier-2 统一平台操作聚合)
+ *
+ * ## execute 实现体指纹（pi-onedev#46 F3）
+ * 旧快照只采 `executeArity`，于是「把 A 的实现体换给 B」（形参个数不变）**零守卫**：
+ * N3b 实测 gate=0、biome-clean、oracle 判 IDENTICAL。现每条多一个 `executeDigest`
+ * （实现体源码去注释 + 空白归一后的 sha256，口径见 `../support/tool-surface-snapshot.ts` 头注）：
+ *   - 正向：4 个工具的指纹**两两不同**（否则互换不会产生差异）；
+ *   - 反证：互换两项 ⇒ 差异必须点名 `tools[i].executeDigest`；
+ *   - 采集器级：同 arity 不同实现 ⇒ 指纹不同，仅空白/注释差异 ⇒ 指纹相同（证明钉的是
+ *     **实现体**，不是排版，也不是文本包含）。
+ *
+ * ## golden 刷新（已声明的边界 N4b）
+ * 改完 `src/tools/*` 的注册面后，**在 vitest 环境内**重生成（原因见 support 模块头注
+ * 「口径边界」：Vite 的 SSR 转换会重写 import 绑定，裸 `node` 取到的源码文本不同）：
+ * ```sh
+ * PI_UPDATE_TOOL_SURFACE_GOLDEN=1 npx vitest run test/guards/tool-surface-golden.guard.test.ts
+ * npx biome format --write test/support/tool-surface-golden.json
+ * ```
+ * 刷新本身不是缺陷（#45 已声明为边界）；缺陷是"改了注册面却没刷新"。
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { EXPECTED_ONEDEV_TOOLS } from "../../dist/tool-surface.js";
@@ -27,11 +46,25 @@ const IDX = {
 	act: 3,
 } as const;
 
+const goldenPath = new URL("../support/tool-surface-golden.json", import.meta.url);
 const golden = parseGoldenSnapshot(
-	readFileSync(new URL("../support/tool-surface-golden.json", import.meta.url), "utf8"),
+	readFileSync(goldenPath, "utf8"),
 	"test/support/tool-surface-golden.json"
 );
 const actual = await collectToolSurface(new URL("../../dist/index.js", import.meta.url).href);
+
+/**
+ * 声明的再生成入口（N4b 边界）：只在 `PI_UPDATE_TOOL_SURFACE_GOLDEN=1` 时写盘，
+ * 其余时候**一条断言都不做**，所以它既不是"自愈"也不是"默认放行"。
+ * 必须在 vitest 内跑 —— 指纹取值依赖加载环境（见文件头）。
+ */
+it.runIf(process.env.PI_UPDATE_TOOL_SURFACE_GOLDEN === "1")(
+	"刷新 golden（仅 PI_UPDATE_TOOL_SURFACE_GOLDEN=1；写盘后需 biome format）",
+	() => {
+		writeFileSync(goldenPath, `${JSON.stringify(actual, null, "\t")}\n`);
+		expect(actual.tools.length).toBeGreaterThan(0);
+	}
+);
 
 /** 夹具：深拷贝一份快照再施加一处变异（不碰真实注册面）。 */
 function mutated(mutate: (s: ToolSurfaceSnapshot) => void): ToolSurfaceSnapshot {
@@ -48,6 +81,28 @@ function expectCaught(snapshot: ToolSurfaceSnapshot, pathPrefix: string) {
 		diff.some((d) => d.startsWith(pathPrefix)),
 		`差异未落在 ${pathPrefix}（实际：${JSON.stringify(diff)}）`
 	).toBe(true);
+}
+
+/**
+ * 合成一个只含指定 execute 实现体的入口模块，交给**真采集器**去收。
+ * 用 data: URL 而不是临时文件：没有磁盘残留，且不同源码 ⇒ 不同 URL ⇒ 不同模块实例。
+ */
+async function collectBodies(bodies: string[]): Promise<ToolSurfaceSnapshot> {
+	const tools = bodies.map((body, i) =>
+		[
+			"\tapi.registerTool({",
+			`\t\tname: "probe_${i}",`,
+			`\t\tlabel: "Probe ${i}",`,
+			`\t\tdescription: "probe ${i}",`,
+			`\t\tpromptSnippet: "probe ${i}",`,
+			'\t\tparameters: { type: "object", properties: { a: { type: "string" } } },',
+			`\t\texecute: async (_id, params) => { ${body} },`,
+			"\t});",
+		].join("\n")
+	);
+	const src = ["export default function register(api) {", ...tools, "}", ""].join("\n");
+	const url = `data:text/javascript;base64,${Buffer.from(src, "utf8").toString("base64")}`;
+	return collectToolSurface(url);
 }
 
 describe("guard: 工具注册面 golden 全等（pi-onedev#54）", () => {
@@ -112,6 +167,52 @@ describe("guard: 工具注册面 golden 全等（pi-onedev#54）", () => {
 			}),
 			`tools[${IDX.act}].executeArity`
 		);
+	});
+
+	it("execute 实现体指纹：4 个工具两两不同（否则互换实现体不会产生差异）", () => {
+		const digests = actual.tools.map((t) => t.executeDigest);
+		expect(new Set(digests).size, `实现体指纹有重复：${JSON.stringify(digests)}`).toBe(
+			digests.length
+		);
+	});
+
+	it("🔴 反证 · M12 execute 实现体调包（issue ↔ ready）必须判红", () => {
+		expectCaught(
+			mutated((s) => {
+				const a = s.tools[IDX.issue].executeDigest;
+				s.tools[IDX.issue].executeDigest = s.tools[IDX.ready].executeDigest;
+				s.tools[IDX.ready].executeDigest = a;
+			}),
+			`tools[${IDX.issue}].executeDigest`
+		);
+	});
+
+	it("🔴 反证 · M12b 实现体任意一条语句被改（不只是调包）也必须判红", () => {
+		expectCaught(
+			mutated((s) => {
+				s.tools[IDX.comment].executeDigest = "0".repeat(64);
+			}),
+			`tools[${IDX.comment}].executeDigest`
+		);
+	});
+
+	it("采集器级：指纹跟的是**实现体**——调包可观测、改语句必变、仅空白/注释不变", async () => {
+		const A = "return JSON.stringify(params.a);";
+		const B = "return String(params.a);";
+		// 同 arity、仅排版/注释差异 ⇒ 归一后同一指纹（否则改个注释就假红）。
+		const AFormatted = " // 注释\n\t\t\treturn   JSON.stringify( params.a ); /* 块注释 */";
+		const base = await collectBodies([A, B]);
+		const formatted = await collectBodies([AFormatted, B]);
+		expect(formatted.tools[0].executeArity).toBe(base.tools[0].executeArity);
+		expect(formatted.tools[0].executeDigest, "仅空白/注释差异不该改变指纹").toBe(
+			base.tools[0].executeDigest
+		);
+		// 不同语句 ⇒ 不同指纹（钉的是实现体，不是"有个函数"）。
+		expect(base.tools[0].executeDigest).not.toBe(base.tools[1].executeDigest);
+		// 调包：两个实现体互换 ⇒ 指纹跟着互换（这就是 N3b 的缺陷态）。
+		const swapped = await collectBodies([B, A]);
+		expect(swapped.tools[0].executeDigest).toBe(base.tools[1].executeDigest);
+		expect(swapped.tools[1].executeDigest).toBe(base.tools[0].executeDigest);
 	});
 
 	it("🔴 反证 · M3b 只改 schema 内部 description（键数不变）必须判红", () => {

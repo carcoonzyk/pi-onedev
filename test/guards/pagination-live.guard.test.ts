@@ -1,12 +1,39 @@
 /**
- * Live E2E Guard Test (#41): Real OneDev instance pagination against ai-proxy-sentinel.
+ * Live E2E Guard Test（#41 → 订正 pi-onedev#43 → 去规模耦合 pi-onedev#44）：
+ * 真实 OneDev 服务端上的**分页语义**。
  *
- * Runs automatically when live credentials and server are reachable; skips gracefully otherwise.
+ * ---------------------------------------------------------------------------
+ * 依赖前提（机器可判：违反时断言会点名"前提失效"，而不是伪装成分页缺陷）
+ * ---------------------------------------------------------------------------
+ * - 活体 OneDev 可达 + 有效凭据（`resolveAccount` / vault），否则整块 `describe.runIf` 跳过；
+ * - 项目 `ai-proxy-sentinel` 存在，且票量 **> 2 整页（≥ 201）**：分批路径至少要翻一次页，
+ *   否则"跨页互证"这件事根本无从观测（本文件第 ① 条断言负责点名这一前提）。
  *
- * 断言口径订正（pi-onedev#43）：原实现把 `#3 → id 394` / `#101 → id 591` 钉成常量。
- * 那是写下当天的项目快照；该项目票数早已超过 200，`limit:200` 的窗口根本够不到 #3，
- * 于是守卫在**分批逻辑仍然正确**的情况下报红（实测：两页、offset 0/100、无重复，
- * 全部成立）。可变量不可钉成常量——现改为两条独立代码路径互证，见下方注释。
+ * ---------------------------------------------------------------------------
+ * CI / 离线口径（pi-onedev#44 第二项）
+ * ---------------------------------------------------------------------------
+ * 本仓**有** CI（`.github/workflows/ci.yml` 跑 `npm run gate`），但 CI 里没有 OneDev 凭据
+ * ⇒ 本文件的 `describe.runIf` 恒跳过 ⇒ **CI 侧对"真实服务端分页"零覆盖**（设计如此）。
+ * 离线侧的**分批逻辑**不是没人管：`test/guards/pagination-decoupling.guard.test.ts` 用假
+ * 服务端覆盖 `getPaged` 的续页/边界/空页语义，逐轮跑在 `test` 腿上。两者分工明确：
+ *   - 离线守卫：分批**算法**（可 mock，进 CI）；
+ *   - 本文件  ：真实服务端上两条独立代码路径（`getPaged` 分批 vs `offset` 单页窗口）
+ *               **逐页逐项互证**（只能在活体环境手动/本地跑）。
+ * 若将来要把"真实服务端互证"也搬进 CI，需要的是"离线可重放的服务端录制"，那是另一张票。
+ *
+ * ---------------------------------------------------------------------------
+ * 为什么不再写死任何外盘数字（#44 的核心）
+ * ---------------------------------------------------------------------------
+ * 原实现把 `#3 → id 394` / `#101 → id 591` 钉成常量（#43 已拔）；#43 之后仍残留
+ * `toHaveLength(PAGE * 2)` —— 它把"该项目 ≥ 200 票"重新钉成外盘常量：票量一变（或指到
+ * 另一个项目）就**因数据而红**。
+ *
+ * 现口径：**写死的只有代码常量**（`PAGE = 100` 服务端单页上限、`LIMIT = 2 整页`），
+ * 期望值一律从**已取回的数据集**推导（页数、页边界、每页非空、第二页首条必须前进），
+ * 于是：
+ *   - 规模性缺陷（`LIMIT` 改成非整页常量）→ 某次派发的 `count ≠ PAGE` ⇒ 红（②）；
+ *   - 真缺陷（分批 `offset` 少算一页）→ 跨页重复 / 第二页首条未前进 ⇒ 红（③④⑤）；
+ *   - 外盘票量增长 → 逐页互证依旧成立，**不会假红**（⑥ 的页数由数据集推导）。
  */
 import { describe, expect, it } from "vitest";
 
@@ -16,13 +43,20 @@ const { resolveAccount } = await import(`${dist}config.js`);
 const { listIssuesDetailed } = await import(`${dist}issues.js`);
 const { resolveCredential } = await import(`${dist}vault.js`);
 
+/** 活体目标项目（本守卫的唯一外盘依赖，见文件头）。 */
+const PROJECT = "ai-proxy-sentinel";
+/** 服务端单页上限（代码常量：`RestConstants.MAX_PAGE_SIZE`，不是外盘数据）。 */
+const PAGE = 100;
+/** 本守卫固定抓 **2 整页**（代码常量）。改成非整页 ⇒ 分批请求里出现 `count ≠ PAGE` ⇒ 红。 */
+const LIMIT = PAGE * 2;
+
 let liveCli: InstanceType<typeof OneDevClient> | null = null;
 
 try {
 	let acc = resolveAccount(undefined);
 	if (acc.vaultKey && !acc.token) {
-		const secret = await resolveCredential(acc);
-		acc = { ...acc, token: secret };
+		const vaultToken = await resolveCredential(acc);
+		acc = { ...acc, token: vaultToken };
 	}
 	const cli = new OneDevClient(acc);
 	// Quick connectivity probe
@@ -40,7 +74,7 @@ interface IssueItem {
 }
 
 describe.runIf(Boolean(liveCli))("Live E2E: Real OneDev Pagination (#41)", () => {
-	it("fetches 2 transparent batch requests (offset 0/100) matching the offset-window path", async () => {
+	it("分批路径每页满 PAGE、跨页无重复，且与 offset 单页窗口逐页逐项一致", async () => {
 		if (!liveCli) return;
 		const targetCli = liveCli;
 		const calls: { path: string; query?: Record<string, unknown> }[] = [];
@@ -51,47 +85,61 @@ describe.runIf(Boolean(liveCli))("Live E2E: Real OneDev Pagination (#41)", () =>
 			return origGet(path, query);
 		}) as typeof cli.get;
 
-		const res = await listIssuesDetailed(cli, {
-			project: "ai-proxy-sentinel",
-			limit: 200,
-		});
+		const res = await listIssuesDetailed(cli, { project: PROJECT, limit: LIMIT });
+		const issues = res.issues as IssueItem[];
+		const total = issues.length;
 
-		// --- 分批契约（绝对值：这些是代码常量，不随外盘数据漂移）---
-		const PAGE = 100;
-		expect(res.issues).toHaveLength(PAGE * 2);
-		expect(calls).toHaveLength(2);
-		expect(calls[0].query).toMatchObject({ offset: 0, count: PAGE });
-		expect(calls[1].query).toMatchObject({ offset: PAGE, count: PAGE });
+		// ① 分批真的发生了（依赖前提：活体项目票量 > 1 整页）。这条钉的是"覆盖是否成立"，
+		//    **不是**外盘票量：只要翻过一页就算成立，票量再长也不影响它。
+		expect(
+			calls.length,
+			`只派发了 ${calls.length} 次请求：项目 ${PROJECT} 票量不足 2 整页，本守卫的依赖前提（见文件头「依赖前提」）已失效——这是环境问题，不是分页缺陷`
+		).toBeGreaterThanOrEqual(2);
 
-		// --- 防空集恒真：页面非空且跨页无重复（重复 = 分批边界算错）---
-		const numbers = res.issues.map((i: IssueItem) => i.number);
-		expect(numbers.length).toBeGreaterThan(0);
-		expect(new Set(numbers).size).toBe(numbers.length);
+		// ② 每次派发都是满页请求、offset 严格按 i*PAGE 前进（全部由代码常量决定，与规模无关）。
+		//    `LIMIT` 一旦不是整页常量，末次派发的 count 就会 ≠ PAGE ⇒ 这里红。
+		for (const [i, c] of calls.entries()) {
+			expect(
+				c.query,
+				`第 ${i + 1} 次派发必须恰为 offset=${i * PAGE} / count=${PAGE}`
+			).toMatchObject({ offset: i * PAGE, count: PAGE });
+		}
 
-		// --- 交叉印证：分批路径 vs 单页窗口路径必须逐项一致 ---
-		// 为什么不用钉死 `#3 / id=394 / #101 / id=591`：那是 #41 写下时
-		// ai-proxy-sentinel 的快照值。该项目后来新增到 250+ 票，`limit:200`
-		// 的窗口已经够不到 #3 ⇒ 守卫报的是**数据漂移**，不是分批逻辑坏了
-		// （分批本身实测仍正确：两页、offset 0/100、无重复）。
-		// 把可变量钉成常量，是"外盘数据一长大就假红"的典型自伤。
-		// 改为**两条独立代码路径互证**：`getPaged` 分批 vs `offset` 单页窗口。
-		// 断言强度不降反升（从两个快照 id 升到两页全量逐项相等）且与规模无关。
-		// 单页 count 上限就是 100（服务端 RestConstants.MAX_PAGE_SIZE），
-		// 所以"地面真相"只能按页取，取两次。
+		// ③ 每页非空（防空集恒真：空页会让下面的互证退化成 [] === []）。
+		for (let i = 0; i < calls.length; i += 1) {
+			expect(
+				issues.slice(i * PAGE, (i + 1) * PAGE).length,
+				`第 ${i + 1} 页（offset=${i * PAGE}）为空`
+			).toBeGreaterThan(0);
+		}
+
+		// ④ 语义谓词替代数量耦合：第二页首条必须**前进**（≠ 第一页首条）。
+		//    分批 offset 少算一页时，第二页会重放第一页 ⇒ 首条相同 ⇒ 红。
+		expect(
+			issues[PAGE].number,
+			`第二页首条与第一页首条同为 #${issues[PAGE].number}：翻页没有前进（分批 offset 算错）`
+		).not.toBe(issues[0].number);
+
+		// ⑤ 跨页无重复（重复 = 分批边界算错；与 ④ 互为独立判据，不靠数量）。
+		const numbers = issues.map((i) => i.number);
+		expect(
+			new Set(numbers).size,
+			`跨页出现重复工单号：${JSON.stringify(numbers.slice(0, 12))}…`
+		).toBe(numbers.length);
+
+		// ⑥ 两条独立代码路径逐页互证：页数从**已取回数据集**推导（不写死 2 页），
+		//    故外盘票量增长不会假红，而任一页的错位都会点名该页。
 		const plain = Object.create(targetCli) as InstanceType<typeof OneDevClient>;
-		for (const offset of [0, PAGE]) {
-			const window = await listIssuesDetailed(plain, {
-				project: "ai-proxy-sentinel",
-				offset,
-				limit: PAGE,
-			});
+		for (let offset = 0; offset < total; offset += PAGE) {
+			const window = await listIssuesDetailed(plain, { project: PROJECT, offset, limit: PAGE });
 			expect(
 				window.issues.length,
 				`offset=${offset} 的单页窗口为空，交叉印证失去意义`
 			).toBeGreaterThan(0);
-			expect(res.issues.slice(offset, offset + PAGE).map((i: IssueItem) => i.number)).toEqual(
-				window.issues.map((i: IssueItem) => i.number)
-			);
+			expect(
+				window.issues.map((i: IssueItem) => i.number),
+				`offset=${offset} 的单页窗口与分批路径第 ${offset / PAGE + 1} 页不一致`
+			).toEqual(issues.slice(offset, offset + PAGE).map((i) => i.number));
 		}
 	});
 });

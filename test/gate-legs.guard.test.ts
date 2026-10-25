@@ -15,9 +15,27 @@
  * 于是"腿是否接线"变成**可观察的进程行为**：日志里没有的腿 = 没跑的腿。
  *
  * 正反双向（防空跑/防恒红）：
- *   - 正向：7 条腿的命令**按序**全部出现在日志里，且 gate 自身判 `ALL GREEN`；
- *   - 反向：让假 `npm` 在指定腿上返回非 0 ⇒ gate 必须 exit≠0 且判 `HAS RED`
- *     （证明这套接线观测不是"永远绿"）。
+ *   - 正向：7 条腿的命令**按序**全部出现在日志里，汇总表逐腿记 `0`，且 gate 自身判
+ *     `ALL GREEN`；
+ *   - 反向：让假 `npm` 在**每一条**腿上各自返回非 0（7 条腿全遍历）⇒ 该腿的失败必须
+ *     传播：gate exit≠0、判 `HAS RED`、**汇总表该腿记非零退出码**、且其后的腿不再派发
+ *     （首错即停）。
+ *
+ * ## 为什么反向要遍历 7 条腿、还要看汇总表（pi-onedev#46 F2 / F1）
+ * 只测一条腿（原 `run test`）时，其余 6 条腿「失败必须传播」无判据。更要命的是：
+ * 单条腿的失败能否传播，正是「腿被阉割」的唯一可观测面 ——
+ * `npm run X || true` / `npm run X; true` / `{ npm run X || true; }` 都不会改变
+ * 假 `npm` 看到的参数（日志看起来完全正常），它们只让 `eval` 的退出码恒为 0。
+ * 于是判据必须是**注入失败后看传播**：
+ *   - 汇总表该腿记 `0` ⇒ 失败被吞（`|| true` 家族）；
+ *   - 后续腿仍被派发 ⇒ 首错即停失效（同上）；
+ *   - gate exit 0 / 不判 `HAS RED` ⇒ 聚合判词被绕过（`echo 0` 家族）。
+ * 三者同时钉死，任一条腿被阉割都会**点名该腿**判红。
+ *
+ * ## 另一层：门禁自护前置（pi-onedev#46 F4）
+ * 正向用上还断言 gate 输出里出现 `GUARD INVENTORY: GREEN` —— 证明 `scripts/gate.sh`
+ * 真的调用了守卫清点前置（见 `scripts/check-guard-inventory.mjs`）。把该前置从 gate 里
+ * 删掉，本条即红。
  *
  * 新增腿的纪律：加 `LEGS` 条目 **必须**同时加 `package.json` 脚本 **和** 下面的
  * `REQUIRED_LEGS`，否则本守卫判红（腿数/顺序不匹配）。
@@ -95,21 +113,52 @@ function probeGate(failLeg?: string) {
 	};
 }
 
-describe("guard: gate.sh 腿接线（pi-onedev#45）", () => {
+/**
+ * 从 gate 的「门禁汇总」表里解析逐腿退出码（`  <name>   <code>`）。
+ * 找不到汇总段 ⇒ 空对象（缺行本身就是缺陷，由调用方的断言点名）。
+ */
+function summaryCodes(out: string): Record<string, string> {
+	const start = out.indexOf("门禁汇总");
+	if (start < 0) return {};
+	const codes: Record<string, string> = {};
+	for (const line of out.slice(start).split("\n")) {
+		const m = /^\s+(\S+)\s+(0|[1-9]\d*|skipped)\s*$/.exec(line);
+		if (m?.[1]) codes[m[1]] = m[2];
+	}
+	return codes;
+}
+
+describe("guard: gate.sh 腿接线（pi-onedev#45 / #46）", () => {
 	it("7 条腿的命令按序全部被真实派发（腿被定义但不被执行 ⇒ 红）", () => {
 		const r = probeGate();
 		expect(r.status, r.out).toBe(0);
 		expect(r.out).toContain("GATE: ALL GREEN");
 		expect(r.dispatched).toEqual(REQUIRED_LEGS.map((leg) => `run ${leg}`));
+		// 汇总表逐腿记 0（不多不少：多出的腿 = 没登记到 REQUIRED_LEGS 的野腿）。
+		expect(summaryCodes(r.out)).toEqual(Object.fromEntries(REQUIRED_LEGS.map((leg) => [leg, "0"])));
+		// 门禁自护前置真的被 gate 调用（pi-onedev#46 F4）。
+		expect(r.out).toContain("GUARD INVENTORY: GREEN");
 	});
 
-	it("🔴 反证：任一腿判红时 gate 必须 exit≠0 且判 HAS RED（证明上条不是恒绿）", () => {
-		const r = probeGate("run test");
-		expect(r.status).not.toBe(0);
-		expect(r.out).toContain("GATE: HAS RED");
-		// 首错即停：出错的腿真跑了，其后的腿被标 skipped（不再执行）。
-		expect(r.dispatched).toContain("run test");
-		expect(r.dispatched).not.toContain("run check:deep");
+	it("🔴 反证 · 7 条腿逐条注入失败，每条都必须传播（腿被 `|| true` 阉割 ⇒ 红）", () => {
+		// 逐腿收集问题而不是首错即抛：一次跑完 7 条，让缺陷清单完整可读。
+		const problems: string[] = [];
+		for (const [i, leg] of REQUIRED_LEGS.entries()) {
+			const r = probeGate(`run ${leg}`);
+			const codes = summaryCodes(r.out);
+			if (r.status === 0) problems.push(`${leg}: 该腿判红却 gate exit 0（失败被吞掉）`);
+			if (!r.out.includes("GATE: HAS RED")) problems.push(`${leg}: 未打印 GATE: HAS RED`);
+			if (codes[leg] !== undefined && codes[leg] === "0")
+				problems.push(`${leg}: 汇总表记 0（腿自身已失败 ⇒ || true 家族把退出码吃掉了）`);
+			if (codes[leg] === undefined) problems.push(`${leg}: 汇总表缺少该腿的退出码行`);
+			// 首错即停：该腿之后一条都不许派发（`|| true` 会让后续腿照跑）。
+			const expected = REQUIRED_LEGS.slice(0, i + 1).map((l) => `run ${l}`);
+			if (r.dispatched.join(",") !== expected.join(","))
+				problems.push(
+					`${leg}: 首错即停失效（实际派发 ${JSON.stringify(r.dispatched)}，期望 ${JSON.stringify(expected)}）`
+				);
+		}
+		expect(problems, `腿失败传播缺陷：\n${problems.join("\n")}`).toEqual([]);
 	});
 
 	it("每条腿在 package.json 里都有对应脚本（悬空腿名 ⇒ 门禁跑到即报错）", () => {
