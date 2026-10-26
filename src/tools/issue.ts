@@ -35,7 +35,7 @@ export function registerIssueTool(api: ExtensionAPI): void {
 		name: "onedev_issue",
 		label: "OneDev Issue",
 		description:
-			'onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 "all" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:["all"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填。',
+			'onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 "all" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:["all"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填；⑦ fields 自定义字段读写：create/update 写入（写后回读校验），非法值/不存在的字段 ⇒ VALIDATION 信封点名字段并列可选值。',
 		promptSnippet: "OneDev issue lifecycle & sub-issues tree management",
 		parameters: Type.Object({
 			action: StringEnum(["get", "create", "update", "close", "reopen", "list", "template"], {
@@ -119,7 +119,7 @@ export function registerIssueTool(api: ExtensionAPI): void {
 			fields: Type.Optional(
 				Type.Record(Type.String(), Type.Unknown(), {
 					description:
-						'close/reopen: 状态流转的字段写入（工作流 promptFields 强约束靠它过关）。形如 {"Resolution":"Fixed"}；批量 close 时同一份字段应用到每个 ref',
+						'create/update/close/reopen: 自定义字段写入（键 = 字段 display name）。多值字段用数组，如 {"Tags":["wayfinder:map"]}。create 走 POST /issues 的 fields 键（服务端先校验再建单，非法则不建票）；update 走 POST /issues/{id}/fields（整体替换该字段值，写后回读校验，不碰 title/description）；close/reopen 时是状态流转的 promptFields。非法值/不存在的字段 ⇒ VALIDATION 信封点名字段并列可选值；空对象 / null / 非标量值在发请求前就报错',
 				})
 			),
 			closeMap: Type.Optional(
@@ -189,6 +189,8 @@ export function registerIssueTool(api: ExtensionAPI): void {
 							title: params.title,
 							description: params.description,
 							confidential: params.confidential,
+							// pi-onedev#61：自定义字段透传 POST /issues 的 fields 键。
+							fields: params.fields,
 							parentRef: params.parentRef,
 							subIssues: params.subIssues,
 							templateKind: params.templateKind,
@@ -255,6 +257,8 @@ export function registerIssueTool(api: ExtensionAPI): void {
 								descriptionEdits: params.descriptionEdits as DescriptionEdit[] | undefined,
 								// pi-onedev#66：密级写（写后回读校验）。
 								confidential: params.confidential,
+								// pi-onedev#61：字段走独立端点（整体替换 + 写后回读）。
+								fields: params.fields,
 							},
 							params.project
 						);
