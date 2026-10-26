@@ -62,8 +62,9 @@ export function createReport() {
 	};
 }
 
-/** wayfinder 地图的身份标记（`#93`：OneDev 无 IssueLabel，身份 = 标题前缀）。 */
-const MAP_TITLE_TOKEN = "[wayfinder:map]";
+/** 地图身份字段/成员（pi-onedev#155：`Type` 是唯一承载，标题不参与；旧标签字段已退役）。 */
+const MAP_TYPE_FIELD = "Type";
+const MAP_TYPE_MEMBER = "map";
 
 /**
  * 跑一条轴：`fn` 收到本轴的 `record(ok, detail)`。任何异常都落成**该轴的 FAIL**，
@@ -102,20 +103,23 @@ export async function deriveLinkSubject(dist, cli, project, linkName, why) {
 }
 
 /**
- * 地图主体推导：项目内标题含 `[wayfinder:map]` 的非终态票里，**子票最多**的那张
+ * 地图主体推导：项目内 `"Type" is "map"` 的非终态票里，**子票最多**的那张
  * （子票数由 `get` 的 `sub_issues_summary.total` 给出，与 `get_sub_issues` 是两条独立代码路径）。
+ *
+ * pi-onedev#155：判据是**字段**（`Type` 的成员 `map`），不是标题前缀——旧实现按
+ * `[wayfinder:map]` 标题找地图，在真地图项目上直接 `REFUSED[NO_MAP]`（真地图标题里没有那个标记）。
  */
 export async function pickMap(dist, cli, project, stateConfig) {
 	const qv = dist.qv;
 	const maps = await dist.listIssuesDetailed(cli, {
 		project,
 		state: stateConfig.reopenState,
-		query: `"Title" contains ${qv(MAP_TITLE_TOKEN)}`,
+		query: `${qv(MAP_TYPE_FIELD)} is ${qv(MAP_TYPE_MEMBER)}`,
 		limit: 100,
 	});
 	if (maps.returned === 0)
 		throw new Error(
-			`项目 ${project} 里没有标题含 ${MAP_TITLE_TOKEN} 的 ${stateConfig.reopenState} 工单：本 smoke 的主体（地图）无从确定`
+			`项目 ${project} 里没有 ${MAP_TYPE_FIELD} 含 ${MAP_TYPE_MEMBER} 的 ${stateConfig.reopenState} 工单：本 smoke 的主体（地图）无从确定`
 		);
 	let best = null;
 	for (const row of maps.issues) {

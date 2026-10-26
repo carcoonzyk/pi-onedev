@@ -4,14 +4,15 @@
  * ---------------------------------------------------------------------------
  * 这条守卫要防的病史
  * ---------------------------------------------------------------------------
- * `fields` 的说明曾写「**自定义**字段写入」，示例只给 `{"Tags":[...]}` ⇒ 调用方（人和
+ * `fields` 的说明曾写「**自定义**字段写入」，示例只给一个多值枚举字段 ⇒ 调用方（人和
  * agent）推断 `Type` / `Priority` 这类系统自带字段不能写。而一手事实是它们**全部**是
- * `GlobalIssueSetting.fieldSpecs`，和 `Tags` 走同一条 `POST /issues/{id}/fields`。
+ * `GlobalIssueSetting.fieldSpecs`，走同一条 `POST /issues/{id}/fields`。
  * 能力在，路标错。
  *
  * 修法的判据不是「文案里写了 Type 就行」（那只是又一次手写清单），而是：
- *   - 常量 `KNOWN_ISSUE_FIELDS` 与本实例字段池快照的 name 集合**精确相等**；
- *   - 工具文案**由该常量渲染**（把清单换成只含 `Tags`，文案里的 `Type` 必须一起消失）；
+ *   - 常量 `KNOWN_ISSUE_FIELDS` 与本实例字段池快照的 name 集合**精确相等**
+ *     （例外：快照里仍在、但已退役的字段——见 `RETIRED_IN_SNAPSHOT`，自带哨兵）；
+ *   - 工具文案**由该常量渲染**（把清单换成只含 `Priority`，文案里的 `Type` 必须一起消失）；
  *   - `create` / `update` / `close|reopen` 三段路标**各自独立**（端点与语义不同，
  *     不许共用一段话糊过去）。
  *
@@ -19,7 +20,7 @@
  *   - **结构性相等而非文本包含**：主判据是集合相等（两个方向都查：漏登记 / 多登记）。
  *   - **负控可判别（C2）**：从字段池里摘掉 `Priority` ⇒ 差异必须**点名 Priority** 且
  *     只点名它；给常量注入一个实例上不存在的字段名同理。
- *   - **注入渲染轴**：`fieldsParamDescription(["Tags"])` 必须**不含**其余四个字段名
+ *   - **注入渲染轴**：`fieldsParamDescription(["Priority"])` 必须**不含**其余字段名
  *     ——这是「文案不是第二份真相源」的可测形态（改常量 ⇒ 文案跟着变）。
  *   - **无位置哨兵**：扫描域是本实例字段池快照的整份 JSON 字段表，逐项比对。
  */
@@ -50,7 +51,16 @@ const snapshot = JSON.parse(
 	readFileSync(new URL(`../../${SNAPSHOT_REL}`, import.meta.url), "utf8")
 ) as { fields?: Record<string, unknown> };
 /** 字段池的 name 集合（域由数据定义：快照里有几个字段就比几个）。 */
-const POOL_NAMES = Object.keys(snapshot.fields ?? {});
+/**
+ * 快照是在 pi-onedev#155 之前抓的：旧的复合标签字段仍在实例字段池里，但**本仓已退役**它
+ * （`KNOWN_ISSUE_FIELDS` 不再包含它，且 `src/` 零引用由 `tags-retirement` 守卫钉死）。
+ * 故这里把它从对比域里显式豁免——但**声明自带哨兵**（`A0`）：它在快照里必须恰好还在，
+ * 一旦快照重新抓取、字段真从实例消失，`A0` 会红，强制把这条豁免删掉。
+ */
+const RETIRED_IN_SNAPSHOT = ["Tags"];
+const POOL_NAMES = Object.keys(snapshot.fields ?? {}).filter(
+	(name) => !RETIRED_IN_SNAPSHOT.includes(name)
+);
 
 /** 抓取真实注册面里的 `fields` 参数说明（真调 registerTool，不读源码文本）。 */
 interface CapturedTool {
@@ -71,6 +81,13 @@ function captureIssueTool(): CapturedTool {
 }
 
 describe("guard: 工单字段清单的单一来源（pi-onedev#151）", () => {
+	it("A0. 退役豁免哨兵：快照池里恰好仍有这一个已退役字段（重抓后必须删豁免）", () => {
+		const stillThere = Object.keys(snapshot.fields ?? {}).filter((n) =>
+			RETIRED_IN_SNAPSHOT.includes(n)
+		);
+		expect(stillThere).toEqual(RETIRED_IN_SNAPSHOT);
+	});
+
 	it("A. KNOWN_ISSUE_FIELDS 的 name 集合 == 本实例字段池快照的 name 集合（精确相等）", () => {
 		// 防空集恒真：快照与常量都必须非空，否则下面的相等断言会退化成 [] == []。
 		expect(POOL_NAMES.length).toBeGreaterThan(0);
@@ -109,21 +126,21 @@ describe("guard: 工单字段清单的单一来源（pi-onedev#151）", () => {
 		expect(String(tool.description)).not.toContain("自定义字段");
 	});
 
-	it("E. 注入渲染轴：常量只含 Tags 时，说明里的 Type/Priority/Build/Assignees 必须消失", () => {
-		const onlyTags = ["Tags"];
-		const desc = fieldsParamDescription(onlyTags);
-		expect(desc).toContain("Tags");
-		for (const gone of ["Type", "Priority", "Build", "Assignees"]) {
+	it("E. 注入渲染轴：常量只含 Priority 时，说明里的 Type/Build/Assignees 必须消失", () => {
+		const onlyPriority = ["Priority"];
+		const desc = fieldsParamDescription(onlyPriority);
+		expect(desc).toContain("Priority");
+		for (const gone of ["Type", "Build", "Assignees"]) {
 			expect(desc).not.toContain(gone);
 		}
-		// 示例同样由清单渲染：只含 Tags 时不会冒出单值示例里的 Type/Priority。
-		const updateOnlyTags = fieldsUpdateDescription(onlyTags);
-		expect(updateOnlyTags).not.toContain("Type");
-		expect(updateOnlyTags).not.toContain("Priority");
-		// 反向：默认清单（= 实例字段池）下示例里必须有单值 Type/Priority 与多值 Tags 两条。
+		// 示例同样由清单渲染：只含 Priority 时不会冒出多值示例里的 Type。
+		const updateOnlyPriority = fieldsUpdateDescription(onlyPriority);
+		expect(updateOnlyPriority).not.toContain("Type");
+		expect(updateOnlyPriority).toContain('{"Priority":"Major"}');
+		// 反向：默认清单（= 实例字段池里的受支持部分）下示例里必须有多值 Type 那条。
 		const updateDefault = fieldsUpdateDescription();
-		expect(updateDefault).toContain('{"Type":"Bug","Priority":"Major"}');
-		expect(updateDefault).toContain('{"Tags":["wayfinder:map","wayfinder:task"]}');
+		expect(updateDefault).toContain('{"Priority":"Major"}');
+		expect(updateDefault).toContain('{"Type":["Bug","wayfinder"]}');
 	});
 
 	it("F. 三段路标不同源：update / create / close|reopen 各自点名自己的端点且互不相等", () => {

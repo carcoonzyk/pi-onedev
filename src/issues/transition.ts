@@ -2,7 +2,7 @@
  * Issue **状态流转** 面：`transitionIssue` / `closeIssue`（批量聚合）/ `reopenIssue`（pi-onedev#45 从 `src/issues.ts` 拆出）。
  *
  * REST：POST /issues/{id}/state-transitions {state,fields,comment}；
- * Map Guard（wayfinder:map 防误关）在 ./closeIssue 内接线，实现在 ../map-guard.ts。
+ * Map Guard（地图判据：`Type` 含 `map`；防误关）在 ./closeIssue 内接线，实现在 ../map-guard.ts。
  */
 
 import { type OneDevClient, OneDevError } from "../client.js";

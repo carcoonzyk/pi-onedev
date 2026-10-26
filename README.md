@@ -49,7 +49,7 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 
 | 工具 | Tier | 用途 |
 | --- | --- | --- |
-| `onedev_issue` | 1 | `get`（`method` 选读法：get / get_comments / get_sub_issues / get_parent / get_fields；`include`/`exclude` 裁剪字段族）· `create`（`parentRef` 直挂父票、`subIssues` 批量派生、`templateKind` 模板回填、`fields` 工单字段）· `update`（`descriptionMode` ＋ `descriptionEdits` 锚点外科编辑 ＋ `fields` 工单字段（Type/Priority/Build/Assignees/Tags，写后回读校验））· `close`（单个 `ref` 或批量 `refs[]`，内置 Map Guard）· `reopen` · `list` · `template` |
+| `onedev_issue` | 1 | `get`（`method` 选读法：get / get_comments / get_sub_issues / get_parent / get_fields；`include`/`exclude` 裁剪字段族）· `create`（`parentRef` 直挂父票、`subIssues` 批量派生、`templateKind` 模板回填、`fields` 工单字段）· `update`（`descriptionMode` ＋ `descriptionEdits` 锚点外科编辑 ＋ `fields` 工单字段（Type/Priority/Build/Assignees，写后回读校验））· `close`（单个 `ref` 或批量 `refs[]`，内置 Map Guard）· `reopen` · `list` · `template` |
 | `onedev_comment` | 1 | `add` / `list`（窗口化：`limit` / `offset` / `order`） |
 | `onedev_ready` | 1 | 非终态＋未指派＋叶子＋无阻塞 frontier；阻塞轴恒开且下推（默认 link 名 `Blocked By`，`blockingLinkNames` 可覆盖），`mapRef` 锚定到某张地图；**全部判据（含阻塞）下推为单条 query（恒 1 请求、零 per-issue 跟单）**，另支持 `titlePrefix` / `query` / `closedStates` 服务端过滤 |
 | `onedev_act` | 2 | 运维聚合：`claim` · `link`（add / list / remove）· `pulls` · `builds` · `iterations`（含排期与工时同源）· `projects` · `search` · `context`（whoami / health / config）· `attachment`（二进制证据上传）· `audit`（变更时间线）· `worklog`（工时）· `schema`（契约自省） |

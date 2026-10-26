@@ -27,7 +27,7 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 - **`not` 必须带括号**：`not (has any "Sub Issues")` ✅ ／ `not has any "Sub Issues"` ❌ 406。括号是语法，不是风格。
 - **`has any` 不加引号**：`has any "Sub Issues"` ✅ ／ `"has any" "Sub Issues"` ❌ 406。引号只包 **link 名字**这个操作数，不包算子。
 - **无 link spec 枚举端点**（`/~api/link-specs` → 404）：DSL 只吃 link 的**名字**，数字 spec `id` 只用于**写边**（`specId: 3`）。`pi-onedev#72` 起 ready 的阻塞轴也只吃名字（`blockingLinkNames`，默认 `Blocked By`）——id 与名字的对应关系仍必须记在本文件里（写边用 id、查询用名字；改任一端都即断）。
-- **issue 没有 label 实体**：OneDev 无 `IssueLabel`（`LabelSpec` 只服务 Project / Build / Pack / PullRequest；#23 / #28 裁定）⇒ **不能**给工单打 `wayfinder:map` 之类的标签。打标走工单的**多值 `ChoiceField`**（值是 Hex 色值），且字段需先在实例级 provision（#85 / #89）。wayfinder 的类型语义因此承载在**标题前缀**上（见 Wayfinding operations），`onedev_ready` 也是按**标题**排除地图根单。
+- **issue 没有 label 实体**：OneDev 无 `IssueLabel`（`LabelSpec` 只服务 Project / Build / Pack / PullRequest；#23 / #28 裁定）。wayfinder 的角色/地图语义**只**承载在多值 `ChoiceField` 的 `Type` 里（成员：`wayfinder` + `map` / `research` / `prototype` / `grilling` / `task`），**标题不参与任何判定**（pi-onedev#153 / #155）；`onedev_ready` 的地图排除也是字段谓词 `not ("Type" is "map")`。
 - **`descriptionMode:"append"` 已可达（#92 已落地）**：`onedev_issue({action:"update"})` 现支持 `descriptionMode:"replace"`(默认) | `"append"`；`append` 是**读改写**（先 GET 当前正文再追加，非原子，并发编辑可能丢失），不是整段替换。前置校验在**任何 REST 调用之前**触发（正文逐字不变）：`append` 不带 `description` ⇒ VALIDATION；`description` 与 `descriptionEdits` 同传 ⇒ VALIDATION（互斥）。
 
 - **正文局部改要锚点编辑，不要整篇重发（#42 已落地）**：`onedev_issue({action:"update", descriptionEdits:[{oldText,newText}]})`。三条硬约束：① 每个 `oldText` 必须**恰好命中一次**（0 次 / ≥2 次 ⇒ VALIDATION，回报**命中次数 + 最近锚点候选 / 命中行号**，且**零写入**）；② 所有 edits 对**同一份原始正文**匹配（非增量）⇒ 命中区间重叠会被拒；③ 原子：**一次 GET → 全或无 splice → 一次 POST**。与 `description` / `descriptionMode` **互斥**（同传 ⇒ VALIDATION 且零 REST）。
@@ -74,10 +74,10 @@ await onedev_act({action:"claim", ref:"infra#10"})
 // 代他人指派
 await onedev_act({action:"claim", ref:"infra#11", user:"alice"})
 // 建地图，再建一张直挂它的子票（parentRef 自动建 spec 1）
-const m = await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map: <destination>"});
+const m = await onedev_issue({action:"create", project:"infra", title:"Map: <destination>", fields:{Type:["wayfinder","map"]}});
 await onedev_issue({action:"create", project:"infra", title:"[wayfinder:task] Ticket A", parentRef:`infra#${m.number}`});
 // 一次调用批量派生 N 张子票（= N 张工单 + N 条 spec 1 边）
-await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map 2", subIssues:[{title:"A"},{title:"B"}]});
+await onedev_issue({action:"create", project:"infra", title:"Map 2", fields:{Type:["wayfinder","map"]}, subIssues:[{title:"A"},{title:"B"}]});
 ```
 
 ### Blocks vs Related — guidance
@@ -103,7 +103,7 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
   - 父/子通道是 **DSL 下推**：子票 `any "Parent Issue" matching (…)`、父票 `any "Sub Issues" matching (…)` —— 一次请求取整层（含 state/title/number），不是逐票 `GET /links`。
 - `create`: `project` + `title`，可选 `description`、`parentRef`（直挂父单，自动建 spec 1 边）、`subIssues:[{title,description}]`（批量派生并挂载）、`confidential`（#66 密级；建票后立刻走已验证的置密端点并回读，非布尔 ⇒ 一张票都不建）、`templateKind`+`templateVars`（#81 模板回填：不传 `description` 时由内置骨架渲染正文；与 `description` 互斥，`templateVars` 无 `templateKind` 也报错，两者都在**建单之前**判、零工单零请求）、`fields`（#61 工单字段写入，见下节）
 - `update`: `ref` + `title` / `description` / `descriptionEdits` / `confidential` / `fields`（任一即可），可选 `descriptionMode:"replace"`(默认，整段覆盖) | `"append"`（先读当前正文再追加，用空行分隔；GET-modify-write，**非原子**）。不传 `descriptionMode` 时行为与旧版完全一致；`append` 不带 `description`、或 `description` 与 `descriptionEdits` 同传 ⇒ VALIDATION（均在任何 REST 调用之前报错）。`descriptionEdits:[{oldText,newText}]` 是锚点外科编辑：每个 `oldText` 必须恰好命中一次（否则 VALIDATION + 命中次数 + 锚点候选，**零写入**），所有 edits 对同一份原始正文匹配（重叠即拒），原子一次 GET → 一次 POST，返回 `descriptionDeltas`（每条锚点/行号/长度变化）；与 `description`、`descriptionMode` 均互斥。`confidential` 走 `POST /issues/{id}/confidential`（实体体即布尔值），**写后回读**校验：回读不匹配 ⇒ `UPSTREAM`，绝不假报成功。`fields` 走 **`POST /issues/{id}/fields`**（**整体替换**，不碰 title/description），写后回读逐字段校验，`updated` 里出现 `"fields"` 并带回回读值
-- `close`: `ref` 或 `refs:[...]`（批量、部分失败不中断 → `{total,succeeded,failed,results}`，成功项=op brief、失败项=`{ref,code,message}`）+ 可选 `comment` + 可选 `fields`（状态流转字段写入：工作流 **promptFields** 强约束靠它过关；批量时同一份字段应用到每个 ref，形状在发请求前校验）；内置 **Map Guard**：命中 `wayfinder:map` 标题的根单不会被连带关闭（真要关须显式 `closeMap:true`）
+- `close`: `ref` 或 `refs:[...]`（批量、部分失败不中断 → `{total,succeeded,failed,results}`，成功项=op brief、失败项=`{ref,code,message}`）+ 可选 `comment` + 可选 `fields`（状态流转字段写入：工作流 **promptFields** 强约束靠它过关；批量时同一份字段应用到每个 ref，形状在发请求前校验）；内置 **Map Guard**：父单 `Type` 含 `map` 的根单不会被连带关闭（真要关须显式 `closeMap:true`）
 - `reopen`: `ref`（单个）+ 可选 `comment` + 可选 `fields`（同 `close`）
 - `list`: `project` / `state` / `query`（原始 DSL）/ `limit`（默认 50）/ `offset`（单页窗口；给了 offset 即绕过自动翻页）
   - 返回形状：`{returned, truncated, nextOffset, issues, hint?}`（pi-onedev#112）。**旧的 `total` 已删**——它的值只是返回条数，却在冒充「一共有几条」；真总数拿不到就**省略**，绝不塞返回条数。
@@ -114,9 +114,9 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
 
 **promptFields 缺字段（#69）**：若实例给流转配了 `promptFields`（如强制 `Resolution`），不带 `fields` 会被服务端拒绝。拒绝文案命中必填语义时，错误信封升格为 `code:"STATE_TRANSITION"` 并在 **message + hint** 里点名缺的字段（服务端未给字段名时明说"未给出字段名"，不臆造），照提示在 `fields` 里补齐即可过关。
 
-**工单字段（#61 / #151）**：`Type / Priority / Build / Assignees / Tags` 全是 `GlobalIssueSetting.fieldSpecs`（Issue 实体本身没有 type/priority 属性），所以它们和 `Tags` 走**同一条**写通道 —— 不存在「只能写自定义字段」的限制；字段清单的唯一来源是 `src/issues/known-fields.ts` 的 `KNOWN_ISSUE_FIELDS`，工具文案由它渲染。
+**工单字段（#61 / #151 / #155）**：`Type / Priority / Build / Assignees` 全是 `GlobalIssueSetting.fieldSpecs`（Issue 实体本身没有 type/priority 属性）——不存在「只能写自定义字段」的限制，也不存在「只能写标签字段」的限制；字段清单的唯一来源是 `src/issues/known-fields.ts` 的 `KNOWN_ISSUE_FIELDS`，工具文案由它渲染。（`pi-onedev#155` 把旧的 `wayfinder:*` 复合枚举字段整套退役，角色语义 100% 在 `Type`。）
 
-三个 action 的 `fields` 语义**各不相同**，别混：`create` 进 `POST /issues` 的 `fields` 键（服务端**先校验再建单** ⇒ 非法值不会留下半张票）；`update` 走 `POST /issues/{id}/fields`（**整体替换**该字段值，不是 PATCH，也不混进 title/description 通道）；`close`/`reopen` 的 `fields` 是状态流转的 **promptFields**（工作流必填字段，随 `state-transitions` 发送、只对本次流转生效）。形状：`{ "<display name>": <标量或 string[]> }`，多值字段用数组（如 `{"Tags":["wayfinder:map","wayfinder:task"]}`、单值如 `{"Type":"Bug","Priority":"Major"}`）；键是字段 **display name**，不是 id。
+三个 action 的 `fields` 语义**各不相同**，别混：`create` 进 `POST /issues` 的 `fields` 键（服务端**先校验再建单** ⇒ 非法值不会留下半张票）；`update` 走 `POST /issues/{id}/fields`（**整体替换**该字段值，不是 PATCH，也不混进 title/description 通道）；`close`/`reopen` 的 `fields` 是状态流转的 **promptFields**（工作流必填字段，随 `state-transitions` 发送、只对本次流转生效）。形状：`{ "<display name>": <标量或 string[]> }`，多值字段用数组（如 `{"Type":["Bug","wayfinder"]}`、单值如 `{"Priority":"Major"}`）；键是字段 **display name**，不是 id。
 
 - **写后回读**：两条路径都回读 `GET /issues/{id}/fields` 逐字段比较（集合相等，故服务端把标量收成数组不算失败）；`update` 回读不一致 ⇒ `VALIDATION` **响亮失败**（服务端 `200` ≠ 值已落地），`create` 因票已建出只给 `fieldsWarning`。
 - **拒绝信封**：三种实测形态都归成 `code:"VALIDATION"` 并**点名字段 + 列可选值**（可选值来自 `onedev_act({action:"schema", schemaAction:"fields"})` 同源自省）：`Invalid choice values: [x]`（400，原文**不含字段名**）→ 插件自己认领；`Invalid fields: X (value must not be empty…)`（400）→ 点名 `X`；`Undefined field: X`（**406**，按状态码会被误映射成 `STATE_TRANSITION`，故信封显式盖 `VALIDATION`）。
@@ -130,7 +130,7 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
 
 ### `onedev_ready` — 就绪前沿
 
-`onedev_ready({project:"infra"})` — 非终态（`closedStates`）+ 未指派 + 无开放**入边**阻塞（方向性 incoming-only：target 侧且 source 仍开放才阻断；自己作为 source 阻塞别人不影响自身就绪）；按标题排除 `wayfinder:map` 根单、按 spec 1 子边排除有子单的父单，仅返可认领叶子。可选 `titlePrefix`（`"Title" contains`）、原始 `query` 透传（and 追加在末位）、逐次 `closedStates` 覆盖。阻塞轴默认按 link 名 `Blocked By`（`#97` 给 Blocks 补的 opposite 名）——不需要传任何参数，也**不能**关闭。
+`onedev_ready({project:"infra"})` — 非终态（`closedStates`）+ 未指派 + 无开放**入边**阻塞（方向性 incoming-only：target 侧且 source 仍开放才阻断；自己作为 source 阻塞别人不影响自身就绪）；按 `not ("Type" is "map")` 排除地图根单、按 spec 1 子边排除有子单的父单，仅返可认领叶子。可选 `titlePrefix`（`"Title" contains`）、原始 `query` 透传（and 追加在末位）、逐次 `closedStates` 覆盖。阻塞轴默认按 link 名 `Blocked By`（`#97` 给 Blocks 补的 opposite 名）——不需要传任何参数，也**不能**关闭。
 
 **`mapRef` — 图归属锚点（#96）**：`onedev_ready({mapRef:"infra#84"})` 把前沿锚定到某张地图，只返该地图的 Sub Issues 子单。`mapRef` 走**既有 ref 文法**（`#84` / `infra#84` / `84`）——带项目前缀时 `project` 可省（项目取该前缀），裸 `#84`/`84` 仍需配 `project`；两者都给且**不一致 ⇒ fail-fast 不发请求**。省略 `mapRef` 即纯项目扫描。
 
@@ -161,10 +161,10 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
 
 ## Wayfinding operations
 
-Used by `/wayfinder`. The **map** is an issue whose title carries `[wayfinder:map]`; **tickets** are its child issues via `specId 1` (Sub Issues) and carry `[wayfinder:<type>]` in the title (`research` / `prototype` / `grilling` / `task`). 类型写在**标题**里而不是 label 上，因为 OneDev 无 IssueLabel 实体（见 Hard facts）——`onedev_ready` 也正是按标题识别地图根单。
+Used by `/wayfinder`. The **map** is an issue whose `Type` contains `map`（多值 ChoiceField 的成员判定；标题不参与）; **tickets** are its child issues via `specId 1` (Sub Issues) and carry `wayfinder` + a role (`research` / `prototype` / `grilling` / `task`) in `Type`. 角色写在**字段**里而不是 label 上，因为 OneDev 无 IssueLabel 实体（见 Hard facts）——`onedev_ready` 也正是按 `not ("Type" is "map")` 识别并排除地图根单。
 
-- **Map**: `onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map: <destination>"})`
-- **Child ticket**: `onedev_issue({action:"create", project:"infra", title:"[wayfinder:task] <question>", parentRef:mapRef})` — `parentRef` 直接建 spec 1 边；迁移一张**已有**子票时必须先断旧边再挂新边（spec 1 是 1:N，先挂会 400）
+- **Map**: `onedev_issue({action:"create", project:"infra", title:"Map: <destination>", fields:{Type:["wayfinder","map"]}})`
+- **Child ticket**: `onedev_issue({action:"create", project:"infra", title:"<question>", fields:{Type:["wayfinder","task"]}, parentRef:mapRef})` — `parentRef` 直接建 spec 1 边；迁移一张**已有**子票时必须先断旧边再挂新边（spec 1 是 1:N，先挂会 400）
 - **Blocking**: `onedev_act({action:"link", linkAction:"add", source:blockerRef, target:blockedRef, specId:3})` — wayfinder Blocks N:N（方向性 **incoming-only**：blocker 恒置 `source`，blocked 恒置 `target`）。只有入边且 source 仍开放才阻断；`onedev_ready` **默认**按 link 名 `Blocked By` 过滤（恒开，无需传参）
 - **Frontier query**: `onedev_ready({mapRef:"infra#84"})` — 该地图下无阻塞、未指派、无子单的开放子工单（叶子）。`mapRef` 走既有 ref 文法，`project` 可省；不给 `mapRef` 即整项目扫描
 - **Claim**: `onedev_act({action:"claim", ref:"infra#N"})` — 开工**前**认领，别双开
@@ -173,13 +173,13 @@ Used by `/wayfinder`. The **map** is an issue whose title carries `[wayfinder:ma
 
 ## Setup / verification
 
-**实例 bootstrap 走 Admin UI，不写脚本**：[instance-bootstrap.md](instance-bootstrap.md) —— `Tags` 多值 ChoiceField（`#89`）+ `Blocks` 的 `Asymmetric` / `Blocked By`（`#97`）逐步清单，附只读校验器 `node scripts/verify-instance-bootstrap.mjs <snap.json>`（`BOOTSTRAP: PASS (14/14)`）与真实回读片段。
+**实例 bootstrap 走 Admin UI，不写脚本**：[instance-bootstrap.md](instance-bootstrap.md) —— `Blocks` 的 `Asymmetric` / `Blocked By`（`#97`）逐步清单，附只读校验器 `node scripts/verify-instance-bootstrap.mjs <snap.json>`（`BOOTSTRAP: PASS (3/3)`）与真实回读片段。（自定义字段侧已随 `pi-onedev#155` 退役，本文不再包含字段 provision。）
 
 为什么没有 provision 脚本：`POST /~api/settings/issue` **无条件**置 `reconciled=false`，复原通道只有 UI（`#85` 实测）⇒ 走 REST 的脚本反而多一步人工。
 
 ⚠️ `scripts/setup-blocks.mjs` 是 `#97` 之前的遗留物（REST 404 → DB 直写 `o_linkspec`，且 `o_opposite=NULL` 即对称 Blocks）——**不要跑**，跑它等于把 `Blocked By` 打回去、方向被 DSL 抹平。
 
-Verify（只读，三条 GET，见清单 §4）：`get-valid-issue-links` 恰好 5 项（含 `Blocked By`）；`get-valid-issue-fields` 含 `Tags`；`/~api/settings/issue` 的 `reconciled` 仍为 `true`。
+Verify（只读，两条 GET，见清单 §3）：`get-valid-issue-links` 恰好 5 项（含 `Blocked By`）；`/~api/settings/issue` 的 `reconciled` 仍为 `true`。
 
 ## Handling multiple specs
 
@@ -205,7 +205,7 @@ Stock OneDev ships `spec 1 = Sub Issues` (parent→child) and `spec 2 = Related`
 
 ### Gitea wayfinding (archived)
 
-- **Map**: single issue labelled `wayfinder:map` holding Notes/Decisions/Fog. `gh issue create --label wayfinder:map`.
+- **Map**: single issue labelled `wayfinder:map` holding Notes/Decisions/Fog（Gitea 时代的 label；OneDev 侧地图身份已改为 `Type` 含 `map`）。`gh issue create --label wayfinder:map`.
 - **Child**: sub-issue via `gh api` sub-issues endpoint; fallback: task list in map body + `Part of #<map>` in child body. Labels `wayfinder:<type>` (`research`/`prototype`/`grilling`/`task`); claimed ticket gets assignee.
 - **Blocking**: native **issue dependencies** — `gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>` where `blocker-db-id` is `gh api repos/<owner>/<repo>/issues/<n> --jq .id` (not `#number`/`node_id`). Live gate: `issue_dependencies_summary.blocked_by` (open blockers only). Fallback: `Blocked by: #<n>` line at child top. Unblocked when all blockers closed.
 - **Frontier**: list map's open children (`gh issue list --state open` scoped to sub-issues/task list), drop any with `blocked_by>0` or open `Blocked by` line or assignee; first in map order wins.

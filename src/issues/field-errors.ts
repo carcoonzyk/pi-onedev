@@ -11,7 +11,7 @@
  *  1. 值不在枚举池：`400` + JSON 字符串体 `"Invalid choice values: [xxx]"`
  *     —— **不含字段名**，所以插件必须自己认领（见 {@link culpritFields}）
  *  2. 值空了但 `allowEmpty=false`：`400` + 明文
- *     `Invalid fields: Tags (value must not be empty, and should take one or more of: a, b, c)`
+ *     `Invalid fields: <字段名> (value must not be empty, and should take one or more of: a, b, c)`
  *     —— 含字段名**和**枚举池（服务端自己就把可选值给了）
  *  3. 字段不存在：`406` + 明文 `Undefined field: NoSuchField`
  *
@@ -45,7 +45,7 @@ function messageOf(err: unknown): string {
 
 /** `Undefined field: NoSuchField`（406）。 */
 const UNDEFINED_FIELD_RE = /Undefined field:\s*([^,;()]+)/i;
-/** `Invalid fields: Tags (value must not be empty, …)`（400，可含多个字段名）。 */
+/** `Invalid fields: <字段名> (value must not be empty, …)`（400，可含多个字段名）。 */
 const INVALID_FIELDS_RE = /Invalid fields?:\s*([^(]+)/i;
 /** `Invalid choice values: [a, b]`（400，**不含字段名**）。 */
 const INVALID_VALUES_RE = /Invalid choice values?:\s*\[?([^\]]*)\]?/i;

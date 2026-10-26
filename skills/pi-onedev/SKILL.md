@@ -12,7 +12,7 @@ OneDev 施工闭环与工程记忆中枢。支持工单全生命周期、子母�
 | 想要 | 优先使用 |
 |---|---|
 | 查看/创建/更新/关闭工单（含子母工单直挂与树状回读） | `onedev_issue`（Tier-1 核心） |
-| 改工单字段（`Type` / `Priority` / `Build` / `Assignees` / `Tags`，与实例字段池同名） | `onedev_issue{action:"update", fields:{…}}`（create 随建单写入；close/reopen 的 `fields` 是工作流 promptFields，语义不同） |
+| 改工单字段（`Type` / `Priority` / `Build` / `Assignees`，与实例字段池同名） | `onedev_issue{action:"update", fields:{…}}`（create 随建单写入；close/reopen 的 `fields` 是工作流 promptFields，语义不同） |
 | 重大架构决策（ADR）、排障反转铁证、门禁测试留痕 | `onedev_comment`（Tier-1 记忆） |
 | 扫描 Wayfinder 就绪前沿（无阻塞可认领叶子工单） | `onedev_ready`（Tier-1 探针） |
 | 认领 / 连线 / PR / CI日志 / 迭代 / 项目查询 | `onedev_act{action}`（Tier-2 聚合） |
@@ -30,4 +30,4 @@ OneDev 施工闭环与工程记忆中枢。支持工单全生命周期、子母�
 - `references/protocols.md` — 《OneDev 施工闭环宪法》全文、留痕与独立审阅标准
 - `references/issue-tree.md` — 子母工单（Spec 1）与 Blocks（Spec 3）DAG 拓扑建模指南
 - `references/codemode-recipes.md` — Codemode 沙箱批量拆单与流转的代码配方
-- `../../docs/agents/instance-bootstrap.md` — **新实例 bootstrap**：`Tags` 多值 ChoiceField + `Blocks` 的 `Blocked By` 人工清单（走 Admin UI，不写 REST）+ 只读校验器 `node scripts/verify-instance-bootstrap.mjs <snap.json>`
+- `../../docs/agents/instance-bootstrap.md` — **新实例 bootstrap**：`Blocks` 的 `Blocked By` 人工清单（走 Admin UI，不写 REST）+ 只读校验器 `node scripts/verify-instance-bootstrap.mjs <snap.json>`

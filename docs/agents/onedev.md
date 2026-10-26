@@ -88,7 +88,7 @@
   （对称）。没有 stock "Blocks(3)"；`specId>2` 为实例自定义 spec，真实 id/方向以
   [issue-tracker.md](./issue-tracker.md) 为准，相关失败信息会自动附此提示。
 - **Blocks 方向性约定**：实例配置的 Blocks（如 spec 3）在 `onedev_ready` 过滤中为**方向性入边阻断 (directional incoming-only)**，建图严格遵循「blocker 恒置 source，blocked 恒置 target」；仅当当前 issue 作为 target 且 source 邻居未关闭时才阻塞，source 侧开放邻居不阻断自身。
-- **Frontier 叶子工单保证**：`onedev_ready` 自动排除地图根工单——判据是**字段**，两条子句都下推给服务端（`not ("Type" is "map")` ＋ 迁移期兑底 `not ("Tags" is "wayfinder:map")`，见下节 Map Guard）——以及拥有 spec 1 Sub Issues 子边的主工单，确保 frontier 仅包含可供开发者/代理认领施工的叶子工单。
+- **Frontier 叶子工单保证**：`onedev_ready` 自动排除地图根工单——判据是**字段**且**只有一条**子句（`not ("Type" is "map")`，下推给服务端；pi-onedev#155 起旧标签兑底已删）——以及拥有 spec 1 Sub Issues 子边的主工单，确保 frontier 仅包含可供开发者/代理认领施工的叶子工单。
 
 ### 构建日志语义（R3 补验 A）
 
@@ -110,7 +110,7 @@
 ### Map Guard 地图守护（#34）
 
 - **背景与痛点**：OneDev 服务端默认工作流规则会在所有子工单关闭时联动关闭父 Issue。当 Wayfinder 主地图下的最后一批决策/实施子工单执行 `close` 时，父级主地图会被服务端自动连带标记为 `Closed`，破坏了 Wayfinder 地图生命周期由人类显式管理的纪律。
-- **自动防误关与复活**：`onedev_issue action=close` 在关闭目标工单后，自动检测被关闭工单是否有关联的 `specId: 1`（Sub Issues）父工单。**地图身份只看字段、不看标题**（pi-onedev#153，含 2026-10-26 设计变更）：父工单的 `Type` 含 `map`（实例已把 `Type` 改为**多值** `ChoiceField`，`is` 在多值字段上是**成员判定**），**或**旧形态的 `Tags` 含 `wayfinder:map`（迁移期兑底：存量地图目前只有旧标签，迁移属 #152，故新旧两种形态都必须判对）。若判为地图，且调用方请求的关闭列表中不含该 Map 自身，且此时父级 Map 处于 `Closed` 状态（被服务端工作流联动误关），`pi-onedev` 会自动执行一次幂等的 `reopen` 将其维持在 `Open` 状态，并在响应的 `hint` 中明确说明：
+- **自动防误关与复活**：`onedev_issue action=close` 在关闭目标工单后，自动检测被关闭工单是否有关联的 `specId: 1`（Sub Issues）父工单。**地图身份只看字段、不看标题**（pi-onedev#153 → #155）：父工单的 `Type` 含 `map`（实例已把 `Type` 改为**多值** `ChoiceField`，`is` 在多值字段上是**成员判定**）——`Type` 是**唯一**承载（旧的复合标签字段已退役，不再有兑底分支）。若判为地图，且调用方请求的关闭列表中不含该 Map 自身，且此时父级 Map 处于 `Closed` 状态（被服务端工作流联动误关），`pi-onedev` 会自动执行一次幂等的 `reopen` 将其维持在 `Open` 状态，并在响应的 `hint` 中明确说明：
   `[Map Guard] 检测到父级地图 ${mapRef} 被服务端工作流自动关闭，已触发守护自动复活维持 Open 状态`。
 - **显式允许关闭主地图**：若人类开发者或上层调度者确实需要终结/关闭主地图，可通过以下任意一种方式正常放行：
   1. 调用 `onedev_issue` 时显式传入 `closeMap: true`；
@@ -208,7 +208,7 @@ npm run gen:golden   # scripts/gen-tool-surface-golden.mjs
 - **写操作只有「建探针票 + 立即删除」，且只删自己建的 id**：探针标题形如 `PROBE-<run-token>-<purpose>`（`run-id` 会打印在首行），`try/finally` 保证断言失败也清理。删除白名单是进程内的 `created` id 集合，收尾再用不得式 `deleted ⊆ created` 钉死。
   - 🔴 **禁止按标题前缀删**（2026-10-26 事故）：首版拿 `"Title" contains "PROBE-"` 的项目级扫描结果直接删，删掉了一个**并行验收会话**的探针票 `#117`；那次删除既毁灭了对方证据，又差点让对方「零残留」断言以影子绑定方式变绿。前缀检索现在只允许用于**报告**（`SMOKE NOTE`），残留轴只统计本轮 `run-token`。
   - 脚本每轮还会自建一张 `PROBE-FOREIGN-guard-*` 模拟「并行会话的票」，全程在场，并在删完自己的票之后断言它**仍在**（无广播删除负控）。
-- **不硬编码外盘数据**（`#44`）：期望值只有两类 —— 代码常量（`MINIMAL_KEYS` / `PROBE_PREFIX` / 页大小）或**从已取回的数据集推导**（`order:"desc"` 首条 id == 全量列表最大 id；子树节点数 == 同票 `sub_issues_summary.total`）。被测主体同样由数据推导：地图 = 项目内标题含 `[wayfinder:map]` 且子票最多的票，评论窗口主体 = 首页 `commentCount` 最大的票。
+- **不硬编码外盘数据**（`#44`）：期望值只有两类 —— 代码常量（`MINIMAL_KEYS` / `PROBE_PREFIX` / 页大小）或**从已取回的数据集推导**（`order:"desc"` 首条 id == 全量列表最大 id；子树节点数 == 同票 `sub_issues_summary.total`）。被测主体同样由数据推导：地图 = 项目内 `"Type" is "map"` 且子票最多的票，评论窗口主体 = 首页 `commentCount` 最大的票。
 - **退出码契约**：`0` 全绿 / `1` 有轴 FAIL / `2` 前置拒绝（dist 陈旧或缺失、无凭据、实例不可达、项目不存在、项目内无开放地图、参数误用）。
 - `ready` 的「恒 1 次请求」由**实测计数**证明（三条 `ready` 轴各自断言 `httpCalls === 1`），不靠读代码。
 

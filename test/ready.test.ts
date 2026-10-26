@@ -142,13 +142,13 @@ describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32 / #153)",
 		expect(hasSubIssueChildren([link(3, 1, 1, 1)], 1)).toBe(false);
 	});
 
-	it("excludes wayfinder map by **Tags** even when it has no links yet (server-side, still 1 request)", async () => {
+	it("excludes wayfinder map by `Type` even when it has no links yet (server-side, still 1 request)", async () => {
 		const world = {
 			issues: [
 				// 真实地图标题形态（`pi-onedev#84`）：标题里**没有** wayfinder 字样，身份在字段里。
 				issue(1, 1, {
 					title: "pi-onedev issue 域能力收敛：从「能用」到「无旁路可用」",
-					tags: ["wayfinder:map"],
+					type: ["wayfinder", "map"],
 				}),
 				issue(2, 2, { title: "Ticket 1" }),
 				issue(3, 3, { title: "Ticket 2" }),
@@ -165,10 +165,10 @@ describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32 / #153)",
 		});
 	});
 
-	it("excludes wayfinder map by `Type` even when `Tags` is empty (new form, 2026-10-26 设计变更)", async () => {
+	it("map exclusion is member-based on `Type`: research role is NOT excluded", async () => {
 		const world = {
 			issues: [
-				// 新形态：身份只在多值 `Type` 里（`Tags` 为空）。
+				// 身份只在多值 `Type` 里（pi-onedev#155：`Type` 是唯一承载）。
 				issue(1, 1, {
 					title: "pi-onedev issue 域能力收敛：从「能用」到「无旁路可用」",
 					type: ["wayfinder", "map"],
@@ -187,10 +187,10 @@ describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32 / #153)",
 		});
 	});
 
-	it("negative control: 标题里的 `wayfinder: map` 不再决定身份（无 Tags ⇒ 照常进前沿）", async () => {
+	it("negative control: 标题里的 `wayfinder: map` 不再决定身份（字段为空 ⇒ 照常进前沿）", async () => {
 		const world = {
 			issues: [
-				// 老式标题 + 无 Tags：旧实现会把它当地图挡掉，新判据必须**不再**看标题。
+				// 老式标题 + 空字段：旧实现会把它当地图挡掉，新判据必须**不再**看标题。
 				issue(1, 1, { title: "[wayfinder:map] Legacy Roadmap" }),
 				issue(2, 2, { title: "Ticket 1" }),
 			],
@@ -202,7 +202,7 @@ describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32 / #153)",
 		});
 	});
 
-	it("excludes parent issue with spec 1 Sub Issues child edges (server-side, even without Tags)", async () => {
+	it("excludes parent issue with spec 1 Sub Issues child edges (server-side, no field needed)", async () => {
 		const world = {
 			issues: [
 				issue(1, 1, { title: "Root Milestone Planning" }),
@@ -222,11 +222,14 @@ describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32 / #153)",
 	});
 
 	it("full Wayfinder scenario: map excluded, blocked child excluded, assigned excluded, only unblocked leaf ready", async () => {
-		const map = issue(1, 1, { title: "LivingMemory 架构定稿", tags: ["wayfinder:map"] });
+		const map = issue(1, 1, { title: "LivingMemory 架构定稿", type: ["wayfinder", "map"] });
 		const ticketA = issue(10, 10, { title: "Research DB Schema" });
 		const ticketB = issue(11, 11, { title: "Build Migration" });
 		const ticketC = issue(12, 12, { title: "Setup Test Pipeline", assignees: ["carcoonzyk"] });
-		const emptyMap = issue(20, 20, { title: "Uncharted Area（空地图）", tags: ["wayfinder:map"] });
+		const emptyMap = issue(20, 20, {
+			title: "Uncharted Area（空地图）",
+			type: ["wayfinder", "map"],
+		});
 		const world = {
 			issues: [map, ticketA, ticketB, ticketC, emptyMap],
 			links: [

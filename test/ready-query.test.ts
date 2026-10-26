@@ -49,7 +49,7 @@ describe("buildReadyQuery (vNext E / pi-onedev#72)", () => {
 
 	it("single terminal state -> one not-criterion, plus the pushed-down leaf/unassigned/blocking predicates", () => {
 		expect(buildReadyQuery({ closedStates: ["Closed"], blockingLinkNames: BLOCKING })).toBe(
-			'"State" is not "Closed" and not (has any "Sub Issues") and not ("Type" is "map") and not ("Tags" is "wayfinder:map") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed"))'
+			'"State" is not "Closed" and not (has any "Sub Issues") and not ("Type" is "map") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed"))'
 		);
 	});
 
@@ -57,7 +57,7 @@ describe("buildReadyQuery (vNext E / pi-onedev#72)", () => {
 		expect(
 			buildReadyQuery({ closedStates: ["Closed", "Discarded"], blockingLinkNames: BLOCKING })
 		).toBe(
-			'"State" is not "Closed" and "State" is not "Discarded" and not (has any "Sub Issues") and not ("Type" is "map") and not ("Tags" is "wayfinder:map") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed" and "State" is not "Discarded"))'
+			'"State" is not "Closed" and "State" is not "Discarded" and not (has any "Sub Issues") and not ("Type" is "map") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed" and "State" is not "Discarded"))'
 		);
 	});
 
@@ -65,7 +65,7 @@ describe("buildReadyQuery (vNext E / pi-onedev#72)", () => {
 		expect(
 			buildReadyQuery({ closedStates: ["Closed"], blockingLinkNames: ["Blocked By", "Depends On"] })
 		).toBe(
-			'"State" is not "Closed" and not (has any "Sub Issues") and not ("Type" is "map") and not ("Tags" is "wayfinder:map") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed")) and not (any "Depends On" matching ("State" is not "Closed"))'
+			'"State" is not "Closed" and not (has any "Sub Issues") and not ("Type" is "map") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed")) and not (any "Depends On" matching ("State" is not "Closed"))'
 		);
 	});
 
@@ -77,7 +77,7 @@ describe("buildReadyQuery (vNext E / pi-onedev#72)", () => {
 				titlePrefix: 'fix "regression" \\ done',
 			})
 		).toBe(
-			`"State" is not "Closed" and not (has any "Sub Issues") and not ("Type" is "map") and not ("Tags" is "wayfinder:map") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed")) and "Title" contains "fix \\"regression\\" \\\\ done"`
+			`"State" is not "Closed" and not (has any "Sub Issues") and not ("Type" is "map") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed")) and "Title" contains "fix \\"regression\\" \\\\ done"`
 		);
 	});
 
@@ -90,7 +90,7 @@ describe("buildReadyQuery (vNext E / pi-onedev#72)", () => {
 				query: '"Assignee" is "me"',
 			})
 		).toBe(
-			'"State" is not "Closed" and not (has any "Sub Issues") and not ("Type" is "map") and not ("Tags" is "wayfinder:map") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed")) and "Title" contains "wf" and "Assignee" is "me"'
+			'"State" is not "Closed" and not (has any "Sub Issues") and not ("Type" is "map") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed")) and "Title" contains "wf" and "Assignee" is "me"'
 		);
 	});
 
@@ -98,7 +98,7 @@ describe("buildReadyQuery (vNext E / pi-onedev#72)", () => {
 		expect(
 			buildReadyQuery({ closedStates: [], blockingLinkNames: BLOCKING, titlePrefix: "", query: "" })
 		).toBe(
-			'not (has any "Sub Issues") and not ("Type" is "map") and not ("Tags" is "wayfinder:map") and "Assignees" is empty and not (has any "Blocked By")'
+			'not (has any "Sub Issues") and not ("Type" is "map") and "Assignees" is empty and not (has any "Blocked By")'
 		);
 	});
 
@@ -109,7 +109,7 @@ describe("buildReadyQuery (vNext E / pi-onedev#72)", () => {
 			map: { projectPath: "demo/proj", number: 84 },
 		});
 		expect(q).toBe(
-			'"State" is not "Closed" and any "Parent Issue" matching ("Project" is "demo/proj" and "Number" is "84") and not (has any "Sub Issues") and not ("Type" is "map") and not ("Tags" is "wayfinder:map") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed"))'
+			'"State" is not "Closed" and any "Parent Issue" matching ("Project" is "demo/proj" and "Number" is "84") and not (has any "Sub Issues") and not ("Type" is "map") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed"))'
 		);
 		// 语法陷阱 1/2：括号是语法、算子不加引号。
 		expect(q).toContain('not (has any "Sub Issues")');
@@ -161,7 +161,7 @@ describe("readyIssues wire encoding of titlePrefix/query (vNext E)", () => {
 		const sent = new URL(String(url)).searchParams.get("query") ?? "";
 		expect(sent).toBe(
 			'"Project" is "demo/proj" and "State" is not "Closed" and "State" is not "Discarded" ' +
-				'and not (has any "Sub Issues") and not ("Type" is "map") and not ("Tags" is "wayfinder:map") and "Assignees" is empty ' +
+				'and not (has any "Sub Issues") and not ("Type" is "map") and "Assignees" is empty ' +
 				'and not (any "Blocked By" matching ("State" is not "Closed" and "State" is not "Discarded")) ' +
 				'and "Title" contains "wf fix" and "Assignee" is "me"'
 		);

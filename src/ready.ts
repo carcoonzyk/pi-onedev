@@ -16,15 +16,16 @@
  * clause.
  *
  * What is left here is what the server CANNOT decide: nothing — 自 pi-onedev#153 起，
- * 「地图根节点不算可认领叶子」也下推成**字段谓词**（`not ("Type" is "map")` 与
- * `not ("Tags" is "wayfinder:map")` 两条，新旧双形态），客户端只负责把行变成 brief。
+ * 「地图根节点不算可认领叶子」也下推成**字段谓词**（`not ("Type" is "map")`，
+ * pi-onedev#155 起它是**唯一**一条地图排除子句），客户端只负责把行变成 brief。
  *
  * ## pi-onedev#153 —— 地图排除从标题改成字段
  * 旧实现用标题正则本地过滤（号称零 HTTP）。但那条正则要求标题里有字面量
  * `wayfinder: map`，对现存**全部**真地图都 MISS ⇒ 还没子票的地图根节点反过来漏进前沿；
  * 而真信号一直在字段里。现在它是 query 子句（服务端判定，仍然**恒 1 请求**），标题
- * **不再参与任何判定**。地图身份的主判据自 2026-10-26 设计变更起是 `Type` 含 `map`
- * （`Type` 已改为多值 ChoiceField），`Tags` 旧标记仅作迁移期兑底（存量地图迁移属 #152）。
+ * **不再参与任何判定**。地图身份自 2026-10-26 设计变更起就只在 `Type` 里（含成员 `map`，
+ * `Type` 已是多值 ChoiceField），pi-onedev#155 又把旧的复合标签兑底整条删了 ⇒ `Type`
+ * 是唯一承载，不存在第二种形态。
  *
  * ---------------------------------------------------------------------------
  * pi-onedev#72 — the blocking axis is a PREDICATE, always on (supersedes #82)
@@ -259,9 +260,8 @@ export async function readyIssues(
 	const issues: ReadyIssue[] = [];
 	for (const wire of rows) {
 		if (issues.length >= limit) break;
-		// 地图排除已在**服务端**完成（`not ("Type" is "map")` + 迁移期兑底
-		// `not ("Tags" is "wayfinder:map")`，见 issues/ready-query.ts）：本地不再看标题——
-		// 那是 #153 修掉的那个病。
+		// 地图排除已在**服务端**完成（`not ("Type" is "map")`，见 issues/ready-query.ts）：
+		// 本地不再看标题——那是 #153 修掉的那个病；也不再看任何旧标签字段（#155 已退役）。
 		// The query already guarantees emptiness; read inline when the payload carries it.
 		const assignees = normalizeAssigneeField((wire as { assignees?: unknown }).assignees);
 		issues.push(briefIssue(wire, { project: scope.project, assignees }));

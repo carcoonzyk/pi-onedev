@@ -4,11 +4,11 @@
  * ---------------------------------------------------------------------------
  * 为什么需要这个模块（病史）
  * ---------------------------------------------------------------------------
- * `fields` 的说明过去写的是「**自定义**字段写入」，示例只给 `{"Tags":[...]}`。于是调用方
+ * `fields` 的说明过去写的是「**自定义**字段写入」，示例只给一个多值枚举字段。于是调用方
  * （人和 agent）合理推断：`Type` / `Priority` 这类系统自带字段不能写 —— 但一手事实相反：
- * `Type / Priority / Build / Assignees / Tags` 在 OneDev 里**全部**是
- * `GlobalIssueSetting.fieldSpecs`（`Issue` 实体本身没有 type/priority 属性），和 `Tags` 走
- * 同一条 `POST /issues/{id}/fields`。能力在，路标错。
+ * `Type / Priority / Build / Assignees` 在 OneDev 里**全部**是
+ * `GlobalIssueSetting.fieldSpecs`（`Issue` 实体本身没有 type/priority 属性），走的是
+ * **同一条** `POST /issues/{id}/fields`。能力在，路标错。
  *
  * 修法不是「再写一份更准的文案」，而是让**清单只有一份**：常量 `KNOWN_ISSUE_FIELDS` 是
  * 唯一真相源，工具描述里的字段名与示例都由它渲染。这样「文案里手写第二份清单」在结构上
@@ -36,8 +36,11 @@
  * 顺序即文档里的展示顺序；**不是**协议顺序（服务端不承诺字段顺序）。
  * 唯一性由守卫钉住（对着 `test/support/instance-bootstrap-snapshot.json` 的字段池快照
  * 做**精确集合相等**，不是包含关系）。
+ *
+ * pi-onedev#155：`Type` 是地图/角色的**唯一**载体，旧的复合标签字段已退役，故**不在**这张
+ * 清单里（`test/guards/tags-retirement.guard.test.ts` 精确钉住“零残留”）。
  */
-export const KNOWN_ISSUE_FIELDS = ["Type", "Priority", "Build", "Assignees", "Tags"] as const;
+export const KNOWN_ISSUE_FIELDS = ["Type", "Priority", "Build", "Assignees"] as const;
 
 export type KnownIssueField = (typeof KNOWN_ISSUE_FIELDS)[number];
 
@@ -70,20 +73,18 @@ export function diffKnownIssueFields(poolNames: readonly string[]): KnownFieldDi
 }
 
 /**
- * 示例同样由清单渲染（不是手写常量）：清单里没有 `Type` 时，示例里也不会冒出 `Type`。
+ * 示例同样由清单渲染（不是手写常量）：清单里没有 `Priority` 时，示例里也不会冒出 `Priority`。
  *
- * 这正是「文案不是第二份真相源」的可测形态 —— 守卫把清单注入成 `["Tags"]`，示例里的
- * `{"Type":"Bug",...}` 必须一起消失。
+ * 这正是「文案不是第二份真相源」的可测形态 —— 守卫把清单注入成 `["Priority"]`，示例里的
+ * 多值 `Type` 形必须一起消失。`Type` 在实例上已是多值 ChoiceField，所以它只出现在多值
+ * 示例里；单值示例用 `Priority`（仍是单值枚举）。
  */
 function fieldExamples(names: readonly string[]): { single?: string; multi?: string } {
 	const single: Record<string, string> = {};
-	if (names.includes("Type")) single.Type = "Bug";
 	if (names.includes("Priority")) single.Priority = "Major";
 	return {
 		...(Object.keys(single).length > 0 ? { single: JSON.stringify(single) } : {}),
-		...(names.includes("Tags")
-			? { multi: JSON.stringify({ Tags: ["wayfinder:map", "wayfinder:task"] }) }
-			: {}),
+		...(names.includes("Type") ? { multi: JSON.stringify({ Type: ["Bug", "wayfinder"] }) } : {}),
 	};
 }
 

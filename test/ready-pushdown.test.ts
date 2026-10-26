@@ -40,7 +40,14 @@ const BLOCKING_LINK_NAMES = [...DEFAULT_READY_BLOCKING_LINK_NAMES];
 /** 一个只有地图 + N 个子单的世界（请求数轴的夹具：N 可变，其余不变）。 */
 function mapWithChildren(count: number): { issues: EvalIssue[]; links: EvalLink[] } {
 	const issues: EvalIssue[] = [
-		{ id: 1, number: 84, title: "[wayfinder:map] n-children", state: "Open", projectPath: PROJECT },
+		{
+			id: 1,
+			number: 84,
+			title: "[wayfinder:map] n-children",
+			state: "Open",
+			projectPath: PROJECT,
+			type: ["wayfinder", "map"],
+		},
 		...Array.from({ length: count }, (_, i) => ({
 			id: 100 + i,
 			number: 200 + i,
@@ -75,20 +82,12 @@ describe("#72 轴 1 · 请求数与集合等价（断言在真实 HTTP 往返上
 		}
 	});
 
-	it("地图排除轴（pi-onedev#153）：Type 新形态 + Tags 旧形态都得排除，标题不参与 —— oracle 与实现同形", async () => {
-		// 五张票：① 旧形态地图（Tags）；② 老式标题但无字段（旧实现会误挡）；③ 普通可认领票；
-		// ④ 新形态地图（Type 含 map、Tags 空）；⑤ 同族非地图角色（research，不得被排除）。
-		// 排除轴必须命中 ① 与 ④，跳过 ② / ③ / ⑤。
+	it("地图排除轴（pi-onedev#153 → #155）：`Type` 含 map 才排除，标题不参与 —— oracle 与实现同形", async () => {
+		// 四张票：① 老式标题但字段为空（旧实现会误挡）；② 普通可认领票；
+		// ③ 地图（Type 含 map）；④ 同族非地图角色（research，不得被排除）。
+		// 排除轴必须命中 ③，跳过 ①②④。
 		const world = {
 			issues: [
-				{
-					id: 1,
-					number: 84,
-					title: "issue 域能力收敛：从「能用」到「无旁路可用」",
-					state: "Open",
-					projectPath: PROJECT,
-					tags: ["wayfinder:map"],
-				},
 				{
 					id: 2,
 					number: 85,
@@ -100,7 +99,7 @@ describe("#72 轴 1 · 请求数与集合等价（断言在真实 HTTP 往返上
 				{
 					id: 4,
 					number: 87,
-					title: "新形态地图（Type 带 map，Tags 空）",
+					title: "地图（Type 带 map）",
 					state: "Open",
 					projectPath: PROJECT,
 					type: ["wayfinder", "map"],

@@ -16,15 +16,16 @@
  * 现为**响亮的 406**，绝不会退化成"静默零行"——后者是 frontier 最坏的失败形态。
  *
  * 已知面（其余一律 406，绝不猜）：
- *   字段  : Project / State / Title / Number / Assignees / Tags / Type
+ *   字段  : Project / State / Title / Number / Assignees / Type
  *   算子  : `is` / `is not` / `is empty` / `contains`
  *
- * `Tags` / `Type`（pi-onedev#153）：两者都是多值 ChoiceField，`"<Field>" is "x"` 是**成员
- * 判定**（live 实测 2026-10-26：`"Tags" is "wayfinder:map"` 命中带该标签的票，
- * `"Type" is "map"` 命中 `Type: ["wayfinder","map"]` 的地图票，`not (…)` 给补集）。
- * Map Guard 与 ready 的地图排除都吃这两条谓词，故夹具必须能真求值——否则「把改好的 query
- * 又退回标题启发式」在测试里会表现为静默命中同一批行。老票的 wire 形态是标量（`"Bug"`），
- * 新票是数组（`["Bug"]`），两种形状都必须按成员判定求值。
+ * `Type`（pi-onedev#153 → #155）：`Type` 是**多值** ChoiceField，`"Type" is "x"` 是**成员
+ * 判定**（live 实测 2026-10-26：`"Type" is "map"` 命中 `Type: ["wayfinder","map"]` 的地图票，
+ * `not (…)` 给补集）。Map Guard 与 ready 的地图排除都吃这条谓词，故夹具必须能真求值——
+ * 否则「把改好的 query 又退回标题启发式」在测试里会表现为静默命中同一批行。老票的 wire 形态
+ * 是标量（`"Bug"`），新票是数组（`["Bug"]`），两种形状都必须按成员判定求值。
+ * 旧的复合标签字段已退休（#155）：它**不在**本求值器的已知字段里 ⇒ 任何重新引入它的
+ * 子句会在这里当场 406，而不是静默漏行。
  *   链接  : `has any "<spec name>"` / `any "<spec name>" matching (<query>)`
  *   逻辑  : `and` / `not (<query>)` / `(<query>)`
  *
@@ -61,9 +62,7 @@ export interface EvalIssue {
 	state: string;
 	projectPath: string;
 	assignees?: string[];
-	/** 多值 ChoiceField `Tags` 的实际值，对齐 `GET /issues/{id}/fields` 的形态。 */
-	tags?: MultiValue;
-	/** 多值 ChoiceField `Type` 的实际值（#153 起地图身份的主判据）。 */
+	/** 多值 ChoiceField `Type` 的实际值（#153 起地图身份的主判据，#155 起是唯一承载）。 */
 	type?: MultiValue;
 }
 
@@ -336,15 +335,7 @@ function matchPath(pattern: string, path: string): boolean {
 	return re.test(path);
 }
 
-const SUPPORTED_FIELDS = new Set([
-	"Project",
-	"State",
-	"Title",
-	"Number",
-	"Assignees",
-	"Tags",
-	"Type",
-]);
+const SUPPORTED_FIELDS = new Set(["Project", "State", "Title", "Number", "Assignees", "Type"]);
 
 function assertField(field: string): void {
 	if (!SUPPORTED_FIELDS.has(field))
@@ -356,11 +347,11 @@ function assigneesOf(issue: EvalIssue): string[] {
 }
 
 /**
- * 多值字段的成员集（服务端语义：标量也算一个成员）。`Tags` 与 `Type` 共用这条规则——
- * 两者都是 ChoiceField，`is` 在这类字段上求的是**成员资格**，不是整集相等。
+ * 多值字段的成员集（服务端语义：标量也算一个成员）。`Type` 是 ChoiceField，`is`
+ * 在这类字段上求的是**成员资格**，不是整集相等。
  */
-function multiOf(issue: EvalIssue, field: "Tags" | "Type"): string[] {
-	return multiValueOf(field === "Tags" ? issue.tags : issue.type);
+function multiOf(issue: EvalIssue): string[] {
+	return multiValueOf(issue.type);
 }
 
 /** Does this issue sit at the named side of a link of this spec? */
@@ -447,10 +438,9 @@ function evalQueryNode(node: QueryNode, issue: EvalIssue, ctx: EvalCtx): boolean
 						throw new QueryError(`Invalid number ${JSON.stringify(node.value)}`);
 					hit = issue.number === Number(node.value);
 					break;
-				case "Tags":
 				case "Type":
 					// 多值字段的 `is` = 成员判定（不是整集相等）。
-					hit = multiOf(issue, node.field).includes(node.value);
+					hit = multiOf(issue).includes(node.value);
 					break;
 				default:
 					hit = assigneesOf(issue).includes(node.value);

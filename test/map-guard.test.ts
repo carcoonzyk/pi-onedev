@@ -2,9 +2,9 @@
  * Map Guard tests: verifies that closing Sub Issues does not inadvertently
  * leave parent Wayfinder **map** issues closed due to OneDev workflow rules.
  *
- * pi-onedev#153（含 2026-10-26 设计变更）：地图身份锚在**字段**，不在标题 ——
- * 新形态 `Type` 含 `map`，旧形态 `Tags` 含 `wayfinder:map`（存量未迁移）。夹具因此用真
- * 地图标题形态（标题里没有 wayfinder 字样）+ `/issues/{id}/fields` 真相。
+ * pi-onedev#153 → #155：地图身份锚在**字段**，不在标题，而且**只在 `Type` 里**
+ * （`Type` 含 `map`；旧的复合标签字段已退役）。夹具因此用真地图标题形态（标题里没有
+ * wayfinder 字样）+ `/issues/{id}/fields` 真相。
  */
 import http from "node:http";
 import { describe, expect, it } from "vitest";
@@ -23,8 +23,7 @@ interface MockIssue {
 	fields: Record<string, unknown>;
 }
 
-/** 地图标记：旧形态（`Tags` 多值，存量地图尚未迁移）+ 新形态（`Type` 含 map）。 */
-const MAP_FIELDS: Record<string, unknown> = { Tags: ["wayfinder:map"] };
+/** 地图标记：`Type` 含 `map`（pi-onedev#155 起是唯一承载）。 */
 const MAP_TYPE_FIELDS: Record<string, unknown> = { Type: ["wayfinder", "map"] };
 
 interface MockLink {
@@ -133,7 +132,7 @@ function createMockServer(): MockEnv {
 				// 真标题形态（pi-onedev#84）：不含 wayfinder 字样，身份全在字段里。
 				title: "issue 域能力收敛：从「能用」到「无旁路可用」",
 				state: "Closed",
-				fields: MAP_FIELDS,
+				fields: MAP_TYPE_FIELDS,
 			},
 		],
 		[
@@ -155,7 +154,7 @@ function createMockServer(): MockEnv {
 				projectId: 7,
 				title: "第二张地图",
 				state: "Closed",
-				fields: MAP_FIELDS,
+				fields: MAP_TYPE_FIELDS,
 			},
 		],
 		[10, { id: 10, number: 3, projectId: 7, title: "Subtask A", state: "Open", fields: {} }],
@@ -197,14 +196,11 @@ async function withMockServer(
 }
 
 describe("Map Guard (pi-onedev#34)", () => {
-	it("isWayfinderMap reads FIELDS only — Type 含 map（新）或 Tags 含 wayfinder:map（旧）", () => {
-		// 新形态：只有 Type，Tags 空。
+	it("isWayfinderMap reads FIELDS only — `Type` 含 map 是唯一承载", () => {
 		expect(mapGuardOps.isWayfinderMap({ fields: MAP_TYPE_FIELDS })).toBe(true);
-		// 旧形态：只有 Tags（存量地图，迁移属 #152）。
-		expect(mapGuardOps.isWayfinderMap({ fields: MAP_FIELDS })).toBe(true);
 		// 非地图角色 / 无关类型。
 		expect(mapGuardOps.isWayfinderMap({ fields: { Type: ["wayfinder", "research"] } })).toBe(false);
-		expect(mapGuardOps.isWayfinderMap({ fields: { Tags: ["wayfinder:task"] } })).toBe(false);
+		expect(mapGuardOps.isWayfinderMap({ fields: { Type: ["wayfinder:task"] } })).toBe(false);
 		expect(mapGuardOps.isWayfinderMap({ fields: {} })).toBe(false);
 		// 标题里的 old-style 标记不再决定身份（#153 的反向锁）。
 		expect(mapGuardOps.isWayfinderMap({ title: "wayfinder: map" })).toBe(false);

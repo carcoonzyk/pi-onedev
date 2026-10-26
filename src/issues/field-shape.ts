@@ -11,7 +11,7 @@
  *     else if (entry.getValue() instanceof Collection) values.addAll(...);
  *     // 其余（含 null）⇒ values 保持空 ⇒ convertToObject([]) ⇒ 值被"清空"或被忽略
  *     ```
- *     也就是说 `{"Tags": null}` 在客户端看起来像"写了个空值"，在服务端是**什么都不写**
+ *     也就是说 `{"Priority": null}` 在客户端看起来像"写了个空值"，在服务端是**什么都不写**
  *     —— 一个没有任何回执的静默无操作。宁可在这里响亮失败。
  *
  * 反过来，`[]`（空数组）**放行**：那是"清空该字段"的显式意图，允不允许由字段的
@@ -31,7 +31,7 @@ function describeValue(value: unknown): string {
 export function assertFieldsShape(fields: unknown): asserts fields is Record<string, unknown> {
 	if (fields === null || typeof fields !== "object" || Array.isArray(fields)) {
 		throw fieldValidation(
-			`fields 必须是对象（形如 {"Tags":["wayfinder:map"]}），实际是 ${describeValue(fields)}`,
+			`fields 必须是对象（形如 {"Type":["Bug","wayfinder"]}），实际是 ${describeValue(fields)}`,
 			'onedev_act({action:"schema", schemaAction:"fields"}) 可读出本实例的字段池与枚举值'
 		);
 	}
@@ -44,7 +44,7 @@ export function assertFieldsShape(fields: unknown): asserts fields is Record<str
 	}
 	for (const [name, value] of entries) {
 		if (name.trim().length === 0) {
-			throw fieldValidation("fields 里有空的字段名", "字段名用 display name（如 Tags / Priority）");
+			throw fieldValidation("fields 里有空的字段名", "字段名用 display name（如 Type / Priority）");
 		}
 		if (value === undefined || value === null) {
 			throw fieldValidation(

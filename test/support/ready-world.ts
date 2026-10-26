@@ -12,7 +12,14 @@ export const PROJECT = "demo";
 /** Map #84 的世界：正常子单 / 被指派子单 / 孤儿 / 父工单 / 已关闭子单 / 阻塞边。 */
 export function makeWorld(): { issues: EvalIssue[]; links: EvalLink[] } {
 	const issues: EvalIssue[] = [
-		{ id: 1, number: 84, title: "[wayfinder:map] demo map", state: "Open", projectPath: PROJECT }, // 地图根
+		{
+			id: 1,
+			number: 84,
+			title: "[wayfinder:map] demo map",
+			state: "Open",
+			projectPath: PROJECT,
+			type: ["wayfinder", "map"],
+		}, // 地图根
 		{ id: 10, number: 85, title: "child A", state: "Open", projectPath: PROJECT },
 		{ id: 11, number: 86, title: "child B", state: "Open", projectPath: PROJECT },
 		{
@@ -131,10 +138,9 @@ export function openIncomingBlockerIds(
  * 图归属）+ 逐候选入边扫边。`pi-onedev#72` 把最后那一步下推成 DSL 谓词，本函数就是
  * “下推前的答案”——拿它跟下推结果**逐 id 相等**，才是两条独立真相源对账。
  *
- * 地图判据与 `src/map-guard.ts` **同轴**（pi-onedev#153：`Type` 含 `map`，或旧形态
- * `Tags` 含 `wayfinder:map`；标题不参与），但在这里**重写一份**（oracle 不得直接调用被测
- * 实现，否则那一条判据就变成自己跟自己対）。标题轴在这里是被**刻意丢弃**的：旧实现用它
- * 判身份，那条规则对真地图全 MISS。
+ * 地图判据与 `src/map-guard.ts` **同轴**（pi-onedev#153 → #155：`Type` 含 `map`，标题不参与），
+ * 但在这里**重写一份**（oracle 不得直接调用被测实现，否则那一条判据就变成自己跟自己対）。
+ * 标题轴在这里是被**刻意丢弃**的：旧实现用它判身份，那条规则对真地图全 MISS。
  */
 export function localFrontierIds(
 	world: { issues: readonly EvalIssue[]; links: readonly EvalLink[] },
@@ -147,9 +153,8 @@ export function localFrontierIds(
 ): number[] {
 	const closed = new Set((opts.closedStates ?? ["Closed"]).map((s) => s.trim().toLowerCase()));
 	const children = opts.mapId === undefined ? null : childIdsLocal(world.links, opts.mapId);
-	// 新旧双形态（#153 设计变更）：`Type` 含 `map` 是主判据，`Tags` 旧标记是迁移期兜底。
-	const isMap = (i: EvalIssue): boolean =>
-		multiValueOf(i.type).includes("map") || multiValueOf(i.tags).includes("wayfinder:map");
+	// `Type` 是地图身份的**唯一**承载（pi-onedev#155：旧的复合标签字段已退役）。
+	const isMap = (i: EvalIssue): boolean => multiValueOf(i.type).includes("map");
 	return sortedIds(
 		world.issues
 			.filter((i) => opts.projectPath === undefined || i.projectPath === opts.projectPath)

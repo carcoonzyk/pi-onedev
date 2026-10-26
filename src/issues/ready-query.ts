@@ -10,8 +10,7 @@
  *     and "State" is not "<X>" [and …]                                      (closedStates)
  *     and any "Parent Issue" matching ("Project" is "<P>" and "Number" is "<N>")  (mapRef only)
  *     and not (has any "Sub Issues")                                        (leaf-only)
- *     and not ("Type" is "map")                                             (map exclusion, primary)
- *     and not ("Tags" is "wayfinder:map")                                   (map exclusion, legacy)
+ *     and not ("Type" is "map")                                             (map exclusion)
  *     and "Assignees" is empty
  *     and not (any "Blocked By" matching ("State" is not "<X>" …))           (blocking, #72)
  *     and "Title" contains "<prefix>"                                       (optional)
@@ -21,9 +20,10 @@
  * Issue" matching (#N)` returns a whole map's children in one request (#87)；
  * `any "<spec name>" matching (…)` compiles to an EXISTS sub-query
  * (`LinkMatchCriteria.java`), `not (…)` to NOT EXISTS. `"<Field>" is "…"` 对多值 ChoiceField
- * 是成员判定（live 实测 2026-10-26：`"Tags" is "wayfinder:map"` 命中 pi-onedev#150/#62，
- * `"Type" is "map"` 命中 `Type: ["wayfinder","map"]` 的地图票，`not (…)` 则是补集）——
- * 故地图排除可以用**字段谓词**表达，而不必退回标题启发式。
+ * 是成员判定（live 实测 2026-10-26：`"Type" is "map"` 命中 `Type: ["wayfinder","map"]` 的地图票，
+ * `not (…)` 则是补集）——故地图排除可以用**字段谓词**表达，而不必退回标题启发式。
+ * pi-onedev#155 起旧的复合标签字段已退役 ⇒ 地图排除只剩 `Type` 这一条子句（当初的双形态
+ * 兜底已随之删除，别再加回第二份真相源）。
  *
  * ---------------------------------------------------------------------------
  * 阻塞谓词的方向性（`#72`，靠 `#97` 给 spec 3 补的 opposite 名）
@@ -67,7 +67,7 @@
 
 import { OneDevError } from "../client.js";
 import { parseIssueRef, qv } from "../format.js";
-import { TAG_FIELD, TYPE_FIELD, WAYFINDER_MAP_TAG, WAYFINDER_MAP_TYPE } from "../map-guard.js";
+import { TYPE_FIELD, WAYFINDER_MAP_TYPE } from "../map-guard.js";
 
 /**
  * Link spec 1's stock display NAME — the string the OneDev query DSL accepts in
@@ -91,17 +91,13 @@ export const DEFAULT_READY_CLOSED_STATES = ["Closed"];
 export const DEFAULT_READY_BLOCKING_LINK_NAMES: readonly string[] = ["Blocked By"];
 
 /**
- * 地图排除是**两条**子句，缺一条就漏一种形态（pi-onedev#153）：
- *   ① `not ("Type" is "map")` —— 主判据；`Type` 已是多值 ChoiceField，`is` 是成员判定。
- *   ② `not ("Tags" is "wayfinder:map")` —— 迁移期兜底；存量地图目前只有旧标签，迁移属 #152。
+ * 地图排除是**一条**字段谓词（pi-onedev#153 → #155）：`not ("Type" is "map")`。
+ * `Type` 是多值 ChoiceField，`is` 是成员判定；旧的复合标签字段已退役，不再有兜底子句。
  *
  * 判据常量与 `map-guard.ts` 同源（同一个导出），不在这里另写一份字面量。
  */
 function mapExclusionClauses(): string[] {
-	return [
-		`not (${qv(TYPE_FIELD)} is ${qv(WAYFINDER_MAP_TYPE)})`,
-		`not (${qv(TAG_FIELD)} is ${qv(WAYFINDER_MAP_TAG)})`,
-	];
+	return [`not (${qv(TYPE_FIELD)} is ${qv(WAYFINDER_MAP_TYPE)})`];
 }
 
 export interface ReadyScope {
@@ -195,9 +191,9 @@ export function buildReadyQuery(params: {
 	// Leaf-only: a map root or any parent with Sub Issues is not claimable.
 	// Parens are grammar, not layout (trap 1); the operator name is unquoted (trap 2).
 	parts.push(`not (has any ${qv(SUB_ISSUES_LINK_NAME)})`);
-	// 地图排除（pi-onedev#153）：空地图根节点没有 Sub Issues 边，叶子谓词抱不住它。
-	// 判据与 Map Guard **同一组常量**（`map-guard.ts`），且是字段轴而不是标题轴：标题
-	// 正则对现存真地图全 MISS（#153 实测）。新旧双形态各一条子句（见 mapExclusionClauses）。
+	// 地图排除（pi-onedev#153 → #155）：空地图根节点没有 Sub Issues 边，叶子谓词抱不住它。
+	// 判据与 Map Guard **同一条字段谓词**（`map-guard.ts` 的常量），且是字段轴而不是标题轴：
+	// 标题正则对现存真地图全 MISS（#153 实测）。`Type` 是唯一承载（#155 删了旧标签兜底）。
 	parts.push(...mapExclusionClauses());
 	parts.push(`"Assignees" is empty`);
 	parts.push(...blockingClauses(params.blockingLinkNames, params.closedStates));

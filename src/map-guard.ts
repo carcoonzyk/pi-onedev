@@ -2,11 +2,12 @@
  * Map Guard: protects Wayfinder map issues from being inadvertently closed
  * by OneDev server-side workflow rules when all Sub Issues are closed.
  *
- * Spec (pi-onedev#153 — 判据锚在**字段**，不看标题；2026-10-26 设计变更后主判据是 `Type`):
+ * Spec (pi-onedev#153 → #155 — 判据锚在**字段**，不看标题；`Type` 是**唯一**来源):
  * 1. When child issues linked via specId 1 (Sub Issues) are closed:
- * 2. If the parent issue **is** a Wayfinder map：`Type` 含 `map`（新形态，实例已把 `Type`
- *    改成多值 ChoiceField），或 `Tags` 含 `wayfinder:map`（旧形态；存量 ~80 张地图尚未迁移，
- *    迁移属 #152，故**两种形态必须都判对**）;
+ * 2. If the parent issue **is** a Wayfinder map：`Type` 含 `map`（实例已把 `Type` 改成多值
+ *    ChoiceField，`is` 在多值上是成员判定）。自 pi-onedev#155 起，旧的复合标签字段
+ *    已**整体退役**（角色 100% 迁进 `Type`，字段随后从实例删除）⇒ 本文件不再持有
+ *    任何针对它的常量或兜底分支;
  * 3. And the caller did not include the map itself in the close list (and closeMap !== true);
  * 4. And the parent map is currently in a Closed state (auto-closed by OneDev workflow);
  * 5. pi-onedev automatically reopens the parent map and reports it in the hint:
@@ -17,7 +18,7 @@
  * **删除**，角色改由多值 `Type` 承载（`["wayfinder","map"]` / `["wayfinder","research"]`
  * / `["Bug","wayfinder","research"]`，实例实测可写可回读）。故本文件不再持有任何针对
  * 该字段的常量或分支：对着一个已不存在的字段判 true/false 既不会生效，又会把「读到旧值」
- * 伪装成「判对了」。`test/guards/map-guard.guard.test.ts` 轴 4 留了一条负控：即使 wire 里
+ * 伪装成「判对了」。`test/guards/map-guard.guard.test.ts` 轴 3 留了一条负控：即使 wire 里
  * 仍带着那个旧字段，也**不得**因此抬升为地图。
  *
  * ## 为什么判据里没有标题正则（病史，别再放回去）
@@ -49,20 +50,11 @@ export const SPEC_SUB_ISSUES = 1;
 /** `Type` 字段的 display name（实例已改为多值 ChoiceField）。 */
 export const TYPE_FIELD = "Type";
 
-/** `Tags` 字段的 display name（旧形态地图标记就住在这里）。 */
-export const TAG_FIELD = "Tags";
-
 /**
- * 新形态的**地图**标记：多值 `Type` 的成员 `map`（实例实测：`"Type" is "map"` 对多值
- * ChoiceField 是**成员判定**，`not (…)` 给补集）。
+ * 地图标记：多值 `Type` 的成员 `map`（实例实测：`"Type" is "map"` 对多值 ChoiceField
+ * 是**成员判定**，`not (…)` 给补集）。这是身份判据的**唯一**来源（pi-onedev#155）。
  */
 export const WAYFINDER_MAP_TYPE = "map";
-
-/**
- * 旧形态的**地图**标记：`Tags` 的多值枚举之一（实例 bootstrap 见 #113）。
- * 保留它纯粹是迁移容忍——存量地图目前只有旧标签，迁移属 #152。
- */
-export const WAYFINDER_MAP_TAG = "wayfinder:map";
 
 /** 归一成小写 token 集合（标量 → 单元素；缺字段 / null → 空集）。 */
 function fieldTokens(value: unknown): string[] {
@@ -72,12 +64,8 @@ function fieldTokens(value: unknown): string[] {
 /**
  * Check whether a wire issue **is** a Wayfinder map — 只看字段，**不看标题**。
  *
- * 判据（两条之一，新旧双形态）:
- *   ① `Type` 含 `map`（新形态；主判据）；
- *   ② `Tags` 含 `wayfinder:map`（旧形态；迁移期兜底，#152 才会批量改 `Type`）。
- *
- * 两条都必须留：存量地图还没迁移，只留 ① 会把它们全部误判成非地图（Map Guard 静默失效）；
- * 只留 ② 则新建的地图（写 `Type`）同样判不出。
+ * 判据只有一条：`Type` 含 `map`（pi-onedev#155 起 `Type` 是唯一承载）。旧的复合标签
+ * 字段已退役，**没有**兜底分支——留着它就是给「退回看旧字段」留一个影子来源。
  *
  * `title` 只出现在入参形状里（调用方手里就是整张 wire），**不参与判定**——把它当判据
  * 就是 #153 修掉的那个病。`fields` 缺字段 / 为 null ⇒ 按「没有这个字段」处理，绝不抛。
@@ -86,8 +74,7 @@ export function isWayfinderMap(issue: {
 	title?: string | null;
 	fields?: Record<string, unknown> | null;
 }): boolean {
-	if (fieldTokens(issue.fields?.[TYPE_FIELD]).includes(WAYFINDER_MAP_TYPE)) return true;
-	return fieldTokens(issue.fields?.[TAG_FIELD]).includes(WAYFINDER_MAP_TAG);
+	return fieldTokens(issue.fields?.[TYPE_FIELD]).includes(WAYFINDER_MAP_TYPE);
 }
 
 /** Check whether a state string matches any of the configured closed states (case-insensitive). */
@@ -128,7 +115,7 @@ export async function fetchIssueById(cli: OneDevClient, issueId: number): Promis
  * Fetch one issue's field values (`GET /issues/{id}/fields`); null on error / 404.
  *
  * 这是 Map Guard 唯一可能新增的请求：`GET /issues/{id}` 的载荷**不含** fields
- * （`withFields` 分支已按 #86 实测作废），而判据必须读 `Type` / `Tags`。降级为 null ⇒
+ * （`withFields` 分支已按 #86 实测作废），而判据必须读 `Type`。降级为 null ⇒
  * 判不成地图 ⇒ 不复活（fail-closed 于「不误伤非地图父票」，而不是瞎复活）。
  */
 export async function fetchIssueFieldValues(

@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 /**
- * 实例 bootstrap 的**只读**校验器：`Tags` 多值 ChoiceField + `Blocks` 的 opposite 名
- * （pi-onedev#113，回填 #89 / #97 没有留下的可重放产物）。
+ * 实例 bootstrap 的**只读**校验器：`Blocks` 的 opposite 名 `Blocked By`（pi-onedev#113，回填 #97）。
+ *
+ * pi-onedev#155：旧的复合标签字段（`wayfinder:*` 枚举）已整体退役，角色/地图语义 100%
+ * 落在 `Type` 里 ⇒ 本校验器**不再**检查任何自定义字段，只剩 link 名与 `reconciled`。
+ * 「字段不得被重新引入」由 `test/guards/tags-retirement.guard.test.ts` 机器化钉死。
  *
  * ---------------------------------------------------------------------------
  * 为什么这里只有「校验」，没有「provision 脚本」
@@ -19,50 +22,28 @@
  *   故天然幂等：连跑两次输出逐字相同（实测见清单 §4）。
  *
  * ## 用法
- *   1) 在实例页面（任一 `https://<host>/...` 页）的 DevTools 控制台跑清单 §4 的取快照片段，
- *      它会 `copy()` 一份 `{fields, links, setting:{reconciled, fieldSpecs}}`；
+ *   1) 在实例页面（任一 `https://<host>/...` 页）的 DevTools 控制台跑清单的取快照片段，
+ *      它会 `copy()` 一份 `{links, setting:{reconciled}}`；
  *   2) 存成 snap.json，然后：
  *
  *        node scripts/verify-instance-bootstrap.mjs snap.json
  *        cat snap.json | node scripts/verify-instance-bootstrap.mjs -      # 或走 stdin
  *
- * 退出码：0 = 全部 14 条轴 PASS；1 = 有 FAIL（逐条点名轴 id）；2 = 用法/JSON 错。
+ * 退出码：0 = 全部 3 条轴 PASS；1 = 有 FAIL（逐条点名轴 id）；2 = 用法/JSON 错。
  *
  * ## 为什么期望值写在这里（而不是文档里）
- * 期望值是**常量**，只能有一份。文档 `docs/agents/instance-bootstrap.md` 里的规格表由
+ * 期望值是**常量**，只能有一份。文档 `docs/agents/instance-bootstrap.md` 里的 link 名表由
  * `test/guards/instance-bootstrap.guard.test.ts` 与本文件的 `BOOTSTRAP_SPEC` 逐项对拍——
- * 任一侧漂移（改色值 / 改枚举 / 少一个 `Blocked By`）都会当场判红。
+ * 任一侧漂移（少一个 `Blocked By` / 给 `Related` 补 opposite）都会当场判红。
  * 真实抓取的旁证快照在 `test/support/instance-bootstrap-snapshot.json`（同一守卫消费）。
  */
 
-/** 本清单钉死的规格：`#89` 的 5 组枚举色 + `#97` 的 5 个 link 名。 */
+/** 本清单钉死的规格：link 名（stock 2 个 + 实例自定义 `Blocks` / `Blocked By`）。 */
 export const BOOTSTRAP_SPEC = Object.freeze({
-	fieldName: "Tags",
-	field: Object.freeze({
-		"@type": "ChoiceField",
-		allowMultiple: true,
-		allowEmpty: false,
-		// #89：关掉「Prompt upon issue open」——否则新票会被补一个 `"Tags": null` 位
-		// （`DefaultIssueService.addMissingFields`），让「精确集合相等」的断言不可写。
-		promptUponIssueOpen: false,
-		applicableProjects: null,
-	}),
-	choices: Object.freeze([
-		{ value: "wayfinder:map", color: "#1f6feb" },
-		{ value: "wayfinder:research", color: "#8250df" },
-		{ value: "wayfinder:prototype", color: "#bf8700" },
-		{ value: "wayfinder:grilling", color: "#cf222e" },
-		{ value: "wayfinder:task", color: "#1a7f37" },
-	]),
 	// 5 项**精确集合**。`Related` 补 opposite 会让它变 6 项 ⇒ 这条同时是
 	// 「Related 不得补 opposite」（#97 否定项）的机器判据。
 	linkNames: Object.freeze(["Sub Issues", "Parent Issue", "Related", "Blocks", "Blocked By"]),
 });
-
-/** `get-valid-issue-fields` 对多值 ChoiceField 的 description 是这句自然语言（#85）。 */
-function expectedTagsDescription() {
-	return `Expects one or more of: ${BOOTSTRAP_SPEC.choices.map((c) => c.value).join(", ")}`;
-}
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const show = (v) => {
@@ -74,10 +55,10 @@ const show = (v) => {
 };
 
 /**
- * 断言一份快照。**恒产生 14 行**（缺字段时对应轴照样报 FAIL，而不是静默跳过——
+ * 断言一份快照。**恒产生 3 行**（缺字段时对应轴照样报 FAIL，而不是静默跳过——
  * 否则「字段整个没了」会退化成「没有断言要跑」的假绿）。
  *
- * @param {{fields?: unknown, links?: unknown, setting?: unknown}} snapshot
+ * @param {{links?: unknown, setting?: unknown}} snapshot
  * @returns {{lines: string[], failures: string[], total: number}}
  */
 export function assertBootstrap(snapshot) {
@@ -93,82 +74,8 @@ export function assertBootstrap(snapshot) {
 	};
 
 	const snap = snapshot && typeof snapshot === "object" ? snapshot : {};
-	const validFields = snap.fields && typeof snap.fields === "object" ? snap.fields : {};
 	const setting = snap.setting && typeof snap.setting === "object" ? snap.setting : {};
-	const fieldSpecs = Array.isArray(setting.fieldSpecs) ? setting.fieldSpecs : [];
 	const linkNames = Array.isArray(snap.links) ? snap.links : [];
-
-	// ── A 轴：Tags 字段（get-valid-issue-fields 面） ─────────────────────────
-	const tagsValid = validFields[BOOTSTRAP_SPEC.fieldName];
-	ok("A1", "get-valid-issue-fields 含 Tags", tagsValid !== undefined, show(tagsValid));
-	const tv = tagsValid && typeof tagsValid === "object" ? tagsValid : {};
-	ok(
-		"A1a",
-		"type=array + uniqueItems + items.type=string",
-		tv.type === "array" && tv.uniqueItems === true && !!tv.items && tv.items.type === "string",
-		show(tv)
-	);
-	ok(
-		"A1b",
-		"description 逐个点名 5 个枚举（顺序亦然）",
-		tv.description === expectedTagsDescription(),
-		show(tv.description)
-	);
-
-	// ── A2 轴：Tags 字段（settings/issue 面：allowMultiple / color 只在这里可判） ──
-	const tags = fieldSpecs.find((f) => f && f.name === BOOTSTRAP_SPEC.fieldName) || {};
-	const spec = BOOTSTRAP_SPEC.field;
-	ok("A2", "settings/issue.fieldSpecs 含 Tags", !!tags.name, show(tags.name));
-	ok(
-		"A2a",
-		"@type=ChoiceField + allowMultiple=true + allowEmpty=false",
-		tags["@type"] === spec["@type"] &&
-			tags.allowMultiple === spec.allowMultiple &&
-			tags.allowEmpty === spec.allowEmpty,
-		`${tags["@type"]} allowMultiple=${tags.allowMultiple} allowEmpty=${tags.allowEmpty}`
-	);
-	ok(
-		"A2b",
-		"promptUponIssueOpen=false（关掉 Prompt upon issue open）",
-		tags.promptUponIssueOpen === spec.promptUponIssueOpen,
-		show(tags.promptUponIssueOpen)
-	);
-	ok(
-		"A2c",
-		"applicableProjects=null（不得把选项限定到项目）",
-		tags.applicableProjects === spec.applicableProjects,
-		show(tags.applicableProjects)
-	);
-	const provider =
-		tags.choiceProvider && typeof tags.choiceProvider === "object" ? tags.choiceProvider : {};
-	const choices = Array.isArray(provider.choices) ? provider.choices : [];
-	ok(
-		"A2d",
-		"choiceProvider=SpecifiedChoices 且恰好 5 个选项",
-		provider["@type"] === "SpecifiedChoices" && choices.length === BOOTSTRAP_SPEC.choices.length,
-		`${provider["@type"]} n=${choices.length}`
-	);
-	ok(
-		"A2e",
-		"选项 (value,color) 精确序列相等",
-		same(
-			choices.map((c) => [c?.value, c?.color]),
-			BOOTSTRAP_SPEC.choices.map((c) => [c.value, c.color])
-		),
-		show(choices.map((c) => [c?.value, c?.color]))
-	);
-	ok(
-		"A2f",
-		"每个选项 applicableProjects=null（雷区：别写进第三列）",
-		choices.length > 0 && choices.every((c) => c?.applicableProjects === null),
-		show(choices.map((c) => c?.applicableProjects))
-	);
-	ok(
-		"A2g",
-		"无默认值（defaultValueProvider / defaultMultiValueProvider 均 null）",
-		tags.defaultValueProvider === null && tags.defaultMultiValueProvider === null,
-		`${show(tags.defaultValueProvider)} / ${show(tags.defaultMultiValueProvider)}`
-	);
 
 	// ── B 轴：link 名（get-valid-issue-links 面） ────────────────────────────
 	ok(

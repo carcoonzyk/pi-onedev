@@ -17,7 +17,7 @@ import { Type } from "typebox";
 import { OneDevError } from "../client.js";
 import { briefGlobalIssues } from "../issues/brief.js";
 import type { DescriptionEdit } from "../issues/description-edits.js";
-import { fieldsParamDescription } from "../issues/known-fields.js";
+import { fieldsParamDescription, knownFieldNames } from "../issues/known-fields.js";
 import { listIssuesDetailed } from "../issues/query.js";
 import { READ_METHODS, issueRead, resolveReadMethod } from "../issues/read-ops.js";
 import {
@@ -35,8 +35,7 @@ export function registerIssueTool(api: ExtensionAPI): void {
 	api.registerTool({
 		name: "onedev_issue",
 		label: "OneDev Issue",
-		description:
-			'onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 "all" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:["all"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填；⑦ fields 是工单字段（Type/Priority/Build/Assignees/Tags 与本实例字段池同名，非「自定义」专属）：create/update 写入（写后回读校验），close/reopen 是工作流 promptFields；非法值/不存在的字段 ⇒ VALIDATION 信封点名字段并列可选值。',
+		description: `onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 "all" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:["all"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填；⑦ fields 是工单字段（${knownFieldNames()} 与本实例字段池同名，非「自定义」专属）：create/update 写入（写后回读校验），close/reopen 是工作流 promptFields；非法值/不存在的字段 ⇒ VALIDATION 信封点名字段并列可选值。`,
 		promptSnippet: "OneDev issue lifecycle & sub-issues tree management",
 		parameters: Type.Object({
 			action: StringEnum(["get", "create", "update", "close", "reopen", "list", "template"], {
@@ -124,7 +123,7 @@ export function registerIssueTool(api: ExtensionAPI): void {
 				})
 			),
 			closeMap: Type.Optional(
-				Type.Boolean({ description: "close: 允许关闭 wayfinder:map 主地图而不触发复活" })
+				Type.Boolean({ description: "close: 允许关闭 wayfinder 主地图（Type 含 map）而不触发复活" })
 			),
 			state: Type.Optional(Type.String({ description: "list: 状态过滤 ('Open'/'Closed')" })),
 			query: Type.Optional(Type.String({ description: "list: 额外 OneDev 查询语法" })),
