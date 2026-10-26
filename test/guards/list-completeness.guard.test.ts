@@ -120,19 +120,22 @@ function startFake(): Promise<Fake> {
 		if (p === "/~api/users/me") return json({ id: 1, name: "guard" });
 		if (p === "/~api/projects") return json([{ id: 7, name: "proj", path: "demo/proj" }]);
 		if (p === "/~api/projects/7") return json({ id: 7, name: "proj", path: "demo/proj" });
-		if (p === "/~api/issues")
-			// 引用解析（`"Number" is "12"`）只要一行；列表查询拿整页。
+		if (p === "/~api/issues") {
+			const q = sp.get("query") ?? "";
+			// 子票查询（`any "Parent Issue" matching (…)`）与列表查询都拿整页；
+			// 只有引用解析（`"Number" is "12"` 且不是子票查询）才只要一行。
+			if (!/"Parent Issue"/.test(q) && /"Number" is/.test(q))
+				return json([{ id: 101, number: 12, title: "issue 12", state: "Open", projectId: 7 }]);
 			return json(
-				/"Number" is/.test(sp.get("query") ?? "")
-					? [{ id: 101, number: 12, title: "issue 12", state: "Open", projectId: 7 }]
-					: slice(sp, (i) => ({
-							id: i + 1,
-							number: i + 1,
-							title: `issue ${i + 1}`,
-							state: "Open",
-							projectId: 7,
-						}))
+				slice(sp, (i) => ({
+					id: i + 1,
+					number: i + 1,
+					title: `issue ${i + 1}`,
+					state: "Open",
+					projectId: 7,
+				}))
 			);
+		}
 		// 评论端点**没有** offset/count（#88 实测）⇒ 服务端恒回全量数组。
 		if (/^\/~api\/issues\/\d+\/comments$/.test(p))
 			return json(
@@ -385,6 +388,26 @@ describe("负控：判据自身必须点名红（回退形态 / 恒 true / 恒 f
 				{ returned: 10, totalKnown: 100 }
 			)
 		).toEqual([]);
+	});
+});
+
+describe("声明（机器化）：节点预算型截断面给 returned+truncated，**不给** nextOffset/total", () => {
+	it("get_sub_issues 树：returned==payload 节点数、truncated:true，且 nextOffset/total 恰好 0 处", async () => {
+		totalRows = TOTAL;
+		const tree = await call("onedev_issue", {
+			action: "get",
+			ref: "demo/proj#12",
+			method: "get_sub_issues",
+			depth: 1,
+		});
+		const nodes = tree.subIssues as unknown[];
+		// 熔断线 MAX_SUB_ISSUE_NODES=100：1673 个子票 ⇒ 精确停在 100。
+		expect(tree.returned).toBe(100);
+		expect(nodes.length).toBe(100);
+		expect(tree.truncated).toBe(true);
+		// 零存在性哨兵：本面是**节点预算**截断而非 offset 分页，给出这两个字段就是撒谎。
+		expect("nextOffset" in tree).toBe(false);
+		expect("total" in tree).toBe(false);
 	});
 });
 
