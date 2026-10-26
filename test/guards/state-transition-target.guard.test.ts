@@ -574,6 +574,20 @@ describe("guard: 父票派生告警（#156 T10）", () => {
 		);
 	});
 
+	it("T10 · 声明式非覆盖（Q5）：claim({start:true}) 不做派生检查 ⇒ 无该键、无 links 探针", async () => {
+		await withWorld(
+			{ issues: parentWorld(), links: SUB_LINKS, fieldSpecs: { Assignees: {} } },
+			async ({ act, srv }) => {
+				const payload = await call(act, { action: "claim", ref: `${PROJECT}#1`, start: true });
+				expect(payload.claimed).toBe(true);
+				// 本票的契约只覆盖 update.targetState；这条断言把「claim 不做派生检查」钉成
+				// 机器可判的事实，而不是一句散文声明（将来若给 claim 也加，这条会红并逼你改票）。
+				expect("derivationWarning" in payload).toBe(false);
+				expect(linksRequests(srv)).toEqual([]);
+			}
+		);
+	});
+
 	it("T10 · links 查询失败 ⇒ 不告警也**不失败**（提示不是守卫），流转照常返回", async () => {
 		await withWorld(
 			{ issues: parentWorld(), links: SUB_LINKS, failLinks: true },
