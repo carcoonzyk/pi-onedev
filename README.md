@@ -49,10 +49,10 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 
 | 工具 | Tier | 用途 |
 | --- | --- | --- |
-| `onedev_issue` | 1 | `get`（`method` 选读法：get / get_comments / get_sub_issues / get_parent / get_fields；`include`/`exclude` 裁剪字段族）· `create`（`parentRef` 直挂父票、`subIssues` 批量派生、`templateKind` 模板回填、`fields` 工单字段）· `update`（`descriptionMode` ＋ `descriptionEdits` 锚点外科编辑 ＋ `fields` 工单字段（Type/Priority/Build/Assignees，写后回读校验））· `close`（单个 `ref` 或批量 `refs[]`，内置 Map Guard）· `reopen` · `list` · `template` |
+| `onedev_issue` | 1 | `get`（`method` 选读法：get / get_comments / get_sub_issues / get_parent / get_fields；`include`/`exclude` 裁剪字段族）· `create`（`parentRef` 直挂父票、`subIssues` 批量派生、`templateKind` 模板回填、`fields` 工单字段）· `update`（`descriptionMode` ＋ `descriptionEdits` 锚点外科编辑 ＋ `fields` 工单字段（Type/Priority/Build/Assignees，写后回读校验）＋ `targetState` 状态流转（真名或 `states` 别名，回读告警））· `close`（单个 `ref` 或批量 `refs[]`，内置 Map Guard）· `reopen` · `list` · `template` |
 | `onedev_comment` | 1 | `add` / `list`（窗口化：`limit` / `offset` / `order`） |
 | `onedev_ready` | 1 | 非终态＋未指派＋叶子＋无阻塞 frontier；阻塞轴恒开且下推（默认 link 名 `Blocked By`，`blockingLinkNames` 可覆盖），`mapRef` 锚定到某张地图；**全部判据（含阻塞）下推为单条 query（恒 1 请求、零 per-issue 跟单）**，另支持 `titlePrefix` / `query` / `closedStates` 服务端过滤 |
-| `onedev_act` | 2 | 运维聚合：`claim` · `link`（add / list / remove）· `pulls` · `builds` · `iterations`（含排期与工时同源）· `projects` · `search` · `context`（whoami / health / config）· `attachment`（二进制证据上传）· `audit`（变更时间线）· `worklog`（工时）· `schema`（契约自省） |
+| `onedev_act` | 2 | 运维聚合：`claim`（可选 `start:true` 认领后切到 `states.inProgress`，流转失败只告 `stateWarning`）· `link`（add / list / remove）· `pulls` · `builds` · `iterations`（含排期与工时同源）· `projects` · `search` · `context`（whoami / health / config）· `attachment`（二进制证据上传）· `audit`（变更时间线）· `worklog`（工时）· `schema`（契约自省） |
 
 查询语言注意：项目路径必须全路径加引号（`"Project" is "infra"`），裸名匹配不到。
 
@@ -64,11 +64,12 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 
 - **统一操作简报（OpBrief）**：单操作成功即返 `ref/number/state/title/urlHint/webUrl/oneLiner`，调用方零回查续链。
 - **批量聚合**：`onedev_issue({action:"close"})` 接受 `refs[]`，统一返 `{total, succeeded, failed, results}`，部分失败不中断其余，失败项自带 `{ref, code?, message}`。
-- **幂等 noop**：close/reopen 目标态已是当前态时直接成功返 `{noop: true, ...}`（不发请求），聚合计入 succeeded——重试安全。
+- **幂等 noop**：close/reopen/update(targetState) 目标态已是当前态时直接成功返 `{noop: true, ...}`（不发请求）——重试安全。
+- **状态流转面（#156）**：`update({targetState})` 能切到**任意非终态**（`In Progress` / `In Review` / 自定义），收真名或 config `states` 别名。两条零 HTTP 硬约束：终态目标被拒（关单入口只允许 `close`，否则 Map Guard 可被绕过）、comment 无 targetState 被拒（update 没有独立评论通道）。流转后**回读**：被实例自动流转改写 ⇒ `stateWarning`（不静默）。`claim({start:true})` 认领后自动切 `states.inProgress`，且失败分离（`claimed:true` + `stateWarning`）。
 - **认领防竞争**：claim 走 check→set→verify 三步，争用时返回持有人与时间而非静默覆盖。
 - **写入卫生（text-hygiene）**：create/update/comment 发 REST 前自动把字面转义（字面反斜杠 n、t 等，代码段内除外）修复为真实字符，提示经结果的 `hygiene` 字段回报；疑似乱码只告警不阻断。
 - **标量体直发＋WIRE_HYGIENE 断言**：description/title 等标量端点字符串体原样上送（OneDev 逐字存储）；发送前检测到二次 JSON 编码特征（引号开头＋字面转义换行）即拒发报 `WIRE_HYGIENE`——bug 级异常绝不静默修。
-- **状态流转防呆**：close / reopen 在目标态未命中转换规则（HTTP 406）时，错误 hint 列出候选状态名，LLM 无需瞎猜。
+- **状态流转防呆**：close / reopen / update 在目标态未命中转换规则（HTTP 406）时，错误 hint 列出候选状态名（`states` 别名表 + `closedStates` + `reopenState`，不掺 stock 四态），LLM 无需瞎猜。
 
 ### 傻瓜化通知
 

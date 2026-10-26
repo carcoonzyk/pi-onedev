@@ -32,10 +32,10 @@ pi 编码代理的 OneDev 集成扩展（TypeScript）。工具面对标 `pi-git
 
 | 工具 | 操作 | 备注 |
 | --- | --- | --- |
-| onedev_issue | get（`method`：get / get_comments / get_sub_issues / get_parent / get_fields；`depth` 支持 1..N 或 `"all"` 真递归）/ create（`parentRef` 直挂父单、`subIssues` 批量派生）/ update（`descriptionMode` replace·append ＋ `descriptionEdits` 锚点外科编辑）/ close（批量 refs:[], closeMap 可选）/ reopen / list（state·query·offset）/ template | 读法用 `method` 统一（`tree:true` 仅为等价别名）；`include`/`exclude` 裁剪字段族，`verbose` 降为 `include:["all"]` 语法糖；custom fields 即标签体系；close 内置 Map Guard |
+| onedev_issue | get（`method`：get / get_comments / get_sub_issues / get_parent / get_fields；`depth` 支持 1..N 或 `"all"` 真递归）/ create（`parentRef` 直挂父单、`subIssues` 批量派生）/ update（`descriptionMode` replace·append ＋ `descriptionEdits` 锚点外科编辑 ＋ `targetState` 状态流转）/ close（批量 refs:[], closeMap 可选）/ reopen / list（state·query·offset）/ template | 读法用 `method` 统一（`tree:true` 仅为等价别名）；`include`/`exclude` 裁剪字段族，`verbose` 降为 `include:["all"]` 语法糖；custom fields 即标签体系；close 内置 Map Guard；`targetState` 收真名或 config `states` 别名（终态目标零 HTTP 被拒 ⇒ 关单入口唯一），流转后回读、被自动流转改写 ⇒ `stateWarning` |
 | onedev_comment | add / list（`limit`·`offset`·`order`） | 客户端窗口化：limit 超上限直接报错，绝不静默钳制 |
 | onedev_ready | **frontier 组合查询** | open + 无未关 blocking 依赖（方向性入边 incoming-only，source 侧不阻断）+ 未指派 + 叶子 + （`mapRef` 给定时）属该地图；阻塞轴**恒开**（link 名 `Blocked By` 默认，`blockingLinkNames` 可覆盖，无关闭口子；实例缺该 spec ⇒ 结构化错误点名，绝不退回未过滤）；**全部判据下推为单条 query（恒 1 请求）**；wayfinder 核心操作 |
-| onedev_act | claim / link / pulls / builds / iterations / projects / search / context / attachment / audit / worklog / schema | 次要与运维动作聚合（`link` 含 parent-child `specId` 1: source=父侧, target=子侧；blocking `specId` 3: 方向性入边阻断 incoming-only, source=blocker, target=blocked，已实测确认）；`schema` 提供字段池/链接名/查询 DSL/提交规范自省，能力闸门 403≠404≠406 |
+| onedev_act | claim / link / pulls / builds / iterations / projects / search / context / attachment / audit / worklog / schema | 次要与运维动作聚合（`link` 含 parent-child `specId` 1: source=父侧, target=子侧；blocking `specId` 3: 方向性入边阻断 incoming-only, source=blocker, target=blocked，已实测确认）；`schema` 提供字段池/链接名/查询 DSL/提交规范自省，能力闸门 403≠404≠406；`claim` 可带 `start:true` 认领后切到 config `states.inProgress`（失败分离：`claimed:true` + `stateWarning`） |
 
 ### 次级动作的已实测细节（不因聚合而丢失）
 

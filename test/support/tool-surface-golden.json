@@ -3,7 +3,7 @@
 		{
 			"name": "onedev_issue",
 			"label": "OneDev Issue",
-			"description": "onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 \"all\" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:[\"all\"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填；⑦ fields 是工单字段（Type / Priority / Build / Assignees 与本实例字段池同名，非「自定义」专属）：create/update 写入（写后回读校验），close/reopen 是工作流 promptFields；非法值/不存在的字段 ⇒ VALIDATION 信封点名字段并列可选值。",
+			"description": "onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 \"all\" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:[\"all\"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填；⑦ fields 是工单字段（Type / Priority / Build / Assignees 与本实例字段池同名，非「自定义」专属）：create/update 写入（写后回读校验），close/reopen 是工作流 promptFields；非法值/不存在的字段 ⇒ VALIDATION 信封点名字段并列可选值；⑧ update 支持 targetState（真名或 config states 别名）+ comment 留痕：别名解析与 closed 守卫零 HTTP（关单入口只允许 close，Map Guard 因而不可绕过）；已在目标态 ⇒ 零 POST + noop:true；流转后回读，被实例自动流转改写 ⇒ stateWarning。",
 			"promptSnippet": "OneDev issue lifecycle & sub-issues tree management",
 			"parameters": {
 				"type": "object",
@@ -192,7 +192,7 @@
 					},
 					"comment": {
 						"type": "string",
-						"description": "close/reopen: 流转留痕评论"
+						"description": "close/reopen/update(targetState): 流转留痕评论。update 侧只在带 targetState 时有意义（孤立 comment ⇒ 零 HTTP VALIDATION）"
 					},
 					"confidential": {
 						"type": "boolean",
@@ -208,6 +208,10 @@
 					"closeMap": {
 						"type": "boolean",
 						"description": "close: 允许关闭 wayfinder 主地图（Type 含 map）而不触发复活"
+					},
+					"targetState": {
+						"type": "string",
+						"description": "update: 状态流转目标（**真名或 config states 别名**，如 inProgress / In Review）。解析：states 别名表（大小写不敏感）→ 原样透传。**不得指向 closedStates 内任何状态**（零 HTTP VALIDATION，指路 close：关单唯一入口，Map Guard 因此不被绕过）；目标态已是当前态 ⇒ 零 POST、noop:true、comment 不写；流转后**回读**，被实例自动流转改写 ⇒ stateWarning"
 					},
 					"state": {
 						"type": "string",
@@ -248,7 +252,7 @@
 				}
 			},
 			"executeArity": 2,
-			"executeDigest": "eb1feb5209c17bf6036943b6ad59d3f6f32e2421bc7d7957b667b7e1537275e5"
+			"executeDigest": "59e2a7236b1eb2d67973d76b51401e9fd2019237b4f3b20f9f6c83fc56de7d9d"
 		},
 		{
 			"name": "onedev_comment",
@@ -395,7 +399,7 @@
 		{
 			"name": "onedev_act",
 			"label": "OneDev Act",
-			"description": "onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: claim | link | pulls | builds | iterations | projects | search | context | attachment | audit | worklog | schema。特性：① attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；② audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；③ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；④ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）；⑤ link 语义化依赖（list 用 view: blocked_by|blocking|all，每条边带 direction/peerRef/peerState/open；add/remove 用 relation 换算 source=blocker/target=blocked，旧 specId 形态保留；source===target 自环拒绝）。",
+			"description": "onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: claim | link | pulls | builds | iterations | projects | search | context | attachment | audit | worklog | schema。特性：① claim 认领（防竞争：写前复查 + 写后回读）+ 可选 start:true 认领成功后切到 config states.inProgress（失败分离：claimed:true + stateWarning）；② attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；③ audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；④ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；⑤ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）；⑥ link 语义化依赖（list 用 view: blocked_by|blocking|all，每条边带 direction/peerRef/peerState/open；add/remove 用 relation 换算 source=blocker/target=blocked，旧 specId 形态保留；source===target 自环拒绝）。",
 			"promptSnippet": "OneDev secondary action aggregator (claim/link/pulls/builds/iterations/projects/search/context/attachment/audit/worklog/schema)",
 			"parameters": {
 				"type": "object",
@@ -486,6 +490,10 @@
 					"user": {
 						"type": "string",
 						"description": "claim: 指定认领者用户名 (默认当前登录账号)"
+					},
+					"start": {
+						"type": "boolean",
+						"description": "claim: 认领成功后把票切到 config states.inProgress（如 In Progress）。失败分离：认领成功 + 流转失败 ⇒ claimed:true + stateWarning（不把整个 claim 判失败）；未配置 states.inProgress ⇒ 零 HTTP VALIDATION"
 					},
 					"linkAction": {
 						"anyOf": [
@@ -704,7 +712,7 @@
 				}
 			},
 			"executeArity": 2,
-			"executeDigest": "731c7b5d593d103d2a410bdd7fea2f9457a760b208db346ba548feed31dc7930"
+			"executeDigest": "67a5c398c3d841c92dc8648e31ec1e5b07d56f0fbe1eef0c5b99c0ec94928402"
 		}
 	]
 }

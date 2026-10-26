@@ -21,6 +21,8 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 
 ## Hard facts — 踩过就会再踩
 
+- **状态名全走 config（#156）**：`closedStates`（终态集，默认 `["Closed"]`）、`reopenState`（默认 `"Open"`）、`states`（别名表，如 `{"inProgress":"In Progress","inReview":"In Review"}`），`src` 内**不硬编码任何实例状态名**（`In Progress` / `In Review` 只存在于配置）。`update({targetState})` 的别名解析、closed 守卫、406 候选集全部是零 HTTP 纯函数（`src/issues/state-target.ts`），守卫 `test/guards/state-target.guard.test.ts` + `test/guards/state-transition-target.guard.test.ts` 钉住。
+
 - **密级走独立端点（#66，一手实测 2026-10-26）**：`POST /issues/{id}/confidential`，`content-type: application/json`、**实体体就是那个布尔值本身**（`true` / `false`）；回读 `GET /issues/{id}` 的 `confidential` 字段为真值。创建接口的 `confidential` 字段**未在本实例验证** ⇒ 插件不往创建体里塞它，改为"建票后立刻置密 + 回读"。**定向授权面**（`POST /issue-authorizations` / `GET /issues/{id}/authorizations`）不在 #66 范围，另立票。
 
 - **Sub Issues(spec 1) 是 1:N**：一张子票**只能有一个父**。迁移父子关系必须**先断旧边、再挂新边**（先挂会 400；`src/errors.ts` 会把服务端原话翻成「该工单已有一个父节点」）。断边先用 `onedev_act({action:"link", linkAction:"list", ref})` 取 `linkId`，再 `linkAction:"remove"`。
@@ -105,12 +107,13 @@ await onedev_issue({action:"create", project:"infra", title:"Map 2", fields:{Typ
 - `update`: `ref` + `title` / `description` / `descriptionEdits` / `confidential` / `fields`（任一即可），可选 `descriptionMode:"replace"`(默认，整段覆盖) | `"append"`（先读当前正文再追加，用空行分隔；GET-modify-write，**非原子**）。不传 `descriptionMode` 时行为与旧版完全一致；`append` 不带 `description`、或 `description` 与 `descriptionEdits` 同传 ⇒ VALIDATION（均在任何 REST 调用之前报错）。`descriptionEdits:[{oldText,newText}]` 是锚点外科编辑：每个 `oldText` 必须恰好命中一次（否则 VALIDATION + 命中次数 + 锚点候选，**零写入**），所有 edits 对同一份原始正文匹配（重叠即拒），原子一次 GET → 一次 POST，返回 `descriptionDeltas`（每条锚点/行号/长度变化）；与 `description`、`descriptionMode` 均互斥。`confidential` 走 `POST /issues/{id}/confidential`（实体体即布尔值），**写后回读**校验：回读不匹配 ⇒ `UPSTREAM`，绝不假报成功。`fields` 走 **`POST /issues/{id}/fields`**（**整体替换**，不碰 title/description），写后回读逐字段校验，`updated` 里出现 `"fields"` 并带回回读值
 - `close`: `ref` 或 `refs:[...]`（批量、部分失败不中断 → `{total,succeeded,failed,results}`，成功项=op brief、失败项=`{ref,code,message}`）+ 可选 `comment` + 可选 `fields`（状态流转字段写入：工作流 **promptFields** 强约束靠它过关；批量时同一份字段应用到每个 ref，形状在发请求前校验）；内置 **Map Guard**：父单 `Type` 含 `map` 的根单不会被连带关闭（真要关须显式 `closeMap:true`）
 - `reopen`: `ref`（单个）+ 可选 `comment` + 可选 `fields`（同 `close`）
+- **状态流转面（#156，`update` 的第三类写入）**：`update({ref, targetState, comment?, ...})` 切到**任意非终态**（`In Progress` / `In Review` / 自定义态）。`targetState` 收**真名或 config `states` 别名**（键与输入都大小写不敏感；未命中原样透传让服务端说话）。四条零 HTTP 前置：终态目标（`closedStates` 内任何状态）⇒ `VALIDATION` 并指路 `close`（**关单入口唯一**：`close` 是唯一挂 **Map Guard** 的路径，多一个入口 = 守护可被绕过）；`comment` 无 `targetState`（update 没有独立评论通道）⇒ `VALIDATION`。已在目标态 ⇒ 零 POST + `noop:true` + `comment` 不写（幂等）。流转后**回读** `GET /issues/{id}`：回读态 = `readbackState`，与目标不一致（实例自动流转会在写入后抢方向盘：推分支→`In Progress`、开 PR→`In Review`）⇒ `stateWarning`；回读不可用 ⇒ `stateVerified:false`（**不**谎报“被改写”）。字段/正文写入排在流转**之前**，故一次调用可「改字段 + 切状态 + 留痕」。
 - `list`: `project` / `state` / `query`（原始 DSL）/ `limit`（默认 50）/ `offset`（单页窗口；给了 offset 即绕过自动翻页）
   - 返回形状：`{returned, truncated, nextOffset, issues, hint?}`（pi-onedev#112）。**旧的 `total` 已删**——它的值只是返回条数，却在冒充「一共有几条」；真总数拿不到就**省略**，绝不塞返回条数。
   - `truncated` = 本次返回**未证明**覆盖全集（分批路径已观察到短页/空页 ⇒ `false` + `nextOffset:null`；因 `limit` 上限而停且没见过短页 ⇒ `true` + `nextOffset` 指向续读点）。`offset` 单页窗口只有一次请求，故走保守判据：满窗口一律 `truncated:true`（猜「刚好取完」猜错就是静默少给）。
   - 完整性判据的**单一真相**在 `src/list-envelope.ts`（与 `onedev_comment list`、`pulls`/`builds`/`iterations` 共用同一份计算）。
 
-转换都走 `POST /issues/{id}/state-transitions`（载荷 `{state, fields, comment}`）；已在目标态时幂等（`noop:true`）。目标态取自配置 `closedStates` / `reopenState`；406 自定义态拒绝时 hint 会列出候选状态名。
+转换都走 `POST /issues/{id}/state-transitions`（载荷 `{state, fields, comment}`）；已在目标态时幂等（`noop:true`）。目标态来源：`close` → `closedStates[0]`、`reopen` → `reopenState`、`update` → 调用方给的 `targetState`；406 自定义态拒绝时 hint 会列出候选状态名——候选集 = `states` 别名表取值 + `closedStates` + `reopenState`（**不再掺 stock 四态**：本实例真名是 `In Progress`/`In Review`，stock 名单与它对不上）。
 
 **promptFields 缺字段（#69）**：若实例给流转配了 `promptFields`（如强制 `Resolution`），不带 `fields` 会被服务端拒绝。拒绝文案命中必填语义时，错误信封升格为 `code:"STATE_TRANSITION"` 并在 **message + hint** 里点名缺的字段（服务端未给字段名时明说"未给出字段名"，不臆造），照提示在 `fields` 里补齐即可过关。
 
@@ -140,7 +143,7 @@ await onedev_issue({action:"create", project:"infra", title:"Map 2", fields:{Typ
 
 ### `onedev_act` — 运维聚合
 
-- `claim`: `ref`（+ 可选 `user`）— anti-race: check → set → 回读校验
+- `claim`: `ref`（+ 可选 `user`）— anti-race: check → set → 回读校验。可选 `start:true`（#156）：认领成功后切到 config `states.inProgress`（如 `In Progress`），**失败分离**——认领成功 + 流转失败 ⇒ `claimed:true` + `stateWarning`（票已经归你了，假装没认领就是撒谎）；未配置 `states.inProgress` ⇒ 零 HTTP `VALIDATION`（不硬编码状态名、也不静默无操作）
 - `link`: `linkAction:"add"|"list"|"remove"`；add 用 `source` / `target` / `specId`，list 用 `ref`，remove 用 `linkId`
 - `projects`: 无参=列表；`ref`=取单个（拿 `cloneUrl` / `httpCloneUrl`）；`name`(+`description`)=创建（创建后把 group `pi-agents` 授 Code Writer）
 - `search`: `query`（OneDev DSL）+ 可选 `project` / `limit`
