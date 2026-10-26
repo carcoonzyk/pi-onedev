@@ -16,6 +16,7 @@
 import type { OneDevClient } from "../client.js";
 import { assertConfidentialFlag } from "../issues/confidential.js";
 import { createIssue } from "../issues/create.js";
+import type { FieldValues } from "../issues/field-errors.js";
 import { resolveCreateDescription } from "../issues/templates.js";
 import { addLink } from "../links.js";
 import * as projectsOps from "../projects.js";
@@ -26,6 +27,8 @@ export interface CreateIssueFlowInput {
 	title: string;
 	description?: string;
 	confidential?: boolean;
+	/** #61: 自定义字段（键 = display name，多值用数组）；形状校验在建单之前完成。 */
+	fields?: FieldValues;
 	parentRef?: string;
 	subIssues?: { title: string; description?: string }[];
 	/** #81: 模板 kind（不传 description 时由它自动回填正文）。 */
@@ -59,6 +62,8 @@ export async function createIssueFlow(
 		title: input.title,
 		description: auto.description,
 		confidential: input.confidential,
+		// #61: 自定义字段写在建单本身（非法值 ⇒ 服务端不建票，错误信封点名字段）。
+		fields: input.fields,
 	});
 	const currentRef = `${proj.path}#${created.number}`;
 

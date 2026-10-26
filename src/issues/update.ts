@@ -2,6 +2,7 @@
  * Issue **改档** 面：单条 update + 批量 batch update（pi-onedev#45 从 `src/issues.ts` 拆出）。
  *
  * REST：POST /issues/{id}/title | /description（raw scalar body）；
+ * POST /issues/{id}/fields（自定义字段，**整体替换**，见 ./fields.ts）；
  * POST /issues/{id}/state-transitions 在 ./transition.ts。
  */
 
@@ -16,6 +17,9 @@ import {
 	assertDescriptionEditsShape,
 	planDescriptionEdits,
 } from "./description-edits.js";
+import type { FieldValues } from "./field-errors.js";
+import { assertFieldsShape } from "./field-shape.js";
+import { writeIssueFields } from "./fields.js";
 import { issueOpBrief } from "./read.js";
 import { resolveIssue } from "./ref.js";
 import {
@@ -38,6 +42,8 @@ export interface BatchUpdateResult extends Partial<OpBrief> {
 	confidential?: boolean;
 	/** #42: 逐条锚点编辑的 diff 摘要（`updated` 含 "description" 且走 descriptionEdits 时才带）。 */
 	descriptionDeltas?: EditDelta[];
+	/** #61: `updated` 含 "fields" 时带回**回读**到的字段实际值。 */
+	fields?: Record<string, unknown>;
 	error?: string;
 }
 export async function updateIssuesBatch(
@@ -163,6 +169,11 @@ export interface UpdateIssueInput {
 	 * 接线见 {@link applyDescriptionEdits}。
 	 */
 	descriptionEdits?: DescriptionEdit[];
+	/**
+	 * #61: 自定义字段写入（`POST /issues/{id}/fields`，**整体替换**给定字段的值）。
+	 * 与 title/description 走**不同端点**，写后回读逐字段校验。
+	 */
+	fields?: FieldValues;
 }
 
 /**
@@ -206,6 +217,8 @@ export async function updateIssue(
 		if (input.descriptionEdits !== undefined) assertDescriptionEditsShape(input.descriptionEdits);
 		// #66 前置校验：密级必须是布尔（在解析/写入之前，零 HTTP）。
 		if (input.confidential !== undefined) assertConfidentialFlag(input.confidential);
+		// #61 前置校验：fields 形状（空对象 / null / 非法值类型）在建单之外也先拦，零 HTTP。
+		if (input.fields !== undefined) assertFieldsShape(input.fields);
 		const wire = await resolveIssue(cli, ref, defaultProject);
 		const changed: string[] = [];
 		const hygieneLists: string[][] = [];
@@ -236,8 +249,14 @@ export async function updateIssue(
 			confidential = (await setConfidentialById(cli, wire.id, input.confidential)).confidential;
 			changed.push("confidential");
 		}
+		let writtenFields: Record<string, unknown> | undefined;
+		if (input.fields !== undefined) {
+			// #61：字段走独立端点（整体替换语义），并**回读**确认（静默丢弃 ⇒ 响亮失败）。
+			writtenFields = (await writeIssueFields(cli, wire.id, input.fields)).fields;
+			changed.push("fields");
+		}
 		if (changed.length === 0)
-			throw new Error("update 需提供 title / description / confidential 中的至少一项");
+			throw new Error("update 需提供 title / description / confidential / fields 中的至少一项");
 		const brief = await issueOpBrief(cli, {
 			...wire,
 			...(input.title !== undefined ? { title: input.title } : {}),
@@ -247,6 +266,7 @@ export async function updateIssue(
 			ref,
 			updated: changed,
 			...(confidential !== undefined ? { confidential } : {}),
+			...(writtenFields !== undefined ? { fields: writtenFields } : {}),
 			number: brief.number,
 			id: brief.id,
 			state: brief.state,
