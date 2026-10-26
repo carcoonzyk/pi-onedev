@@ -49,7 +49,7 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 
 | 工具 | Tier | 用途 |
 | --- | --- | --- |
-| `onedev_issue` | 1 | `get`（`method` 选读法：get / get_comments / get_sub_issues / get_parent / get_fields；`include`/`exclude` 裁剪字段族）· `create`（`parentRef` 直挂父票、`subIssues` 批量派生、`templateKind` 模板回填）· `update`（`descriptionMode` ＋ `descriptionEdits` 锚点外科编辑）· `close`（单个 `ref` 或批量 `refs[]`，内置 Map Guard）· `reopen` · `list` · `template` |
+| `onedev_issue` | 1 | `get`（`method` 选读法：get / get_comments / get_sub_issues / get_parent / get_fields；`include`/`exclude` 裁剪字段族）· `create`（`parentRef` 直挂父票、`subIssues` 批量派生、`templateKind` 模板回填、`fields` 自定义字段）· `update`（`descriptionMode` ＋ `descriptionEdits` 锚点外科编辑 ＋ `fields` 自定义字段，写后回读校验）· `close`（单个 `ref` 或批量 `refs[]`，内置 Map Guard）· `reopen` · `list` · `template` |
 | `onedev_comment` | 1 | `add` / `list`（窗口化：`limit` / `offset` / `order`） |
 | `onedev_ready` | 1 | 非终态＋未指派＋叶子＋无阻塞 frontier；`blockingSpecIds` 必填（fail-closed），`mapRef` 锚定到某张地图；除阻塞过滤外全部下推为**单条 query（恒 1 请求）**，另支持 `titlePrefix` / `query` / `closedStates` 服务端过滤 |
 | `onedev_act` | 2 | 运维聚合：`claim` · `link`（add / list / remove）· `pulls` · `builds` · `iterations`（含排期与工时同源）· `projects` · `search` · `context`（whoami / health / config）· `attachment`（二进制证据上传）· `audit`（变更时间线）· `worklog`（工时）· `schema`（契约自省） |

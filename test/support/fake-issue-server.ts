@@ -39,6 +39,16 @@ export interface FakeIssue extends EvalIssue {
 	/** 覆盖默认 reaction 计数（默认全部为 0）。 */
 	counts?: Record<string, number>;
 	comments?: { id: number; userId?: number; date?: string; content: string }[];
+	/** 工单自定义字段的实际值（`GET /issues/{id}/fields` 的真相源，pi-onedev#61）。 */
+	fieldValues?: Record<string, unknown>;
+}
+
+/** 字段规格（模拟 `/settings/issue.fieldSpecs` 的判定面，pi-onedev#61）。 */
+interface FakeFieldSpec {
+	/** 可用枚举值；空/未给 = 不错枚举校验。 */
+	choices?: string[];
+	/** 与 `ChoiceField.allowEmpty` 同义：`false` 时写空值 ⇒ 400。默认 true。 */
+	allowEmpty?: boolean;
 }
 
 interface FakeIssueRequest {
@@ -62,6 +72,19 @@ export interface FakeIssueServerOptions {
 	requireTransitionFields?: string[];
 	/** 模拟"服务端回了 200 但密级没变"（#66 的写后回读校验判据）。 */
 	ignoreConfidential?: boolean;
+	/**
+	 * 字段池（pi-onedev#61）：未登记的字段名 ⇒ 406 `Undefined field: <name>`；
+	 * `choices` 命不中 ⇒ 400 JSON 字符串 `Invalid choice values: [...]`；
+	 * `allowEmpty=false` 且写空 ⇒ 400 明文 `Invalid fields: <name> (value must not be empty, …)`。
+	 * 三种形态逐字对齐服务端实测输出（`FieldUtils` + `ChoiceInput` + 三个 ExceptionHandler）。
+	 */
+	fieldSpecs?: Record<string, FakeFieldSpec>;
+	/** 模拟"服务端回了 200 但字段值没变"（#61 的写后回读校验判据）。 */
+	ignoreFieldWrites?: boolean;
+	/** `/tod/get-valid-issue-fields` 的回吐（不给 ⇒ 404，字段自省走降级路径）。 */
+	validIssueFields?: Record<string, unknown> | null;
+	/** `/settings/issue` 的 `fieldSpecs`（不给 ⇒ 404，模拟非管理员拿不到结构化枚举）。 */
+	issueSettingSpecs?: unknown[] | null;
 }
 
 export interface FakeIssueServer {
@@ -76,6 +99,10 @@ export interface FakeIssueServer {
 	confidentialPosts: { id: number; body: string }[];
 	/** POST /issues/{id}/state-transitions 收到的 JSON 体。 */
 	transitions: { id: number; body: Record<string, unknown> }[];
+	/** POST /issues/{id}/fields 收到的 JSON 体（pi-onedev#61）。 */
+	fieldPosts: { id: number; body: Record<string, unknown> }[];
+	/** 某工单当前的自定义字段值（回读真相源）。 */
+	fieldValuesOf(id: number): Record<string, unknown>;
 	confidentialOf(id: number): boolean;
 	setTransitionFailure(next: { status: number; body: string } | null): void;
 	reset(): void;
@@ -104,10 +131,57 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 	const creates: Record<string, unknown>[] = [];
 	const confidentialPosts: { id: number; body: string }[] = [];
 	const transitions: { id: number; body: Record<string, unknown> }[] = [];
+	const fieldPosts: { id: number; body: Record<string, unknown> }[] = [];
 	const confidential = new Map<number, boolean>();
 	let transitionFailure = opts.transitionFailure ?? null;
 	const requiredFields = opts.requireTransitionFields ?? [];
 	const ignoreConfidential = opts.ignoreConfidential === true;
+	const fieldSpecs = opts.fieldSpecs ?? {};
+	const ignoreFieldWrites = opts.ignoreFieldWrites === true;
+
+	/** fixture 的工单字段值真相源（`GET /issues/{id}/fields` 读它）。 */
+	const fieldValuesOf = (id: number): Record<string, unknown> => {
+		const hit = issues.find((i) => i.id === id);
+		return { Assignees: [], ...(hit?.fieldValues ?? {}) };
+	};
+
+	/**
+	 * 字段写入校验：三形态逐字对齐服务端实测输出（见 `FakeIssueServerOptions.fieldSpecs`）。
+	 * 返回 null = 通过。
+	 */
+	const fieldRejection = (
+		fields: Record<string, unknown>
+	): { status: number; body: string; json?: boolean } | null => {
+		const badValues: string[] = [];
+		for (const [name, raw] of Object.entries(fields)) {
+			const spec = fieldSpecs[name];
+			if (!spec) return { status: 406, body: `Undefined field: ${name}` };
+			const values = Array.isArray(raw) ? raw.map((v) => String(v)) : [String(raw)];
+			if (values.length === 0 && spec.allowEmpty === false) {
+				const choices = (spec.choices ?? []).join(", ");
+				return {
+					status: 400,
+					body: `Invalid fields: ${name} (value must not be empty, and should take one or more of: ${choices})`,
+				};
+			}
+			const choices = spec.choices ?? [];
+			if (choices.length > 0) badValues.push(...values.filter((v) => !choices.includes(v)));
+		}
+		if (badValues.length > 0) {
+			// 服务端对这形态回的是 **JSON 字符串体** `"Invalid choice values: [x]"`，且不含字段名。
+			return { status: 400, body: `Invalid choice values: [${badValues.join(", ")}]`, json: true };
+		}
+		return null;
+	};
+
+	/** 写字段失败统一回包（文件上方两处调用共用一份形态）。 */
+	const rejectFields = (
+		res: http.ServerResponse,
+		reject: { status: number; body: string; json?: boolean }
+	) =>
+		reject.json
+			? reply(res, reject.status, reject.body)
+			: replyText(res, reject.status, reject.body);
 
 	const paths = [...new Set(issues.map((i) => i.projectPath))];
 	const projectIds: Record<string, number> =
@@ -192,6 +266,12 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 				record.body = b;
 				const body = JSON.parse(b) as Record<string, unknown>;
 				creates.push(body);
+				// #61：建单体的 fields 同样先校验；非法 ⇒ **一张票都不建**（与 FieldUtils 调用顺序同构）。
+				const givenFields = body.fields;
+				if (givenFields !== undefined && givenFields !== null) {
+					const reject = fieldRejection(givenFields as Record<string, unknown>);
+					if (reject) return rejectFields(res, reject);
+				}
 				const projectPath = pathOfId.get(Number(body.projectId)) ?? paths[0];
 				const id = Math.max(0, ...issues.map((i) => i.id)) + 1;
 				const number = Math.max(0, ...issues.map((i) => i.number)) + 1;
@@ -202,12 +282,43 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 					state: "Open",
 					projectPath,
 					description: typeof body.description === "string" ? body.description : undefined,
+					...(givenFields !== undefined && givenFields !== null
+						? { fieldValues: givenFields as Record<string, unknown> }
+						: {}),
 				};
 				issues.push(created);
 				if (body.confidential === true) confidential.set(id, true);
 				reply(res, 200, id);
 			});
 			return;
+		}
+
+		// #61：自定义字段写入（**整体替换**；不碰 title/description）。
+		const fieldsEndpoint = /^\/~api\/issues\/(\d+)\/fields$/.exec(path);
+		if (fieldsEndpoint && req.method === "POST") {
+			const id = Number(fieldsEndpoint[1]);
+			readBody(req, (b) => {
+				record.body = b;
+				const body = JSON.parse(b) as Record<string, unknown>;
+				fieldPosts.push({ id, body });
+				const reject = fieldRejection(body);
+				if (reject) return rejectFields(res, reject);
+				const hit = issues.find((i) => i.id === id);
+				if (hit && !ignoreFieldWrites) hit.fieldValues = { ...(hit.fieldValues ?? {}), ...body };
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end("");
+			});
+			return;
+		}
+
+		// #61：字段自省的两个端点（供错误信封"列可选值"；不给就 404，模拟降级）。
+		if (path === "/~api/tod/get-valid-issue-fields" && req.method === "GET") {
+			if (!opts.validIssueFields) return reply(res, 404, {});
+			return reply(res, 200, opts.validIssueFields);
+		}
+		if (path === "/~api/settings/issue" && req.method === "GET") {
+			if (!opts.issueSettingSpecs) return reply(res, 403, {});
+			return reply(res, 200, { fieldSpecs: opts.issueSettingSpecs });
 		}
 
 		const confidentialEndpoint = /^\/~api\/issues\/(\d+)\/confidential$/.exec(path);
@@ -267,7 +378,7 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 			const id = Number(sub[1]);
 			const hit = issues.find((i) => i.id === id);
 			if (!hit) return reply(res, 404, {});
-			if (sub[2] === "fields") return reply(res, 200, { Assignees: [] });
+			if (sub[2] === "fields") return reply(res, 200, fieldValuesOf(id));
 			if (sub[2] === "comments") return reply(res, 200, hit.comments ?? []);
 			return reply(
 				res,
@@ -310,6 +421,8 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 		creates,
 		confidentialPosts,
 		transitions,
+		fieldPosts,
+		fieldValuesOf,
 		confidentialOf: (id) => confidential.get(id) ?? false,
 		setTransitionFailure(next) {
 			transitionFailure = next;
@@ -319,6 +432,7 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 			creates.length = 0;
 			confidentialPosts.length = 0;
 			transitions.length = 0;
+			fieldPosts.length = 0;
 		},
 		stop: () => new Promise<void>((resolve) => server.close(() => resolve())),
 	};
