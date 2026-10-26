@@ -175,6 +175,21 @@ npm run gate   # build → check → test 全绿即健康
 测试中的 toolkit-guard 三断言盯防"包能否被 pi 正确加载"：
 dist 可加载、pi.extensions 目标存在、exports 与 extensions 一致。
 
+### 工具面 golden 的重锚（#111）
+
+`test/support/tool-surface-golden.json` 是逐字段全等快照（4 个 `onedev_*` 的
+name/label/description/promptSnippet/parameters/executeArity/executeDigest）。**改了注册面就必须重锚**，
+而重锚**只能**跑生成器：
+
+```bash
+npm run gen:golden   # scripts/gen-tool-surface-golden.mjs
+```
+
+- **禁止手工编辑 golden**：手工改错不会报错 —— 它把基线挪到一个错误值，守卫对着错误基线**永远绿**（这就是 #111 的立项理由）。
+- 生成器走 **Vite 的 SSR 变换**采集（与守卫同一条管线）；裸 `node` 取到的 `executeDigest` 是**另一组值**——这正是它不自己 fork 采集逻辑的原因。
+- 四条不变式：① 干净树跑一次逐字节不变；② 除 golden 自身外任何未提交改动 ⇒ 拒跑并点名路径；③ 改坏一个 digest ⇒ 守卫只红那一处，跑脚本后 `git diff --numstat` 恰好 `1/1`；④ 生成器**不是门禁腿**（`gate.sh` 任何腿都不调用它 —— 门禁自动改基线比手工改更危险）。
+- 因此工作流被固定为：**先提交源码 → 重锚 golden → 单独提交 golden**。
+
 ## 约定
 
 - 工具实现拆到 `src/tools/`，注册面留在 `src/index.ts`；
