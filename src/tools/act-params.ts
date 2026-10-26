@@ -46,6 +46,8 @@ export interface ActParams {
 	target?: string;
 	specId?: number;
 	linkId?: number;
+	relation?: "blocked_by" | "blocking";
+	view?: "blocked_by" | "blocking" | "all";
 	pullId?: number;
 	buildId?: number;
 	buildLogs?: boolean;
@@ -89,9 +91,24 @@ export const ACT_PARAMETERS = Type.Object({
 	source: Type.Optional(Type.String({ description: "link add: source 工单引用 (阻塞者/父侧)" })),
 	target: Type.Optional(Type.String({ description: "link add: target 工单引用 (被阻塞者/子侧)" })),
 	specId: Type.Optional(
-		Type.Number({ description: "link add: specId (1=Sub, 2=Related, 3=Blocks)", default: 1 })
+		Type.Number({
+			description: "link add: 旧形态 specId (1=Sub, 2=Related, 3=Blocks)。语义化优先，见 relation",
+			default: 1,
+		})
 	),
 	linkId: Type.Optional(Type.Number({ description: "link remove: 关系链接 ID" })),
+	relation: Type.Optional(
+		StringEnum(["blocked_by", "blocking"], {
+			description:
+				'link add/remove: 语义化依赖关系，调用方不再面对 specId。subject=source、peer=target；"blocked_by"=我被 target 阻塞（换算成 source=target/target=source），"blocking"=我阻塞 target。内部恒用 Blocks(specId 3)',
+		})
+	),
+	view: Type.Optional(
+		StringEnum(["blocked_by", "blocking", "all"], {
+			description:
+				"link list: 依赖视角（默认 all）。blocked_by=别人阻塞我（入边），blocking=我阻塞别人（出边）；每条边带 direction/peerRef/peerState/open。方向由 sourceId 本地判定，不靠 specId",
+		})
+	),
 	// PR 参数
 	pullId: Type.Optional(Type.Number({ description: "pulls get: PR ID" })),
 	// 构建参数

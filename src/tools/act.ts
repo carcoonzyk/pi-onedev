@@ -65,7 +65,7 @@ export function registerActTool(api: ExtensionAPI): void {
 	api.registerTool({
 		name: "onedev_act",
 		label: "OneDev Act",
-		description: `onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: ${ACT_ACTIONS.join(" | ")}。特性：① attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；② audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；③ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；④ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）。`,
+		description: `onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: ${ACT_ACTIONS.join(" | ")}。特性：① attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；② audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；③ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；④ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）；⑤ link 语义化依赖（list 用 view: blocked_by|blocking|all，每条边带 direction/peerRef/peerState/open；add/remove 用 relation 换算 source=blocker/target=blocked，旧 specId 形态保留；source===target 自环拒绝）。`,
 		promptSnippet:
 			"OneDev secondary action aggregator (claim/link/pulls/builds/iterations/projects/search/context/attachment/audit/worklog/schema)",
 		parameters: ACT_PARAMETERS,
@@ -92,6 +92,7 @@ export function registerActTool(api: ExtensionAPI): void {
 							const r = await linksOps.addLink(cli, {
 								source: params.source,
 								target: params.target,
+								...(params.relation ? { relation: params.relation } : {}),
 								specId: params.specId,
 								defaultProject: params.project,
 							});
@@ -102,13 +103,28 @@ export function registerActTool(api: ExtensionAPI): void {
 							const r = await linksOps.listLinks(cli, {
 								ref: params.ref,
 								defaultProject: params.project,
+								...(params.view ? { view: params.view } : {}),
 							});
 							return json(r);
 						}
 						if (sub === "remove") {
-							if (!params.linkId) return "error: link remove requires linkId";
-							await linksOps.removeLink(cli, params.linkId);
-							return json({ success: true, removedLinkId: params.linkId });
+							if (params.linkId) {
+								await linksOps.removeLink(cli, params.linkId);
+								return json({ success: true, removedLinkId: params.linkId });
+							}
+							// #91：语义化删除（relation + 对端），不必先 list 记 linkId。
+							if (params.relation) {
+								if (!params.ref || !params.target)
+									return "error: link remove with relation requires ref + target（ref=主体，target=对端）";
+								const r = await linksOps.removeLinkByRelation(cli, {
+									ref: params.ref,
+									target: params.target,
+									relation: params.relation,
+									defaultProject: params.project,
+								});
+								return json(r);
+							}
+							return "error: link remove requires linkId，或 relation + ref + target";
 						}
 						return `unknown linkAction: ${String(sub)}`;
 					}
