@@ -75,9 +75,10 @@ describe("#72 轴 1 · 请求数与集合等价（断言在真实 HTTP 往返上
 		}
 	});
 
-	it("地图排除轴（pi-onedev#153）：空地图按 Tags 排除，老式标题不再参与 —— oracle 与实现同形", async () => {
-		// 三张票：① 空地图（无子票，真标题 + Tags）；② 老式标题但无 Tags（旧实现会误挡）；
-		// ③ 普通可认领票。排除轴必须只命中 ①。
+	it("地图排除轴（pi-onedev#153）：Type 新形态 + Tags 旧形态都得排除，标题不参与 —— oracle 与实现同形", async () => {
+		// 五张票：① 旧形态地图（Tags）；② 老式标题但无字段（旧实现会误挡）；③ 普通可认领票；
+		// ④ 新形态地图（Type 含 map、Tags 空）；⑤ 同族非地图角色（research，不得被排除）。
+		// 排除轴必须命中 ① 与 ④，跳过 ② / ③ / ⑤。
 		const world = {
 			issues: [
 				{
@@ -96,13 +97,29 @@ describe("#72 轴 1 · 请求数与集合等价（断言在真实 HTTP 往返上
 					projectPath: PROJECT,
 				},
 				{ id: 3, number: 86, title: "普通票", state: "Open", projectPath: PROJECT },
+				{
+					id: 4,
+					number: 87,
+					title: "新形态地图（Type 带 map，Tags 空）",
+					state: "Open",
+					projectPath: PROJECT,
+					type: ["wayfinder", "map"],
+				},
+				{
+					id: 5,
+					number: 88,
+					title: "research 票（Type 带 wayfinder 但没有 map）",
+					state: "Open",
+					projectPath: PROJECT,
+					type: ["wayfinder", "research"],
+				},
 			],
 			links: [] as EvalLink[],
 		};
 		const srv = await startFakeIssues(world);
 		try {
 			const r = await readyIssues(srv.cli, { project: PROJECT, verbose: true });
-			expect(sortedIds(r.issues)).toEqual([2, 3]);
+			expect(sortedIds(r.issues)).toEqual([2, 3, 5]);
 			// 与 oracle（独立复刻）逐 id 相等：两边都不许看标题。
 			expect(sortedIds(r.issues)).toEqual(localFrontierIds(world, { projectPath: PROJECT }));
 			expect(srv.requests.length).toBe(1);

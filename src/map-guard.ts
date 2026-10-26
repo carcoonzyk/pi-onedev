@@ -2,25 +2,32 @@
  * Map Guard: protects Wayfinder map issues from being inadvertently closed
  * by OneDev server-side workflow rules when all Sub Issues are closed.
  *
- * Spec (pi-onedev#153 — 判据锚在**字段**，不看标题):
+ * Spec (pi-onedev#153 — 判据锚在**字段**，不看标题；2026-10-26 设计变更后主判据是 `Type`):
  * 1. When child issues linked via specId 1 (Sub Issues) are closed:
- * 2. If the parent issue **is** a Wayfinder map：`Tags` 含 `wayfinder:map`，或
- *    `Tags` 含 `wayfinder` 且 `Wayfinder Role == "map"`（后者是 #152 把复合枚举拆成独立
- *    字段时的**迁移容忍**分支；字段不存在 ⇒ 按缺字段处理，绝不抛）;
+ * 2. If the parent issue **is** a Wayfinder map：`Type` 含 `map`（新形态，实例已把 `Type`
+ *    改成多值 ChoiceField），或 `Tags` 含 `wayfinder:map`（旧形态；存量 ~80 张地图尚未迁移，
+ *    迁移属 #152，故**两种形态必须都判对**）;
  * 3. And the caller did not include the map itself in the close list (and closeMap !== true);
  * 4. And the parent map is currently in a Closed state (auto-closed by OneDev workflow);
  * 5. pi-onedev automatically reopens the parent map and reports it in the hint:
  *    "[Map Guard] 检测到父级地图 ${mapRef} 被服务端工作流自动关闭，已触发守护自动复活维持 Open 状态"
  *
+ * ## 角色语义自 2026-10-26 起只在 `Type` 里（旧角色字段已删，别再为它写分支）
+ * 早期设计另有一个单值「角色」字段来表达 map / research / task 等角色。该字段已从实例
+ * **删除**，角色改由多值 `Type` 承载（`["wayfinder","map"]` / `["wayfinder","research"]`
+ * / `["Bug","wayfinder","research"]`，实例实测可写可回读）。故本文件不再持有任何针对
+ * 该字段的常量或分支：对着一个已不存在的字段判 true/false 既不会生效，又会把「读到旧值」
+ * 伪装成「判对了」。`test/guards/map-guard.guard.test.ts` 轴 4 留了一条负控：即使 wire 里
+ * 仍带着那个旧字段，也**不得**因此抬升为地图。
+ *
  * ## 为什么判据里没有标题正则（病史，别再放回去）
  * 旧实现用标题正则判「这是一张地图」，要求标题里有字面量 `wayfinder: map`。对现存 5 张
  * 真地图逐一实测**全部 MISS**（`pi-onedev#84` / `infra#1` / `ai-proxy-sentinel#148` /
  * `LivingMemory#1` / `plinth#1`），唯一命中过的是测试夹具自造的老式标题 —— 也就是说守护
- * 自上线起从未生效，而夹具从来没拿真标题试过（浅层夹具自嗨）。真信号一直在字段里：
- * 这 5 张票的 `Tags` 都含 `wayfinder:map`。
+ * 自上线起从未生效，而夹具从来没拿真标题试过（浅层夹具自嗨）。真信号一直在字段里。
  *
  * 故标题**不参与运行时判定**（也不做 OR 旁路）：`test/guards/map-guard.guard.test.ts`
- * 里有一条反向守卫 —— 标题带 `wayfinder: map` 但 `Tags` 为空 ⇒ 必须判 `false`。
+ * 里有一条反向守卫 —— 标题带 `wayfinder: map` 但两个字段都为空 ⇒ 必须判 `false`。
  *
  * ## 请求预算（每个父候选）
  * 父候选的字段值不在 `GET /issues/{id}` 的 wire 里（`withFields=true` 分支已按 #86 实测
@@ -39,29 +46,38 @@ import type { Issue, IssueLink } from "./types.js";
 /** Stock OneDev spec 1: Sub Issues (source=parent, target=child) */
 export const SPEC_SUB_ISSUES = 1;
 
-/** Wayfinder 的**地图**标记（`Tags` 的多值枚举之一；实例 bootstrap 见 #113）。 */
+/** `Type` 字段的 display name（实例已改为多值 ChoiceField）。 */
+export const TYPE_FIELD = "Type";
+
+/** `Tags` 字段的 display name（旧形态地图标记就住在这里）。 */
+export const TAG_FIELD = "Tags";
+
+/**
+ * 新形态的**地图**标记：多值 `Type` 的成员 `map`（实例实测：`"Type" is "map"` 对多值
+ * ChoiceField 是**成员判定**，`not (…)` 给补集）。
+ */
+export const WAYFINDER_MAP_TYPE = "map";
+
+/**
+ * 旧形态的**地图**标记：`Tags` 的多值枚举之一（实例 bootstrap 见 #113）。
+ * 保留它纯粹是迁移容忍——存量地图目前只有旧标签，迁移属 #152。
+ */
 export const WAYFINDER_MAP_TAG = "wayfinder:map";
 
-/** 裸 `wayfinder` 标签：配合 `Wayfinder Role` 表达角色（#152 的迁移形态）。 */
-export const WAYFINDER_TAG = "wayfinder";
-
-/** 角色字段（#152 新增；本文件的判定对它**容缺**，不存在时不抛）。 */
-export const WAYFINDER_ROLE_FIELD = "Wayfinder Role";
-
-/** 角色字段里代表「这是一张地图」的取值。 */
-export const WAYFINDER_ROLE_MAP = "map";
-
 /** 归一成小写 token 集合（标量 → 单元素；缺字段 / null → 空集）。 */
-function tagTokens(value: unknown): string[] {
+function fieldTokens(value: unknown): string[] {
 	return fieldValueSet(value).map((v) => v.trim().toLowerCase());
 }
 
 /**
  * Check whether a wire issue **is** a Wayfinder map — 只看字段，**不看标题**。
  *
- * 判据（两条之一）:
- *   ① `Tags` 含 `wayfinder:map`；
- *   ② `Tags` 含 `wayfinder` **且** `Wayfinder Role` 的值为 `map`（#152 迁移容忍）。
+ * 判据（两条之一，新旧双形态）:
+ *   ① `Type` 含 `map`（新形态；主判据）；
+ *   ② `Tags` 含 `wayfinder:map`（旧形态；迁移期兜底，#152 才会批量改 `Type`）。
+ *
+ * 两条都必须留：存量地图还没迁移，只留 ① 会把它们全部误判成非地图（Map Guard 静默失效）；
+ * 只留 ② 则新建的地图（写 `Type`）同样判不出。
  *
  * `title` 只出现在入参形状里（调用方手里就是整张 wire），**不参与判定**——把它当判据
  * 就是 #153 修掉的那个病。`fields` 缺字段 / 为 null ⇒ 按「没有这个字段」处理，绝不抛。
@@ -70,10 +86,8 @@ export function isWayfinderMap(issue: {
 	title?: string | null;
 	fields?: Record<string, unknown> | null;
 }): boolean {
-	const tags = tagTokens(issue.fields?.Tags);
-	if (tags.includes(WAYFINDER_MAP_TAG)) return true;
-	if (!tags.includes(WAYFINDER_TAG)) return false;
-	return tagTokens(issue.fields?.[WAYFINDER_ROLE_FIELD]).includes(WAYFINDER_ROLE_MAP);
+	if (fieldTokens(issue.fields?.[TYPE_FIELD]).includes(WAYFINDER_MAP_TYPE)) return true;
+	return fieldTokens(issue.fields?.[TAG_FIELD]).includes(WAYFINDER_MAP_TAG);
 }
 
 /** Check whether a state string matches any of the configured closed states (case-insensitive). */
@@ -114,8 +128,8 @@ export async function fetchIssueById(cli: OneDevClient, issueId: number): Promis
  * Fetch one issue's field values (`GET /issues/{id}/fields`); null on error / 404.
  *
  * 这是 Map Guard 唯一可能新增的请求：`GET /issues/{id}` 的载荷**不含** fields
- * （`withFields` 分支已按 #86 实测作废），而判据必须读 `Tags`。降级为 null ⇒ 判不成地图
- * ⇒ 不复活（fail-closed 于「不误伤非地图父票」，而不是瞎复活）。
+ * （`withFields` 分支已按 #86 实测作废），而判据必须读 `Type` / `Tags`。降级为 null ⇒
+ * 判不成地图 ⇒ 不复活（fail-closed 于「不误伤非地图父票」，而不是瞎复活）。
  */
 export async function fetchIssueFieldValues(
 	cli: OneDevClient,

@@ -13,14 +13,18 @@
  * ---------------------------------------------------------------------------
  * 不变量（每条都配「能编译的破坏」反证，C2：红在点名该机制的那一行）
  * ---------------------------------------------------------------------------
- * 1. **真标题 + Tags ⇒ true**：夹具用真实地图标题（正文里不含 wayfinder 字样）+ 字段标记。
- * 2. **反向锁**：标题含 `wayfinder: map` 但 `Tags` 为空 ⇒ **false**。这条就是「禁止退回
+ * 1. **新形态（Type）单独成立**：`Type` 含 `map`、`Tags` 为空 ⇒ **true**。这条是
+ *    2026-10-26 设计变更后的**主判据**；把 Type 分支拿掉它就红（不是靠标签兜出来的）。
+ * 2. **旧形态（Tags）单独成立**：`Tags` 含 `wayfinder:map`、`Type` 为空 ⇒ **true**。存量
+ *    80 张地图还没迁移（迁移属 #152），故旧形态必须同样能判对（双形态共存）。
+ * 3. **反向锁**：标题含 `wayfinder: map` 但两个字段都空 ⇒ **false**。这条就是「禁止退回
  *    看标题」的结构性锁 —— 任何 OR 回标题的实现都会让它红。
- * 3. **迁移容忍**：`Tags=["wayfinder"]` + `Wayfinder Role="map"` ⇒ true；
- *    同 Tags 但 Field 缺 / 值为别的 ⇒ false **且不抛**（字段不存在按缺字段处理）。
- * 4. **实效证据**（不只是判据单测）：父地图被服务端工作流连带关闭后，close 路径真的把它
- *    复活到 Open、并在结果里给出 hint；同一形状但 `Tags` 为空的父票**不得**被复活。
- * 5. **请求预算**：父票仍 Open 时**零**新增 `/fields`；只有「关闭态且不在 close 列表」
+ * 4. **非地图角色**：`Type=["wayfinder","research"]` / `["Bug"]` ⇒ false（判据是成员 `map`，
+ *    不是「含 wayfinder」，也不是「有 Type 就算」）。
+ * 5. **实效证据**（不只是判据单测）：父地图被服务端工作流连带关闭后，close 路径真的把它
+ *    复活到 Open、并在结果里给出 hint——新旧两种形态各一遍；标题带标记但字段为空的父票
+ *    **不得**被复活。
+ * 6. **请求预算**：父票仍 Open 时**零**新增 `/fields`；只有「关闭态且不在 close 列表」
  *    的父候选才花那一次 `GET /issues/{id}/fields`（`withFields` 分支已按 #86 作废）。
  */
 import http from "node:http";
@@ -161,7 +165,7 @@ async function withServer<T>(
 	}
 }
 
-/** 子票（Open）+ 父票模板；父票的 fields/state 由用例决定。 */
+/** 子票（Open）+ 父票模板；父票的 fields/state 由用例决定。默认父票是**新形态**（Type）。 */
 function world(
 	parent: Partial<MockIssue>,
 	childTitle = "子票"
@@ -174,7 +178,7 @@ function world(
 				projectId: 7,
 				title: REAL_MAP_TITLE,
 				state: "Closed",
-				fields: { Tags: ["wayfinder:map"] },
+				fields: { Type: ["wayfinder", "map"] },
 				...parent,
 			},
 			{ id: 10, number: 85, projectId: 7, title: childTitle, state: "Open", fields: {} },
@@ -183,12 +187,29 @@ function world(
 	};
 }
 
-describe("guard: Map Guard 判据锚在字段（pi-onedev#153）", () => {
-	it("1. 真标题 + Tags 含 wayfinder:map ⇒ true（夹具与生产同形）", () => {
+describe("guard: Map Guard 判据锚在字段，新旧双形态（pi-onedev#153）", () => {
+	it("1. 新形态：Type 含 map 且 Tags 为空 ⇒ true（Type 分支能单独站住）", () => {
 		expect(REAL_MAP_TITLE.toLowerCase()).not.toContain("wayfinder");
+		expect(isWayfinderMap({ title: REAL_MAP_TITLE, fields: { Type: ["wayfinder", "map"] } })).toBe(
+			true
+		);
+		// 多值里的其它类型不影响判定（实测可写：Bug + wayfinder + research）。
+		expect(
+			isWayfinderMap({ title: REAL_MAP_TITLE, fields: { Type: ["Bug", "wayfinder", "map"] } })
+		).toBe(true);
+		// 负控的另一方面：Tags 显式为**空数组**（不是缺字段）也必须靠 Type 站住。
+		expect(
+			isWayfinderMap({ title: REAL_MAP_TITLE, fields: { Tags: [], Type: ["wayfinder", "map"] } })
+		).toBe(true);
+	});
+
+	it("2. 旧形态：Tags 含 wayfinder:map 且 Type 为空 ⇒ true（存量地图尚未迁移）", () => {
 		expect(isWayfinderMap({ title: REAL_MAP_TITLE, fields: { Tags: ["wayfinder:map"] } })).toBe(
 			true
 		);
+		expect(
+			isWayfinderMap({ title: REAL_MAP_TITLE, fields: { Type: [], Tags: ["wayfinder:map"] } })
+		).toBe(true);
 		// 多值里的其它标签不影响判定。
 		expect(
 			isWayfinderMap({
@@ -198,38 +219,33 @@ describe("guard: Map Guard 判据锚在字段（pi-onedev#153）", () => {
 		).toBe(true);
 	});
 
-	it("2. 反向锁：标题含 `wayfinder: map` 但 Tags 为空 ⇒ false（禁止退回看标题）", () => {
+	it("3. 反向锁：标题写 wayfinder: map 但两个字段都空 ⇒ false（禁止退回看标题）", () => {
 		expect(isWayfinderMap({ title: "wayfinder: map — 老式标题", fields: { Tags: [] } })).toBe(
 			false
 		);
 		expect(isWayfinderMap({ title: "[wayfinder:map] Roadmap", fields: {} })).toBe(false);
 		expect(isWayfinderMap({ title: "wayfinder:map", fields: null })).toBe(false);
-		// 只有标题、没有 fields 入参（= 没读到字段）也必须 false，绝不用标题兜底。
 		expect(isWayfinderMap({ title: "wayfinder: map" })).toBe(false);
+		expect(
+			isWayfinderMap({ title: "[wayfinder:map] Roadmap", fields: { Type: [], Tags: [] } })
+		).toBe(false);
 	});
 
-	it("3. 迁移容忍：Tags=[wayfinder] + Wayfinder Role=map ⇒ true；缺 Role ⇒ false 且不抛", () => {
+	it("4. 非地图角色 ⇒ false（判据是成员 `map`，不是「含 wayfinder」也不是「有 Type」）", () => {
+		expect(
+			isWayfinderMap({ title: REAL_MAP_TITLE, fields: { Type: ["wayfinder", "research"] } })
+		).toBe(false);
+		expect(isWayfinderMap({ title: REAL_MAP_TITLE, fields: { Type: ["Bug"] } })).toBe(false);
+		// `Wayfinder Role` 字段已从实例删除：裸 `wayfinder` 标签不再抬升为地图（死代码已清）。
 		expect(
 			isWayfinderMap({
 				title: REAL_MAP_TITLE,
 				fields: { Tags: ["wayfinder"], "Wayfinder Role": "map" },
 			})
-		).toBe(true);
-		// 字段根本不存在 ⇒ 按缺字段处理（不是异常）。
-		expect(() =>
-			isWayfinderMap({ title: REAL_MAP_TITLE, fields: { Tags: ["wayfinder"] } })
-		).not.toThrow();
-		expect(isWayfinderMap({ title: REAL_MAP_TITLE, fields: { Tags: ["wayfinder"] } })).toBe(false);
-		// Role 取别的值（如 task）⇒ 不是地图。
-		expect(
-			isWayfinderMap({
-				title: REAL_MAP_TITLE,
-				fields: { Tags: ["wayfinder"], "Wayfinder Role": "task" },
-			})
 		).toBe(false);
 	});
 
-	it("4. 实效：父地图被工作流连带关闭后，close 路径真的把它复活到 Open 并给 hint", async () => {
+	it("5. 实效：父地图（新形态 Type）被工作流连带关闭后，close 路径真的把它复活到 Open", async () => {
 		const w0 = world({});
 		await withServer(w0.issues, w0.links, async (cli, w) => {
 			const res = await closeIssue(cli, ["demo/proj#85"]);
@@ -244,7 +260,20 @@ describe("guard: Map Guard 判据锚在字段（pi-onedev#153）", () => {
 		});
 	});
 
-	it("4b. 同形状但 Tags 为空 ⇒ 不复活、无 hint（标题不参与判定，端到端）", async () => {
+	it("5b. 实效：父地图（旧形态 Tags）同样被复活（双形态端到端）", async () => {
+		const w0 = world({ fields: { Tags: ["wayfinder:map"] } });
+		await withServer(w0.issues, w0.links, async (cli, w) => {
+			const res = await closeIssue(cli, ["demo/proj#85"]);
+			expect(res.succeeded).toBe(1);
+			expect(res.hint).toBe(
+				"[Map Guard] 检测到父级地图 demo/proj#84 被服务端工作流自动关闭，已触发守护自动复活维持 Open 状态"
+			);
+			expect(w.issues.get(1)?.state).toBe("Open");
+			expect(w.transitions).toContainEqual({ issueId: 1, state: "Open" });
+		});
+	});
+
+	it("5c. 同形状但两字段都空 ⇒ 不复活、无 hint（标题不参与判定，端到端）", async () => {
 		const w0 = world({ title: "[wayfinder:map] 老式标题", fields: {} });
 		await withServer(w0.issues, w0.links, async (cli, w) => {
 			const res = await closeIssue(cli, ["demo/proj#85"]);
@@ -255,7 +284,7 @@ describe("guard: Map Guard 判据锚在字段（pi-onedev#153）", () => {
 		});
 	});
 
-	it("5. 请求预算：父票仍 Open ⇒ 零新增 /fields；关闭态父候选 ⇒ 恰好一次 /fields", async () => {
+	it("6. 请求预算：父票仍 Open ⇒ 零新增 /fields；关闭态父候选 ⇒ 恰好一次 /fields", async () => {
 		// 父票仍 Open：close 子票不触发复活，也就不该读父票字段。
 		const openParent = world({ state: "Open" });
 		await withServer(openParent.issues, openParent.links, async (cli, w) => {

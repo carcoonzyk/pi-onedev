@@ -33,10 +33,12 @@ const { readyIssues, buildReadyQuery, resolveReadyScope, SUB_ISSUES_LINK_NAME } 
 
 const MAP_REF = `${PROJECT}#84`;
 /**
- * 地图排除子句（pi-onedev#153）：身份在**字段**里（地图票的 `Tags` 含 `wayfinder:map`），
- * 不在标题里。空地图根节点没有 Sub Issues 边，叶子谓词抱不住它，故这条子句是必需的。
+ * 地图排除子句（pi-onedev#153 设计变更后为**双形态**）：主判据是 `Type` 含 `map`（多值
+ * ChoiceField 的成员判定），`Tags` 旧标记是迁移期兜底（存量 80 张地图尚未迁移，迁移属 #152）。
+ * 两条都必需：只留一条就会漏掉其中一种形态。空地图根节点没有 Sub Issues 边，叶子谓词抱不住它。
  */
-const MAP_EXCLUSION = 'not ("Tags" is "wayfinder:map")';
+const MAP_TYPE_EXCLUSION = 'not ("Type" is "map")';
+const MAP_LEGACY_EXCLUSION = 'not ("Tags" is "wayfinder:map")';
 /** 默认阻塞 link 名（`#97` 给 spec 3 补的 opposite 名）。 */
 const BLOCKED_BY = "Blocked By";
 
@@ -56,8 +58,9 @@ function queryProblems(q: string, opts: { map: boolean }): string[] {
 	if (!q.includes(`not (any "${BLOCKED_BY}" matching ("State" is not "Closed"))`))
 		problems.push("blocking-clause-missing");
 	if (/any "Blocks" matching|has any "Blocks"/.test(q)) problems.push("blocking-direction-flipped");
-	// pi-onedev#153：地图排除必须是**字段谓词**，且不得有标题旁路（真地图标题对正则全 MISS）。
-	if (!q.includes(MAP_EXCLUSION)) problems.push("map-exclusion-missing");
+	// pi-onedev#153：地图排除必须是**字段谓词**，且**新旧两种形态都得到**（只留一条就漏一种形态）。
+	if (!q.includes(MAP_TYPE_EXCLUSION)) problems.push("map-type-exclusion-missing");
+	if (!q.includes(MAP_LEGACY_EXCLUSION)) problems.push("map-legacy-exclusion-missing");
 	if (/"Title" contains "wayfinder/i.test(q)) problems.push("map-identity-by-title");
 	if (opts.map) {
 		const anchor = /any "Parent Issue" matching \("Project" is "[^"]*" and "Number" is "\d+"\)/;
@@ -140,15 +143,35 @@ describe("guard: ready 下推的 query 形态（pi-onedev#96 / #72）", () => {
 		expect(problems).toContain("blocking-clause-missing");
 	});
 
-	it("🔴 反证 · 地图排除子句整条摘掉（空地图会漏进前沿）必须点名 map-exclusion-missing", () => {
-		const mutant = withMap.replace(` and ${MAP_EXCLUSION}`, "");
-		expect(queryProblems(mutant, { map: true })).toEqual(["map-exclusion-missing"]);
+	it("🔴 反证 · 地图排除子句整条摘掉（空地图会漏进前沿）必须点名两条缺席", () => {
+		const mutant = withMap.replace(` and ${MAP_TYPE_EXCLUSION} and ${MAP_LEGACY_EXCLUSION}`, "");
+		expect(queryProblems(mutant, { map: true })).toEqual([
+			"map-type-exclusion-missing",
+			"map-legacy-exclusion-missing",
+		]);
 	});
 
-	it("🔴 反证 · 地图身份退回标题启发式（#153 的病）必须点名 map-exclusion-missing + map-identity-by-title", () => {
-		const mutant = withMap.replace(MAP_EXCLUSION, '"Title" contains "wayfinder:map"');
+	it("🔴 反证 · 只摘掉 Type 主判据（新形态地图漏进前沿）必须只点名 map-type-exclusion-missing", () => {
+		const mutant = withMap.replace(` and ${MAP_TYPE_EXCLUSION}`, "");
+		expect(queryProblems(mutant, { map: true })).toEqual(["map-type-exclusion-missing"]);
+	});
+
+	it("🔴 反证 · 只摘掉 Tags 迁移兑底（存量地图漏进前沿）必须只点名 map-legacy-exclusion-missing", () => {
+		const mutant = withMap.replace(` and ${MAP_LEGACY_EXCLUSION}`, "");
+		expect(queryProblems(mutant, { map: true })).toEqual(["map-legacy-exclusion-missing"]);
+	});
+
+	it("🔴 反证 · 地图身份退回标题启发式（#153 的病）必须点名两条缺席 + 标题旁路", () => {
+		const mutant = withMap.replace(
+			`${MAP_TYPE_EXCLUSION} and ${MAP_LEGACY_EXCLUSION}`,
+			'"Title" contains "wayfinder:map"'
+		);
 		const problems = queryProblems(mutant, { map: true });
-		expect(problems).toEqual(["map-exclusion-missing", "map-identity-by-title"]);
+		expect(problems).toEqual([
+			"map-type-exclusion-missing",
+			"map-legacy-exclusion-missing",
+			"map-identity-by-title",
+		]);
 	});
 
 	it('🔴 反证 · 地图锚点退化成 `"Number" is "demo#84"` 必须点名 map-anchor-shape', () => {

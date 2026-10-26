@@ -5,7 +5,7 @@
  * 只在"两边逐 id 相等"上断言。若谁把 query 的某条子句改坏，两侧必然不等 ——
  * 这才是能抓住语义破坏的判据，而不是"断言 query 里含某个词"。
  */
-import type { EvalIssue, EvalLink } from "./issue-query-eval.js";
+import { type EvalIssue, type EvalLink, multiValueOf } from "./issue-query-eval.js";
 
 export const PROJECT = "demo";
 
@@ -131,9 +131,10 @@ export function openIncomingBlockerIds(
  * 图归属）+ 逐候选入边扫边。`pi-onedev#72` 把最后那一步下推成 DSL 谓词，本函数就是
  * “下推前的答案”——拿它跟下推结果**逐 id 相等**，才是两条独立真相源对账。
  *
- * 地图判据与 `src/map-guard.ts` **同轴**（pi-onedev#153：`Tags` 含 `wayfinder:map`，标题不
- * 参与），但在这里**重写一份**（oracle 不得直接调用被测实现，否则那一条判据就变成自己跟
- * 自己对）。标题轴在这里是被**刻意丢弃**的：旧实现用它判身份，那条规则对真地图全 MISS。
+ * 地图判据与 `src/map-guard.ts` **同轴**（pi-onedev#153：`Type` 含 `map`，或旧形态
+ * `Tags` 含 `wayfinder:map`；标题不参与），但在这里**重写一份**（oracle 不得直接调用被测
+ * 实现，否则那一条判据就变成自己跟自己対）。标题轴在这里是被**刻意丢弃**的：旧实现用它
+ * 判身份，那条规则对真地图全 MISS。
  */
 export function localFrontierIds(
 	world: { issues: readonly EvalIssue[]; links: readonly EvalLink[] },
@@ -146,7 +147,9 @@ export function localFrontierIds(
 ): number[] {
 	const closed = new Set((opts.closedStates ?? ["Closed"]).map((s) => s.trim().toLowerCase()));
 	const children = opts.mapId === undefined ? null : childIdsLocal(world.links, opts.mapId);
-	const isMap = (i: EvalIssue): boolean => (i.tags ?? []).includes("wayfinder:map");
+	// 新旧双形态（#153 设计变更）：`Type` 含 `map` 是主判据，`Tags` 旧标记是迁移期兜底。
+	const isMap = (i: EvalIssue): boolean =>
+		multiValueOf(i.type).includes("map") || multiValueOf(i.tags).includes("wayfinder:map");
 	return sortedIds(
 		world.issues
 			.filter((i) => opts.projectPath === undefined || i.projectPath === opts.projectPath)

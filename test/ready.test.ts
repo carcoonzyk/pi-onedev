@@ -165,6 +165,28 @@ describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32 / #153)",
 		});
 	});
 
+	it("excludes wayfinder map by `Type` even when `Tags` is empty (new form, 2026-10-26 设计变更)", async () => {
+		const world = {
+			issues: [
+				// 新形态：身份只在多值 `Type` 里（`Tags` 为空）。
+				issue(1, 1, {
+					title: "pi-onedev issue 域能力收敛：从「能用」到「无旁路可用」",
+					type: ["wayfinder", "map"],
+				}),
+				issue(2, 2, { title: "Ticket 1" }),
+				issue(3, 3, { title: "Ticket 2" }),
+				// 同族的 **非** 地图角色（research）不得被排除（成员判定是 `map`，不是 `wayfinder`）。
+				issue(4, 4, { title: "Research 票", type: ["Bug", "wayfinder", "research"] }),
+			],
+			links: [] as EvalLink[],
+		};
+		await withServer(world, async (cli, requests) => {
+			const r = await readyIssues(cli, { project: PROJECT, verbose: true });
+			expect(r.issues.map((i: ReadyIssue) => i.number)).toEqual([2, 3, 4]);
+			expect(requests.length).toBe(1);
+		});
+	});
+
 	it("negative control: 标题里的 `wayfinder: map` 不再决定身份（无 Tags ⇒ 照常进前沿）", async () => {
 		const world = {
 			issues: [
