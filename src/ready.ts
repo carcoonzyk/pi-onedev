@@ -15,10 +15,15 @@
  * in `./issues/ready-query.ts` — read that module header before touching a
  * clause.
  *
- * What is left here is what the server CANNOT decide:
- *   - empty maps: a map without children has no Sub Issues edge to filter on,
- *     so the title rule (`isWayfinderMapTitle`) stays a local, zero-HTTP filter.
- * Every other decision — including "am I blocked?" — is a query clause.
+ * What is left here is what the server CANNOT decide: nothing — 自 pi-onedev#153 起，
+ * 「地图根节点不算可认领叶子」也下推成一条**字段谓词**（`not ("Tags" is "wayfinder:map")`），
+ * 客户端只负责把行变成 brief。
+ *
+ * ## pi-onedev#153 —— 地图排除从标题改成字段
+ * 旧实现用标题正则本地过滤（号称零 HTTP）。但那条正则要求标题里有字面量
+ * `wayfinder: map`，对现存**全部**真地图都 MISS ⇒ 还没子票的地图根节点反过来漏进前沿；
+ * 而真信号一直在字段里（地图票的 `Tags` 含 `wayfinder:map`）。现在它是一条 query 子句
+ * （服务端判定，仍然**恒 1 请求**），标题**不再参与任何判定**。
  *
  * ---------------------------------------------------------------------------
  * pi-onedev#72 — the blocking axis is a PREDICATE, always on (supersedes #82)
@@ -61,10 +66,10 @@ import {
 	buildReadyQuery,
 	resolveReadyScope,
 } from "./issues/ready-query.js";
-import { SPEC_SUB_ISSUES, isWayfinderMapTitle } from "./map-guard.js";
+import { SPEC_SUB_ISSUES } from "./map-guard.js";
 import type { IssueBrief, IssueLink } from "./types.js";
 
-export { isWayfinderMapTitle, SPEC_SUB_ISSUES };
+export { SPEC_SUB_ISSUES };
 // #96 公开面保持稳定：查询构造/作用域解析搬到 issues/ready-query.ts，但仍从这里再导出。
 export {
 	DEFAULT_READY_BLOCKING_LINK_NAMES,
@@ -253,8 +258,8 @@ export async function readyIssues(
 	const issues: ReadyIssue[] = [];
 	for (const wire of rows) {
 		if (issues.length >= limit) break;
-		// Empty maps have no Sub Issues edge to filter on, so the title rule stays local (no HTTP).
-		if (isWayfinderMapTitle(wire.title)) continue;
+		// 地图排除已在**服务端**完成（`not ("Tags" is "wayfinder:map")` 子句，见
+		// issues/ready-query.ts）：本地不再看标题——那是 #153 修掉的那个病。
 		// The query already guarantees emptiness; read inline when the payload carries it.
 		const assignees = normalizeAssigneeField((wire as { assignees?: unknown }).assignees);
 		issues.push(briefIssue(wire, { project: scope.project, assignees }));

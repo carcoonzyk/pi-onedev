@@ -75,6 +75,42 @@ describe("#72 轴 1 · 请求数与集合等价（断言在真实 HTTP 往返上
 		}
 	});
 
+	it("地图排除轴（pi-onedev#153）：空地图按 Tags 排除，老式标题不再参与 —— oracle 与实现同形", async () => {
+		// 三张票：① 空地图（无子票，真标题 + Tags）；② 老式标题但无 Tags（旧实现会误挡）；
+		// ③ 普通可认领票。排除轴必须只命中 ①。
+		const world = {
+			issues: [
+				{
+					id: 1,
+					number: 84,
+					title: "issue 域能力收敛：从「能用」到「无旁路可用」",
+					state: "Open",
+					projectPath: PROJECT,
+					tags: ["wayfinder:map"],
+				},
+				{
+					id: 2,
+					number: 85,
+					title: "[wayfinder:map] legacy 标题",
+					state: "Open",
+					projectPath: PROJECT,
+				},
+				{ id: 3, number: 86, title: "普通票", state: "Open", projectPath: PROJECT },
+			],
+			links: [] as EvalLink[],
+		};
+		const srv = await startFakeIssues(world);
+		try {
+			const r = await readyIssues(srv.cli, { project: PROJECT, verbose: true });
+			expect(sortedIds(r.issues)).toEqual([2, 3]);
+			// 与 oracle（独立复刻）逐 id 相等：两边都不许看标题。
+			expect(sortedIds(r.issues)).toEqual(localFrontierIds(world, { projectPath: PROJECT }));
+			expect(srv.requests.length).toBe(1);
+		} finally {
+			await srv.close();
+		}
+	});
+
 	it("夹具世界：下推结果 == 旧「逐候选扫边」算法（逐 id 相等，两条独立真相源）", async () => {
 		const world = makeWorld();
 		const srv = await startFakeIssues(world);

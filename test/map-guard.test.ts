@@ -1,6 +1,9 @@
 /**
  * Map Guard tests: verifies that closing Sub Issues does not inadvertently
- * leave parent [wayfinder:map] issues closed due to OneDev workflow rules.
+ * leave parent Wayfinder **map** issues closed due to OneDev workflow rules.
+ *
+ * pi-onedev#153：地图身份锚在**字段**（`Tags` 含 `wayfinder:map`），不在标题 ——
+ * 夹具因此用真实地图标题形态（标题里没有 wayfinder 字样）+ `/issues/{id}/fields` 真相。
  */
 import http from "node:http";
 import { describe, expect, it } from "vitest";
@@ -15,7 +18,12 @@ interface MockIssue {
 	projectId: number;
 	title: string;
 	state: string;
+	/** `GET /issues/{id}/fields` 的真相源（Map Guard 的判据只看这里）。 */
+	fields: Record<string, unknown>;
 }
+
+/** 地图标记（真实形态：`Tags` 多值字段）。 */
+const MAP_FIELDS: Record<string, unknown> = { Tags: ["wayfinder:map"] };
 
 interface MockLink {
 	id: number;
@@ -77,7 +85,7 @@ function handleGet(
 
 	const fieldsMatch = /^\/~api\/issues\/(\d+)\/fields$/.exec(url.pathname);
 	if (fieldsMatch) {
-		reply(200, { Assignees: [] });
+		reply(200, issues.get(Number(fieldsMatch[1]))?.fields ?? {});
 		return true;
 	}
 
@@ -114,12 +122,43 @@ function handlePost(
 
 function createMockServer(): MockEnv {
 	const issues = new Map<number, MockIssue>([
-		[1, { id: 1, number: 1, projectId: 7, title: "[wayfinder:map] Core Roadmap", state: "Closed" }],
-		[2, { id: 2, number: 2, projectId: 7, title: "Regular Epic Issue", state: "Closed" }],
-		[5, { id: 5, number: 5, projectId: 7, title: "wayfinder:map Second Map", state: "Closed" }],
-		[10, { id: 10, number: 3, projectId: 7, title: "Subtask A", state: "Open" }],
-		[11, { id: 11, number: 4, projectId: 7, title: "Subtask B", state: "Open" }],
-		[12, { id: 12, number: 6, projectId: 7, title: "Subtask C", state: "Open" }],
+		[
+			1,
+			{
+				id: 1,
+				number: 1,
+				projectId: 7,
+				// 真标题形态（pi-onedev#84）：不含 wayfinder 字样，身份全在字段里。
+				title: "issue 域能力收敛：从「能用」到「无旁路可用」",
+				state: "Closed",
+				fields: MAP_FIELDS,
+			},
+		],
+		[
+			2,
+			{
+				id: 2,
+				number: 2,
+				projectId: 7,
+				title: "Regular Epic Issue",
+				state: "Closed",
+				fields: {},
+			},
+		],
+		[
+			5,
+			{
+				id: 5,
+				number: 5,
+				projectId: 7,
+				title: "第二张地图",
+				state: "Closed",
+				fields: MAP_FIELDS,
+			},
+		],
+		[10, { id: 10, number: 3, projectId: 7, title: "Subtask A", state: "Open", fields: {} }],
+		[11, { id: 11, number: 4, projectId: 7, title: "Subtask B", state: "Open", fields: {} }],
+		[12, { id: 12, number: 6, projectId: 7, title: "Subtask C", state: "Open", fields: {} }],
 	]);
 
 	const links = new Map<number, MockLink[]>([
@@ -156,14 +195,12 @@ async function withMockServer(
 }
 
 describe("Map Guard (pi-onedev#34)", () => {
-	it("isWayfinderMapTitle correctly identifies map titles", () => {
-		expect(mapGuardOps.isWayfinderMapTitle("[wayfinder:map] Roadmap")).toBe(true);
-		expect(mapGuardOps.isWayfinderMapTitle("wayfinder:map")).toBe(true);
-		expect(mapGuardOps.isWayfinderMapTitle("wayfinder: map")).toBe(true);
-		expect(mapGuardOps.isWayfinderMapTitle("WAYFINDER:MAP Project Map")).toBe(true);
-		expect(mapGuardOps.isWayfinderMapTitle("Normal ticket title")).toBe(false);
-		expect(mapGuardOps.isWayfinderMapTitle("wayfinder:task something")).toBe(false);
-		expect(mapGuardOps.isWayfinderMapTitle(null)).toBe(false);
+	it("isWayfinderMap reads Tags (identity is a FIELD, never the title)", () => {
+		expect(mapGuardOps.isWayfinderMap({ fields: MAP_FIELDS })).toBe(true);
+		expect(mapGuardOps.isWayfinderMap({ fields: { Tags: ["wayfinder:task"] } })).toBe(false);
+		expect(mapGuardOps.isWayfinderMap({ fields: {} })).toBe(false);
+		// 标题里的 old-style 标记不再决定身份（#153 的反向锁）。
+		expect(mapGuardOps.isWayfinderMap({ title: "wayfinder: map" })).toBe(false);
 	});
 
 	it("automatically revives closed parent map when sub issue is closed", async () => {

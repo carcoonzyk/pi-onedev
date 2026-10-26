@@ -1,104 +1,274 @@
 /**
- * Regression Guard Test: Map Guard (pi-onedev#34)
+ * Regression Guard: Map Guard 判据 = **字段**（pi-onedev#153）。
  *
- * Prevents regression where closing all Sub Issues of a Wayfinder map
- * triggers OneDev's server-side workflow to inadvertently close the parent map.
+ * ---------------------------------------------------------------------------
+ * 病史（这条守卫就是那次事故的墓碑）
+ * ---------------------------------------------------------------------------
+ * 旧判据是标题正则 `/(?:^|\[|\b)wayfinder:\s*map(?:\b|\]|\s|$)/i`，要求标题里有字面量
+ * `wayfinder: map`。对现存 5 张真地图（`pi-onedev#84` / `infra#1` /
+ * `ai-proxy-sentinel#148` / `LivingMemory#1` / `plinth#1`）逐一实测**全部 MISS** ——
+ * 也就是说守护自上线起从未真正生效，而夹具一直在用自造的老式标题自嗨。
+ * 真信号在字段里：这 5 张票的 `Tags` 都含 `wayfinder:map`。
  *
- * Invariants guarded:
- * 1. Naming convention: isWayfinderMapTitle matches standard Wayfinder map titles.
- * 2. Automatic resurrection: closing a sub-issue whose parent map was auto-closed
- *    by OneDev workflow triggers automatic reopen and appends the standard hint.
- * 3. Explicit override: passing closeMap: true permits closing the map without guard.
- * 4. Self-close safety: explicitly closing the map itself never triggers auto-reopen.
+ * ---------------------------------------------------------------------------
+ * 不变量（每条都配「能编译的破坏」反证，C2：红在点名该机制的那一行）
+ * ---------------------------------------------------------------------------
+ * 1. **真标题 + Tags ⇒ true**：夹具用真实地图标题（正文里不含 wayfinder 字样）+ 字段标记。
+ * 2. **反向锁**：标题含 `wayfinder: map` 但 `Tags` 为空 ⇒ **false**。这条就是「禁止退回
+ *    看标题」的结构性锁 —— 任何 OR 回标题的实现都会让它红。
+ * 3. **迁移容忍**：`Tags=["wayfinder"]` + `Wayfinder Role="map"` ⇒ true；
+ *    同 Tags 但 Field 缺 / 值为别的 ⇒ false **且不抛**（字段不存在按缺字段处理）。
+ * 4. **实效证据**（不只是判据单测）：父地图被服务端工作流连带关闭后，close 路径真的把它
+ *    复活到 Open、并在结果里给出 hint；同一形状但 `Tags` 为空的父票**不得**被复活。
+ * 5. **请求预算**：父票仍 Open 时**零**新增 `/fields`；只有「关闭态且不在 close 列表」
+ *    的父候选才花那一次 `GET /issues/{id}/fields`（`withFields` 分支已按 #86 作废）。
  */
 import http from "node:http";
 import { describe, expect, it } from "vitest";
 
-const { OneDevClient } = await import(new URL("../../dist/client.js", import.meta.url).pathname);
+const mapGuardUrl = new URL("../../dist/map-guard.js", import.meta.url).pathname;
+const { isWayfinderMap } = await import(mapGuardUrl);
 const { closeIssue } = await import(new URL("../../dist/issues.js", import.meta.url).pathname);
-const { isWayfinderMapTitle } = await import(
-	new URL("../../dist/map-guard.js", import.meta.url).pathname
-);
+const { OneDevClient } = await import(new URL("../../dist/client.js", import.meta.url).pathname);
 
-describe("Regression Guard: Map Guard Protection (pi-onedev#34)", () => {
-	it("Invariant 1: Wayfinder map title regex matches spec", () => {
-		expect(isWayfinderMapTitle("[wayfinder:map] LivingMemory Roadmap")).toBe(true);
-		expect(isWayfinderMapTitle("wayfinder:map")).toBe(true);
-		expect(isWayfinderMapTitle("wayfinder: map")).toBe(true);
-		expect(isWayfinderMapTitle("WAYFINDER:MAP My Project")).toBe(true);
-		expect(isWayfinderMapTitle("Feature Map coordinates")).toBe(false);
-	});
+/** 真实地图标题（`pi-onedev#84`）：正文里**没有** wayfinder 字样。 */
+const REAL_MAP_TITLE = "pi-onedev issue 域能力收敛：从「能用」到「无旁路可用」";
 
-	it("Invariant 2 & 3: Auto-reopen on sub-issue close, bypass on closeMap: true", async () => {
-		const mapState = { state: "Closed", reopenCount: 0 };
-		const getRoutes: Record<string, () => unknown> = {
-			"/~api/users/me": () => ({ id: 1, name: "bot" }),
-			"/~api/projects/7": () => ({ id: 7, path: "my/proj" }),
-			"/~api/issues": () => [{ id: 11, projectId: 7, number: 4, title: "Subtask", state: "Open" }],
-			"/~api/issues/11": () => ({
-				id: 11,
-				projectId: 7,
-				number: 4,
-				title: "Subtask",
-				state: "Open",
-			}),
-			"/~api/issues/1": () => ({
-				id: 1,
-				projectId: 7,
-				number: 1,
-				title: "[wayfinder:map] Guarded Map",
-				state: mapState.state,
-			}),
-			"/~api/issues/11/links": () => [{ id: 99, sourceId: 1, targetId: 11, specId: 1 }],
-			"/~api/issues/11/fields": () => ({ Assignees: [] }),
+interface MockIssue {
+	id: number;
+	number: number;
+	projectId: number;
+	title: string;
+	state: string;
+	/** `GET /issues/{id}/fields` 的真相源（缺字段就是缺，不是空字符串）。 */
+	fields: Record<string, unknown>;
+}
+
+interface MockLink {
+	id: number;
+	sourceId: number;
+	targetId: number;
+	specId: number;
+}
+
+interface MockWorld {
+	server: http.Server;
+	issues: Map<number, MockIssue>;
+	links: MockLink[];
+	transitions: { issueId: number; state: string }[];
+	/** 每次 `GET /issues/{id}/fields` 的票 id（请求预算轴的数据）。 */
+	fieldReads: number[];
+}
+
+function startServer(issues: MockIssue[], links: MockLink[]): Promise<MockWorld> {
+	const state: MockWorld = {
+		server: http.createServer(),
+		issues: new Map(issues.map((i) => [i.id, i])),
+		links,
+		transitions: [],
+		fieldReads: [],
+	};
+
+	state.server = http.createServer((req, res) => {
+		const url = new URL(req.url ?? "/", "http://mock");
+		const reply = (code: number, body: unknown) => {
+			res.writeHead(code, { "content-type": "application/json" });
+			res.end(JSON.stringify(body));
 		};
-
-		const server = http.createServer((req, res) => {
-			const url = new URL(req.url ?? "/", "http://mock");
-			if (req.method === "GET" && getRoutes[url.pathname]) {
-				res.writeHead(200, { "content-type": "application/json" });
-				res.end(JSON.stringify(getRoutes[url.pathname]()));
-				return;
-			}
-			if (req.method === "POST" && url.pathname.endsWith("/state-transitions")) {
-				req.on("data", () => {});
-				req.on("end", () => {
-					if (url.pathname.startsWith("/~api/issues/1/")) {
-						mapState.state = "Open";
-						mapState.reopenCount++;
-					}
-					res.writeHead(200, { "content-type": "text/plain" });
-					res.end("");
-				});
-				return;
-			}
-			res.writeHead(404, { "content-type": "application/json" });
-			res.end(JSON.stringify({ error: "not found" }));
+		const wireOf = (i: MockIssue) => ({
+			id: i.id,
+			number: i.number,
+			projectId: i.projectId,
+			title: i.title,
+			state: i.state,
 		});
 
-		await new Promise<void>((resolve) => server.listen(0, resolve));
-		const port = (server.address() as { port: number }).port;
-		const cli = new OneDevClient({ server: `http://127.0.0.1:${port}`, token: "test" });
+		if (req.method === "GET" && url.pathname === "/~api/users/me")
+			return reply(200, { id: 1, name: "guard-user" });
+		if (req.method === "GET" && url.pathname === "/~api/projects/7")
+			return reply(200, { id: 7, path: "demo/proj", name: "proj" });
 
-		try {
-			// Invariant 2: Sub-issue close revives closed map
-			const batch = await closeIssue(cli, ["my/proj#4"]);
-			expect(batch.succeeded).toBe(1);
-			expect(mapState.state).toBe("Open");
-			expect(mapState.reopenCount).toBe(1);
-			expect(batch.hint).toBe(
-				"[Map Guard] 检测到父级地图 my/proj#1 被服务端工作流自动关闭，已触发守护自动复活维持 Open 状态"
-			);
-
-			// Invariant 3: closeMap: true bypasses auto-reopen
-			mapState.state = "Closed";
-			const batch2 = await closeIssue(cli, ["my/proj#4"], { closeMap: true });
-			expect(batch2.succeeded).toBe(1);
-			expect(mapState.state).toBe("Closed");
-			expect(mapState.reopenCount).toBe(1);
-			expect(batch2.hint).toBeUndefined();
-		} finally {
-			await new Promise<void>((resolve) => server.close(() => resolve()));
+		if (req.method === "GET" && url.pathname === "/~api/issues") {
+			// close 路径先用 `"Number" is "N"` 解析引用。
+			const q = url.searchParams.get("query") ?? "";
+			const m = /"Number" is "?(\d+)"?/.exec(q);
+			const num = m ? Number(m[1]) : Number.NaN;
+			return reply(200, [...state.issues.values()].filter((i) => i.number === num).map(wireOf));
 		}
+
+		const fieldsMatch = /^\/~api\/issues\/(\d+)\/fields$/.exec(url.pathname);
+		if (req.method === "GET" && fieldsMatch) {
+			const id = Number(fieldsMatch[1]);
+			state.fieldReads.push(id);
+			const hit = state.issues.get(id);
+			return hit ? reply(200, hit.fields) : reply(404, {});
+		}
+
+		const linksMatch = /^\/~api\/issues\/(\d+)\/links$/.exec(url.pathname);
+		if (req.method === "GET" && linksMatch) {
+			const id = Number(linksMatch[1]);
+			return reply(
+				200,
+				state.links.filter((l) => l.sourceId === id || l.targetId === id)
+			);
+		}
+
+		const detail = /^\/~api\/issues\/(\d+)$/.exec(url.pathname);
+		if (req.method === "GET" && detail) {
+			const hit = state.issues.get(Number(detail[1]));
+			return hit ? reply(200, wireOf(hit)) : reply(404, {});
+		}
+
+		const trans = /^\/~api\/issues\/(\d+)\/state-transitions$/.exec(url.pathname);
+		if (req.method === "POST" && trans) {
+			const id = Number(trans[1]);
+			let body = "";
+			req.on("data", (c: Buffer) => {
+				body += c.toString();
+			});
+			req.on("end", () => {
+				const parsed = JSON.parse(body || "{}") as { state?: string };
+				if (parsed.state) {
+					state.transitions.push({ issueId: id, state: parsed.state });
+					const hit = state.issues.get(id);
+					if (hit) hit.state = parsed.state;
+				}
+				reply(200, {});
+			});
+			return;
+		}
+
+		reply(404, { error: "not found" });
+	});
+
+	return new Promise((resolve) => {
+		state.server.listen(0, "127.0.0.1", () => resolve(state));
+	});
+}
+
+async function withServer<T>(
+	issues: MockIssue[],
+	links: MockLink[],
+	fn: (cli: InstanceType<typeof OneDevClient>, world: MockWorld) => Promise<T>
+): Promise<T> {
+	const world = await startServer(issues, links);
+	const addr = world.server.address() as { port: number };
+	const cli = new OneDevClient({ server: `http://127.0.0.1:${addr.port}`, token: "guard-token" });
+	try {
+		return await fn(cli, world);
+	} finally {
+		await new Promise<void>((resolve) => world.server.close(() => resolve()));
+	}
+}
+
+/** 子票（Open）+ 父票模板；父票的 fields/state 由用例决定。 */
+function world(
+	parent: Partial<MockIssue>,
+	childTitle = "子票"
+): { issues: MockIssue[]; links: MockLink[] } {
+	return {
+		issues: [
+			{
+				id: 1,
+				number: 84,
+				projectId: 7,
+				title: REAL_MAP_TITLE,
+				state: "Closed",
+				fields: { Tags: ["wayfinder:map"] },
+				...parent,
+			},
+			{ id: 10, number: 85, projectId: 7, title: childTitle, state: "Open", fields: {} },
+		],
+		links: [{ id: 99, sourceId: 1, targetId: 10, specId: 1 }],
+	};
+}
+
+describe("guard: Map Guard 判据锚在字段（pi-onedev#153）", () => {
+	it("1. 真标题 + Tags 含 wayfinder:map ⇒ true（夹具与生产同形）", () => {
+		expect(REAL_MAP_TITLE.toLowerCase()).not.toContain("wayfinder");
+		expect(isWayfinderMap({ title: REAL_MAP_TITLE, fields: { Tags: ["wayfinder:map"] } })).toBe(
+			true
+		);
+		// 多值里的其它标签不影响判定。
+		expect(
+			isWayfinderMap({
+				title: REAL_MAP_TITLE,
+				fields: { Tags: ["wayfinder:task", "wayfinder:map"] },
+			})
+		).toBe(true);
+	});
+
+	it("2. 反向锁：标题含 `wayfinder: map` 但 Tags 为空 ⇒ false（禁止退回看标题）", () => {
+		expect(isWayfinderMap({ title: "wayfinder: map — 老式标题", fields: { Tags: [] } })).toBe(
+			false
+		);
+		expect(isWayfinderMap({ title: "[wayfinder:map] Roadmap", fields: {} })).toBe(false);
+		expect(isWayfinderMap({ title: "wayfinder:map", fields: null })).toBe(false);
+		// 只有标题、没有 fields 入参（= 没读到字段）也必须 false，绝不用标题兜底。
+		expect(isWayfinderMap({ title: "wayfinder: map" })).toBe(false);
+	});
+
+	it("3. 迁移容忍：Tags=[wayfinder] + Wayfinder Role=map ⇒ true；缺 Role ⇒ false 且不抛", () => {
+		expect(
+			isWayfinderMap({
+				title: REAL_MAP_TITLE,
+				fields: { Tags: ["wayfinder"], "Wayfinder Role": "map" },
+			})
+		).toBe(true);
+		// 字段根本不存在 ⇒ 按缺字段处理（不是异常）。
+		expect(() =>
+			isWayfinderMap({ title: REAL_MAP_TITLE, fields: { Tags: ["wayfinder"] } })
+		).not.toThrow();
+		expect(isWayfinderMap({ title: REAL_MAP_TITLE, fields: { Tags: ["wayfinder"] } })).toBe(false);
+		// Role 取别的值（如 task）⇒ 不是地图。
+		expect(
+			isWayfinderMap({
+				title: REAL_MAP_TITLE,
+				fields: { Tags: ["wayfinder"], "Wayfinder Role": "task" },
+			})
+		).toBe(false);
+	});
+
+	it("4. 实效：父地图被工作流连带关闭后，close 路径真的把它复活到 Open 并给 hint", async () => {
+		const w0 = world({});
+		await withServer(w0.issues, w0.links, async (cli, w) => {
+			const res = await closeIssue(cli, ["demo/proj#85"]);
+			expect(res.succeeded).toBe(1);
+			expect(res.failed).toBe(0);
+			expect(res.hint).toBe(
+				"[Map Guard] 检测到父级地图 demo/proj#84 被服务端工作流自动关闭，已触发守护自动复活维持 Open 状态"
+			);
+			// 真实效判据：服务端状态真的回到 Open（不只是 hint 文本）。
+			expect(w.issues.get(1)?.state).toBe("Open");
+			expect(w.transitions).toContainEqual({ issueId: 1, state: "Open" });
+		});
+	});
+
+	it("4b. 同形状但 Tags 为空 ⇒ 不复活、无 hint（标题不参与判定，端到端）", async () => {
+		const w0 = world({ title: "[wayfinder:map] 老式标题", fields: {} });
+		await withServer(w0.issues, w0.links, async (cli, w) => {
+			const res = await closeIssue(cli, ["demo/proj#85"]);
+			expect(res.succeeded).toBe(1);
+			expect(res.hint).toBeUndefined();
+			expect(w.issues.get(1)?.state).toBe("Closed");
+			expect(w.transitions.filter((t) => t.issueId === 1)).toEqual([]);
+		});
+	});
+
+	it("5. 请求预算：父票仍 Open ⇒ 零新增 /fields；关闭态父候选 ⇒ 恰好一次 /fields", async () => {
+		// 父票仍 Open：close 子票不触发复活，也就不该读父票字段。
+		const openParent = world({ state: "Open" });
+		await withServer(openParent.issues, openParent.links, async (cli, w) => {
+			const res = await closeIssue(cli, ["demo/proj#85"]);
+			expect(res.hint).toBeUndefined();
+			expect(w.fieldReads).toEqual([]);
+		});
+		// 关闭态父候选：只有它才花那一次读取。
+		const closedParent = world({});
+		await withServer(closedParent.issues, closedParent.links, async (cli, w) => {
+			const res = await closeIssue(cli, ["demo/proj#85"]);
+			expect(res.hint).toBeDefined();
+			expect(w.fieldReads).toEqual([1]);
+		});
 	});
 });

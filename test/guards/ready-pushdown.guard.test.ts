@@ -32,6 +32,11 @@ const { readyIssues, buildReadyQuery, resolveReadyScope, SUB_ISSUES_LINK_NAME } 
 );
 
 const MAP_REF = `${PROJECT}#84`;
+/**
+ * 地图排除子句（pi-onedev#153）：身份在**字段**里（地图票的 `Tags` 含 `wayfinder:map`），
+ * 不在标题里。空地图根节点没有 Sub Issues 边，叶子谓词抱不住它，故这条子句是必需的。
+ */
+const MAP_EXCLUSION = 'not ("Tags" is "wayfinder:map")';
 /** 默认阻塞 link 名（`#97` 给 spec 3 补的 opposite 名）。 */
 const BLOCKED_BY = "Blocked By";
 
@@ -51,6 +56,9 @@ function queryProblems(q: string, opts: { map: boolean }): string[] {
 	if (!q.includes(`not (any "${BLOCKED_BY}" matching ("State" is not "Closed"))`))
 		problems.push("blocking-clause-missing");
 	if (/any "Blocks" matching|has any "Blocks"/.test(q)) problems.push("blocking-direction-flipped");
+	// pi-onedev#153：地图排除必须是**字段谓词**，且不得有标题旁路（真地图标题对正则全 MISS）。
+	if (!q.includes(MAP_EXCLUSION)) problems.push("map-exclusion-missing");
+	if (/"Title" contains "wayfinder/i.test(q)) problems.push("map-identity-by-title");
 	if (opts.map) {
 		const anchor = /any "Parent Issue" matching \("Project" is "[^"]*" and "Number" is "\d+"\)/;
 		if (!anchor.test(q)) problems.push("map-anchor-shape");
@@ -130,6 +138,17 @@ describe("guard: ready 下推的 query 形态（pi-onedev#96 / #72）", () => {
 		const problems = queryProblems(mutant, { map: true });
 		expect(problems).toContain("blocking-direction-flipped");
 		expect(problems).toContain("blocking-clause-missing");
+	});
+
+	it("🔴 反证 · 地图排除子句整条摘掉（空地图会漏进前沿）必须点名 map-exclusion-missing", () => {
+		const mutant = withMap.replace(` and ${MAP_EXCLUSION}`, "");
+		expect(queryProblems(mutant, { map: true })).toEqual(["map-exclusion-missing"]);
+	});
+
+	it("🔴 反证 · 地图身份退回标题启发式（#153 的病）必须点名 map-exclusion-missing + map-identity-by-title", () => {
+		const mutant = withMap.replace(MAP_EXCLUSION, '"Title" contains "wayfinder:map"');
+		const problems = queryProblems(mutant, { map: true });
+		expect(problems).toEqual(["map-exclusion-missing", "map-identity-by-title"]);
 	});
 
 	it('🔴 反证 · 地图锚点退化成 `"Number" is "demo#84"` 必须点名 map-anchor-shape', () => {

@@ -22,9 +22,7 @@ import type { EvalIssue, EvalLink } from "./support/issue-query-eval.js";
 type Client = InstanceType<typeof import("../dist/client.js")["OneDevClient"]>;
 
 const readyUrl = new URL("../dist/ready.js", import.meta.url).pathname;
-const { readyIssues, isWayfinderMapTitle, hasSubIssueChildren, SPEC_SUB_ISSUES } = await import(
-	readyUrl
-);
+const { readyIssues, hasSubIssueChildren, SPEC_SUB_ISSUES } = await import(readyUrl);
 type ReadyIssue = import("../dist/ready.js").ReadyIssue;
 
 const PROJECT = "demo";
@@ -130,17 +128,7 @@ describe("blocking direction semantics via readyIssues (pi-onedev#2 → #72)", (
 	});
 });
 
-describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32)", () => {
-	it("isWayfinderMapTitle detects map titles and avoids false positives", () => {
-		expect(isWayfinderMapTitle("[wayfinder:map] LivingMemory Roadmap")).toBe(true);
-		expect(isWayfinderMapTitle("wayfinder:map")).toBe(true);
-		expect(isWayfinderMapTitle("wayfinder: map")).toBe(true);
-		expect(isWayfinderMapTitle("WAYFINDER:MAP destination")).toBe(true);
-		expect(isWayfinderMapTitle("Map feature coordinates")).toBe(false);
-		expect(isWayfinderMapTitle("wayfinder:task: implement auth")).toBe(false);
-		expect(isWayfinderMapTitle("normal ticket")).toBe(false);
-	});
-
+describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32 / #153)", () => {
 	it("hasSubIssueChildren detects parent issues with spec 1 Sub Issues", () => {
 		expect(SPEC_SUB_ISSUES).toBe(1);
 		const parentLinks = [link(1, 1, 10, 1)];
@@ -154,10 +142,14 @@ describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32)", () => 
 		expect(hasSubIssueChildren([link(3, 1, 1, 1)], 1)).toBe(false);
 	});
 
-	it("excludes wayfinder map by title even when it has no links yet (no extra HTTP)", async () => {
+	it("excludes wayfinder map by **Tags** even when it has no links yet (server-side, still 1 request)", async () => {
 		const world = {
 			issues: [
-				issue(1, 1, { title: "[wayfinder:map] Roadmap" }),
+				// 真实地图标题形态（`pi-onedev#84`）：标题里**没有** wayfinder 字样，身份在字段里。
+				issue(1, 1, {
+					title: "pi-onedev issue 域能力收敛：从「能用」到「无旁路可用」",
+					tags: ["wayfinder:map"],
+				}),
 				issue(2, 2, { title: "Ticket 1" }),
 				issue(3, 3, { title: "Ticket 2" }),
 			],
@@ -167,13 +159,28 @@ describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32)", () => 
 			const r = await readyIssues(cli, { project: PROJECT, verbose: true });
 			expect(r.readyCount).toBe(2);
 			expect(r.issues.map((i: ReadyIssue) => i.number)).toEqual([2, 3]);
-			// 无 Sub Issues 的空地图只能靠标题判据挡掉，而该判据是纯本地的（0 请求）。
+			// 排除是**服务端字段谓词**，客户端零 per-issue 跟单：恒 1 请求。
 			expect(requests.length).toBe(1);
 			expect(requests[0].path).toBe("/~api/issues");
 		});
 	});
 
-	it("excludes parent issue with spec 1 Sub Issues child edges (server-side, even without map title)", async () => {
+	it("negative control: 标题里的 `wayfinder: map` 不再决定身份（无 Tags ⇒ 照常进前沿）", async () => {
+		const world = {
+			issues: [
+				// 老式标题 + 无 Tags：旧实现会把它当地图挡掉，新判据必须**不再**看标题。
+				issue(1, 1, { title: "[wayfinder:map] Legacy Roadmap" }),
+				issue(2, 2, { title: "Ticket 1" }),
+			],
+			links: [] as EvalLink[],
+		};
+		await withServer(world, async (cli) => {
+			const r = await readyIssues(cli, { project: PROJECT, verbose: true });
+			expect(r.issues.map((i: ReadyIssue) => i.number)).toEqual([1, 2]);
+		});
+	});
+
+	it("excludes parent issue with spec 1 Sub Issues child edges (server-side, even without Tags)", async () => {
 		const world = {
 			issues: [
 				issue(1, 1, { title: "Root Milestone Planning" }),
@@ -193,11 +200,11 @@ describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32)", () => 
 	});
 
 	it("full Wayfinder scenario: map excluded, blocked child excluded, assigned excluded, only unblocked leaf ready", async () => {
-		const map = issue(1, 1, { title: "[wayfinder:map] LivingMemory Map" });
+		const map = issue(1, 1, { title: "LivingMemory 架构定稿", tags: ["wayfinder:map"] });
 		const ticketA = issue(10, 10, { title: "Research DB Schema" });
 		const ticketB = issue(11, 11, { title: "Build Migration" });
 		const ticketC = issue(12, 12, { title: "Setup Test Pipeline", assignees: ["carcoonzyk"] });
-		const emptyMap = issue(20, 20, { title: "[wayfinder:map] Uncharted Area" });
+		const emptyMap = issue(20, 20, { title: "Uncharted Area（空地图）", tags: ["wayfinder:map"] });
 		const world = {
 			issues: [map, ticketA, ticketB, ticketC, emptyMap],
 			links: [

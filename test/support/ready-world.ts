@@ -131,8 +131,9 @@ export function openIncomingBlockerIds(
  * 图归属）+ 逐候选入边扫边。`pi-onedev#72` 把最后那一步下推成 DSL 谓词，本函数就是
  * “下推前的答案”——拿它跟下推结果**逐 id 相等**，才是两条独立真相源对账。
  *
- * 地图标题规则与 `src/map-guard.ts` 同形，但在这里**重写一份**（oracle 不得直接调用被测
- * 实现，否则那一条判据就变成自己跟自己对）。
+ * 地图判据与 `src/map-guard.ts` **同轴**（pi-onedev#153：`Tags` 含 `wayfinder:map`，标题不
+ * 参与），但在这里**重写一份**（oracle 不得直接调用被测实现，否则那一条判据就变成自己跟
+ * 自己对）。标题轴在这里是被**刻意丢弃**的：旧实现用它判身份，那条规则对真地图全 MISS。
  */
 export function localFrontierIds(
 	world: { issues: readonly EvalIssue[]; links: readonly EvalLink[] },
@@ -145,13 +146,13 @@ export function localFrontierIds(
 ): number[] {
 	const closed = new Set((opts.closedStates ?? ["Closed"]).map((s) => s.trim().toLowerCase()));
 	const children = opts.mapId === undefined ? null : childIdsLocal(world.links, opts.mapId);
-	const mapTitle = /(?:^|\[|\b)wayfinder:\s*map(?:\b|\]|\s|$)/i;
+	const isMap = (i: EvalIssue): boolean => (i.tags ?? []).includes("wayfinder:map");
 	return sortedIds(
 		world.issues
 			.filter((i) => opts.projectPath === undefined || i.projectPath === opts.projectPath)
 			.filter((i) => !closed.has(i.state.trim().toLowerCase()))
 			.filter((i) => (i.assignees ?? []).length === 0)
-			.filter((i) => !mapTitle.test(i.title))
+			.filter((i) => !isMap(i))
 			.filter((i) => children === null || children.includes(i.id))
 			.filter((i) => !world.links.some((l) => l.specId === 1 && l.sourceId === i.id))
 			.filter(

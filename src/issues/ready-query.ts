@@ -10,6 +10,7 @@
  *     and "State" is not "<X>" [and …]                                      (closedStates)
  *     and any "Parent Issue" matching ("Project" is "<P>" and "Number" is "<N>")  (mapRef only)
  *     and not (has any "Sub Issues")                                        (leaf-only)
+ *     and not ("Tags" is "wayfinder:map")                                   (map exclusion, #153)
  *     and "Assignees" is empty
  *     and not (any "Blocked By" matching ("State" is not "<X>" …))           (blocking, #72)
  *     and "Title" contains "<prefix>"                                       (optional)
@@ -18,7 +19,9 @@
  * Evidence: `"Assignees" is empty` compiles to NOT EXISTS (#86)；`any "Parent
  * Issue" matching (#N)` returns a whole map's children in one request (#87)；
  * `any "<spec name>" matching (…)` compiles to an EXISTS sub-query
- * (`LinkMatchCriteria.java`), `not (…)` to NOT EXISTS.
+ * (`LinkMatchCriteria.java`), `not (…)` to NOT EXISTS. `"Tags" is "…"` 对多值 ChoiceField
+ * 是成员判定（live 实测 2026-10-26：`"Tags" is "wayfinder:map"` 命中 pi-onedev#150/#62，
+ * `not (…)` 则是补集）—— 故地图排除可以用**字段谓词**表达，而不必退回标题启发式。
  *
  * ---------------------------------------------------------------------------
  * 阻塞谓词的方向性（`#72`，靠 `#97` 给 spec 3 补的 opposite 名）
@@ -62,6 +65,7 @@
 
 import { OneDevError } from "../client.js";
 import { parseIssueRef, qv } from "../format.js";
+import { WAYFINDER_MAP_TAG } from "../map-guard.js";
 
 /**
  * Link spec 1's stock display NAME — the string the OneDev query DSL accepts in
@@ -83,6 +87,9 @@ export const DEFAULT_READY_CLOSED_STATES = ["Closed"];
  * there is no link-spec enumeration endpoint (`/~api/link-specs` is a 404, #84).
  */
 export const DEFAULT_READY_BLOCKING_LINK_NAMES: readonly string[] = ["Blocked By"];
+
+/** `Tags` 字段的 display name（地图标记就住在它里）。 */
+const KNOWN_TAG_FIELD = "Tags";
 
 export interface ReadyScope {
 	/** Effective project: `mapRef`'s own project path, else `project`. */
@@ -175,6 +182,10 @@ export function buildReadyQuery(params: {
 	// Leaf-only: a map root or any parent with Sub Issues is not claimable.
 	// Parens are grammar, not layout (trap 1); the operator name is unquoted (trap 2).
 	parts.push(`not (has any ${qv(SUB_ISSUES_LINK_NAME)})`);
+	// 地图排除（pi-onedev#153）：空地图根节点没有 Sub Issues 边，叶子谓词抱不住它。
+	// 判据与 Map Guard **同一个标记常量**（`map-guard.ts` 的 `WAYFINDER_MAP_TAG`），
+	// 且是字段轴而不是标题轴：标题正则对现存真地图全 MISS（#153 实测）。
+	parts.push(`not (${qv(KNOWN_TAG_FIELD)} is ${qv(WAYFINDER_MAP_TAG)})`);
 	parts.push(`"Assignees" is empty`);
 	parts.push(...blockingClauses(params.blockingLinkNames, params.closedStates));
 	if (params.titlePrefix && params.titlePrefix.length > 0)
