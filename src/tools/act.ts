@@ -133,6 +133,7 @@ export function registerActTool(api: ExtensionAPI): void {
 							const r = await pullsOps.getPull(cli, params.pullId);
 							return json(r);
 						}
+						// `#112`：列表类响应统一带 {returned, truncated, nextOffset}（单一真相：list-envelope.ts）。
 						const r = await pullsOps.listPulls(cli, {
 							query: params.query,
 							limit: params.limit,
@@ -155,7 +156,14 @@ export function registerActTool(api: ExtensionAPI): void {
 						return json(r);
 					}
 					case "iterations": {
-						const sub = params.iterationAction ?? (params.ref ? "list" : "get");
+						// 无 `iterationAction` 时的默认子动作（pi-onedev#112 一并打通）：
+						// 有 `ref` ⇒ 工单所属迭代列表；只给 `project` ⇒ **项目级**迭代列表
+						// （issue-tracker.md 早已承诺“iterations: 列表（query/limit）”，但此前
+						//  `project` 一路被 `get` 抢先吃掉，恒报 “requires iterationId”——于是
+						//  项目级列表**没有任何工具可达路径**，列表完整性这一面也就无法验收）。
+						const sub =
+							params.iterationAction ??
+							(params.ref ? "list" : params.project ? "project-list" : "get");
 						if (sub === "get") {
 							if (params.iterationId === undefined)
 								return "error: iterations get requires iterationId";

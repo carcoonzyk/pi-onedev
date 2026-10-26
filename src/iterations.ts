@@ -26,6 +26,7 @@ import { OneDevError } from "./client.js";
 import type { OneDevClient } from "./client.js";
 import { translateError } from "./errors.js";
 import { issueOpBrief, resolveIssue } from "./issues.js";
+import { type ListCompleteness, listCompleteness } from "./list-envelope.js";
 import { resolveProject } from "./projects.js";
 import type { Iteration, IterationBrief, Project } from "./types.js";
 
@@ -49,13 +50,22 @@ export interface ListIterationsOpts {
 }
 
 /**
+ * 迭代列表（pi-onedev#112）：返回体带完整性三件套 `{returned, truncated, nextOffset}`
+ * （改造前是裸数组：调用方无法回答“这是不是全集”）。
+ */
+export interface IterationListResult extends ListCompleteness {
+	/** wire 形态原样透出（与改造前的裸数组逐项相等；本票只加完整性字段，不动 payload）。 */
+	iterations: Iteration[];
+}
+
+/**
  * List iterations in a project's hierarchy (read-only).
  * Resolves the project path/id, then pages GET /projects/{id}/iterations.
  */
 export async function listIterations(
 	cli: OneDevClient,
 	opts: ListIterationsOpts
-): Promise<Iteration[]> {
+): Promise<IterationListResult> {
 	try {
 		const project = await resolveProject(cli, opts.project);
 		const query: Record<string, string | number | undefined> = {};
@@ -66,17 +76,24 @@ export async function listIterations(
 		if (opts.dueBefore !== undefined) query.dueBefore = opts.dueBefore;
 		if (opts.dueAfter !== undefined) query.dueAfter = opts.dueAfter;
 		if (opts.offset !== undefined) {
-			return await cli.get<Iteration[]>(`/projects/${project.id}/iterations`, {
+			// 单页窗口（给了 offset 即绕过续页循环）：只发一次请求 ⇒ 保守完整性判据。
+			const count = opts.limit ?? 100;
+			const rows = await cli.get<Iteration[]>(`/projects/${project.id}/iterations`, {
 				offset: opts.offset,
-				count: opts.limit ?? 100,
+				count,
 				...query,
 			});
+			return {
+				...listCompleteness({ start: opts.offset, returned: rows.length, window: count }),
+				iterations: rows,
+			};
 		}
-		return await cli.getPaged<Iteration>(
+		const paged = await cli.getPagedResult<Iteration>(
 			`/projects/${project.id}/iterations`,
 			query,
 			opts.limit ?? 100
 		);
+		return { ...paged.completeness, iterations: paged.items };
 	} catch (err) {
 		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
 	}
@@ -114,7 +131,11 @@ export function briefIteration(wire: Iteration): IterationBrief {
 // 否则 406 “Iteration is not defined in project hierarchy of the issue”。
 // ---------------------------------------------------------------------------
 
-export interface IssueIterationListResult {
+/**
+ * 工单所属迭代（pi-onedev#112）：`GET /issues/{id}/iterations` 回**全量数组**（无分页参数），
+ * 所以总数**廉价可知** ⇒ 精确判据，且 `totalCount` 可以诚实地给出（不是拿返回条数冒充）。
+ */
+export interface IssueIterationListResult extends ListCompleteness {
 	ref: string;
 	number: number;
 	id: number;
@@ -137,6 +158,7 @@ export async function listIssueIterations(
 			number: op.number,
 			id: op.id ?? wire.id,
 			totalCount: iterations.length,
+			...listCompleteness({ start: 0, returned: iterations.length, totalCount: iterations.length }),
 			iterations,
 		};
 	} catch (err) {

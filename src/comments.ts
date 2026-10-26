@@ -11,6 +11,7 @@ import { type OneDevClient, OneDevError } from "./client.js";
 import { batchItemError, translateError } from "./errors.js";
 import { type CommentBrief, briefComment } from "./format.js";
 import { issueOpBrief, resolveIssue } from "./issues.js";
+import { type ListCompleteness, listCompleteness } from "./list-envelope.js";
 import { analyzeAndFix, combineHygiene } from "./text-hygiene.js";
 import type { OpBrief } from "./types.js";
 
@@ -127,19 +128,19 @@ export async function listComments(
 	const start = Math.min(offset, totalCount);
 	const window = ordered.slice(start, start + limit);
 	const returned = window.length;
-	// 单一真相：truncated ⇔ 返回窗口未覆盖全部评论（不许静默少给）。
-	const truncated = returned < totalCount;
-	const nextOffset = start + returned < totalCount ? start + returned : null;
+	// `#112`：完整性判据的**单一真相**在 list-envelope.ts。评论是"服务端回全量数组 + 客户端窗口化"
+	// ⇒ 总数**廉价可知** ⇒ 走精确判据（truncated ⇔ 窗口未覆盖全部），且 totalCount 是真的总数。
+	const completeness = listCompleteness({ start, returned, totalCount });
 	return {
 		order,
 		offset,
 		limit,
 		totalCount,
-		returned,
-		truncated,
-		nextOffset,
+		...completeness,
 		comments: window.map((c) => briefComment(c)),
-		...(truncated ? { hint: commentWindowHint({ offset, totalCount, returned }) } : {}),
+		...(completeness.truncated
+			? { hint: commentWindowHint({ offset, totalCount, returned }) }
+			: {}),
 	};
 }
 
@@ -156,19 +157,13 @@ export interface ListCommentsParams {
 }
 
 /** 窗口化后的响应：自带“一共有几条 / 还有没有更多”。 */
-export interface ListCommentsResult {
+export interface ListCommentsResult extends ListCompleteness {
 	order: "asc" | "desc";
 	/** 调用方请求的 offset（即使超出 totalCount 也原样回显）。 */
 	offset: number;
 	limit: number;
 	/** 服务端返回的评论总数（全量数组长度）。 */
 	totalCount: number;
-	/** 本次实际返回条数。 */
-	returned: number;
-	/** `returned < totalCount` ⇔ 窗口外还有未返回的评论（**不得静默截断**）。 */
-	truncated: boolean;
-	/** 当前顺序下的下一个窗口起点；`null` = 当前方向已无更多。 */
-	nextOffset: number | null;
 	comments: CommentBrief[];
 	/** `truncated` 时给的人类可读续读指路。 */
 	hint?: string;

@@ -37,14 +37,19 @@
  *
  * ## 口径边界（N4b：已声明、不掩盖）
  * `toString()` 是**运行时**事实，而运行时源码文本取决于**加载环境**：本仓的守卫全跑在
- * vitest 下，Vite 的 SSR 转换会重写 import 绑定（`run(...)` → `__vite_ssr_import_0__.run(...)`），
- * 所以 golden 里的指纹必须在**同一个环境下**取值/重刷：
+ * vitest 下，Vite 的 SSR 变换会重写 import 绑定（`run(...)` → `__vite_ssr_import_0__.run(...)`），
+ * 所以 golden 里的指纹必须在**同一个环境下**取值/重刷。裸 `node` 取到的是**另一组**值
+ * （`#111` 实测：4 条指纹全不等）。
+ *
+ * 因此重刷入口**只有**一个（pi-onedev#111）：
  * ```sh
- * PI_UPDATE_TOOL_SURFACE_GOLDEN=1 npx vitest run test/guards/tool-surface-golden.guard.test.ts
- * npx biome format --write test/support/tool-surface-golden.json
+ * npm run gen:golden
  * ```
- * 用裸 `node` 重刷会得到一组不同（且永远不会被本测试用到）的值。升级 vitest/vite
- * 大版本后 4 个指纹会一起变——那不是缺陷，按上面两条命令重刷即可（与 N4b 同一边界）。
+ * `scripts/gen-tool-surface-golden.mjs` 用 `vite.createServer().ssrLoadModule()` 走与本模块
+ * 同样的 SSR 变换管线（同一个 `collectToolSurface`、同一个 `dist/index.js`），所以它产出的
+ * 指纹与守卫在同一环境下的取值**逐字节相同**；脚本自带脏树/过期 dist 前置拒绝，并且
+ * **不**被 `gate.sh` 调用（门禁自动改基线比手工改更危险）。
+ * 升级 vitest/vite 大版本后 4 个指纹会一起变——那不是缺陷，重跑生成器即可。
  *
  * 判据全在**运行时行为**上：真 import 编译产物、真调默认导出、真收 `registerTool`，
  * 没有一处是源码文本的 grep / `toContain`。
