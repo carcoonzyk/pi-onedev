@@ -57,7 +57,7 @@ function isChildSide(link: IssueLink, internalId: number): boolean {
  * 是哪张票。这里的引用形态是 link 边里给出的 **internal id**——它是本次唯一零额外请求就能
  * 拿到的标识（父票的 number 只能再 GET 一次，预算不允许），故文案同时给出按 id 复核的路径。
  */
-export function parentWarningText(parentIds: readonly number[]): string {
+function parentWarningText(parentIds: readonly number[]): string {
 	const refs = parentIds.map((id) => `internal id ${id}`).join("、");
 	return `本票是**子票**，它有父票：${refs}。实例的父子流转规则是「父票状态由子票派生」（子票有 Open ⇒ 父票 Open；有 In Progress/In Review ⇒ 父票 In Progress；全部 Closed ⇒ 父票 In Review）—— 这次推进子票会把父票**一起推走**，并在父票上留下自动流转评论。若不想牵动父票，先用该 internal id 核对它是哪张票（GET /issues/{id}，返回体里的 number 即 web 引用），或调整实例工作流规则（pi-onedev#158）。`;
 }
