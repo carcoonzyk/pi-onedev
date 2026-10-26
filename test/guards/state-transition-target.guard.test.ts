@@ -349,7 +349,7 @@ function mapWorld(): FakeIssue[] {
 const MAP_LINKS = [{ id: 100, sourceId: 1, targetId: 2, specId: 1 }];
 
 describe("guard: Map Guard 只有 close 会触发（#156 T8）", () => {
-	it("T8 · 对地图 update{targetState} ⇒ 不触发复活，且**根本不查**守护面", async () => {
+	it("T8 · 对地图 update{targetState} ⇒ 不触发复活，且不走守护的遍历面", async () => {
 		await withWorld({ issues: mapWorld(), links: MAP_LINKS }, async ({ issue, srv }) => {
 			const payload = await call(issue, {
 				action: "update",
@@ -361,8 +361,15 @@ describe("guard: Map Guard 只有 close 会触发（#156 T8）", () => {
 			expect(srv.transitions[0].body.state).toBe("In Review");
 			expect(srv.transitions.filter((t) => t.body.state === "Open")).toEqual([]);
 			expect(payload.hint).toBeUndefined();
-			// 守护的探针（GET /issues/{id}/links）一次都没发：update 路径上不存在 Map Guard 接线。
-			expect(srv.requests.filter((r) => r.path.endsWith("/links"))).toEqual([]);
+			// 严格区分两种探针（#156 追加 T10 之后，update 确实会发**一次** links GET）：
+			//   · 派生告警只查**本票**一次；
+			//   · Map Guard 的遍历是「闭包子票的 links + 父票候选字段」，两者在这里必须都是 0。
+			// 变异「把守护接进 update」⇒ links 次数变 2（多一次本票）或出现子票/字段探针 ⇒ 红。
+			expect(srv.requests.filter((r) => r.path.endsWith("/links")).map((r) => r.path)).toEqual([
+				"/~api/issues/1/links",
+			]);
+			expect(srv.requests.filter((r) => r.path === "/~api/issues/2/links")).toEqual([]);
+			expect(srv.requests.filter((r) => r.path.endsWith("/fields"))).toEqual([]);
 		});
 	});
 
@@ -465,6 +472,121 @@ describe("guard: 字段 + 状态 + 留痕一次调用（#156 §1）", () => {
 					comment: "请审阅",
 				});
 				expect(payload.state).toBe("In Review");
+			}
+		);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// T10：父票派生告警（#156 追加 · 工单评论 6102）
+//
+// 实例已把父子流转改成「父票状态完全由子票派生」（#158）⇒ 对有子票的票手工设
+// targetState 几乎注定被覆盖。判据纪律：
+//   - 有子票 ⇒ `derivationWarning` **存在**且文案含派生语义；
+//   - 无子票 ⇒ 该键**不存在**（`in` 判定，不是「值是空的」）——否则"一律返告警"也能过；
+//   - 方向性：spec 1 边里本票是 **target** ⇒ 它是子票，不告警；spec 2(Related) 边不算子票；
+//   - 降级：links 查询失败 ⇒ 不告警也不失败，流转照常成功；
+//   - 请求预算：带 targetState ⇒ links GET 恰好 1 次；不带 ⇒ 0 次。
+// ---------------------------------------------------------------------------
+
+/** 父票 id 1（number 1）+ 两个子票（spec 1：source=父侧）。 */
+function parentWorld(): FakeIssue[] {
+	return [
+		{ id: 1, number: 1, title: "父票", state: "Open", projectPath: PROJECT },
+		{ id: 2, number: 2, title: "子票 A", state: "Open", projectPath: PROJECT },
+		{ id: 3, number: 3, title: "子票 B", state: "Open", projectPath: PROJECT },
+	];
+}
+const SUB_LINKS = [
+	{ id: 200, sourceId: 1, targetId: 2, specId: 1 },
+	{ id: 201, sourceId: 1, targetId: 3, specId: 1 },
+];
+
+/** links 端点的请求数（请求预算的判据）。 */
+function linksRequests(srv: FakeIssueServer) {
+	return srv.requests.filter((r) => r.path.endsWith("/links"));
+}
+
+describe("guard: 父票派生告警（#156 T10）", () => {
+	it("T10 · 有子票 ⇒ derivationWarning 存在且文案点明「由子票派生 / 可能被覆盖 / 下次重新派生」", async () => {
+		await withWorld({ issues: parentWorld(), links: SUB_LINKS }, async ({ issue, srv }) => {
+			const payload = await call(issue, {
+				action: "update",
+				ref: `${PROJECT}#1`,
+				targetState: "In Progress",
+			});
+			expect("derivationWarning" in payload).toBe(true);
+			const warning = String(payload.derivationWarning);
+			expect(warning).toContain("由子票派生");
+			expect(warning).toContain("可能被覆盖");
+			expect(warning).toContain("重新派生");
+			// 变异「删掉子票检查」⇒ 这条断言直接红（warning 消失）。
+			expect(linksRequests(srv)).toHaveLength(1);
+			// 流转本身照常完成（告警不阻断）
+			expect(payload.state).toBe("In Progress");
+		});
+	});
+
+	it("T10 · 无子票 ⇒ 该键**不存在**（精确键存在性；否则「一律返告警」也能蒙过）", async () => {
+		await withWorld({ issues: oneIssue() }, async ({ issue, srv }) => {
+			const payload = await call(issue, {
+				action: "update",
+				ref: REF,
+				targetState: "In Progress",
+			});
+			expect("derivationWarning" in payload).toBe(false);
+			expect(linksRequests(srv)).toHaveLength(1); // 查了，但没子票
+			expect(payload.state).toBe("In Progress");
+		});
+	});
+
+	it("T10 · 请求预算：不带 targetState 的 update ⇒ links 请求 0 次、无状态流转", async () => {
+		await withWorld({ issues: parentWorld(), links: SUB_LINKS }, async ({ issue, srv }) => {
+			const payload = await call(issue, { action: "update", ref: `${PROJECT}#1`, title: "改名" });
+			expect(linksRequests(srv)).toEqual([]);
+			expect(srv.transitions).toEqual([]);
+			expect("derivationWarning" in payload).toBe(false);
+		});
+	});
+
+	it("T10 · 方向性负控：spec 1 边里本票是 target（它是子票）⇒ 不告警", async () => {
+		await withWorld({ issues: parentWorld(), links: SUB_LINKS }, async ({ issue }) => {
+			const payload = await call(issue, {
+				action: "update",
+				ref: `${PROJECT}#2`,
+				targetState: "In Progress",
+			});
+			expect("derivationWarning" in payload).toBe(false);
+		});
+	});
+
+	it("T10 · Related(spec 2) 边不是子票 ⇒ 不告警（判据只看 SPEC_SUB_ISSUES）", async () => {
+		await withWorld(
+			{ issues: parentWorld(), links: [{ id: 300, sourceId: 1, targetId: 2, specId: 2 }] },
+			async ({ issue }) => {
+				const payload = await call(issue, {
+					action: "update",
+					ref: `${PROJECT}#1`,
+					targetState: "In Progress",
+				});
+				expect("derivationWarning" in payload).toBe(false);
+			}
+		);
+	});
+
+	it("T10 · links 查询失败 ⇒ 不告警也**不失败**（提示不是守卫），流转照常返回", async () => {
+		await withWorld(
+			{ issues: parentWorld(), links: SUB_LINKS, failLinks: true },
+			async ({ issue, srv }) => {
+				const payload = await call(issue, {
+					action: "update",
+					ref: `${PROJECT}#1`,
+					targetState: "In Progress",
+				});
+				expect(payload.status).toBeUndefined(); // 不是错误信封
+				expect("derivationWarning" in payload).toBe(false);
+				expect(payload.state).toBe("In Progress");
+				expect(srv.transitions).toHaveLength(1);
 			}
 		);
 	});

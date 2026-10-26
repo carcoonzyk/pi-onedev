@@ -78,6 +78,11 @@ export interface FakeIssueServerOptions {
 	 */
 	autoTransitionTo?: string;
 	/**
+	 * 模拟 links 端点不可用（500）：pi-onedev#156 轴 T10 的**降级**面——子票探测失败时
+	 * 既不告警也不失败（提示不是守卫，流转照常返回）。
+	 */
+	failLinks?: boolean;
+	/**
 	 * 字段池（pi-onedev#61）：未登记的字段名 ⇒ 406 `Undefined field: <name>`；
 	 * `choices` 命不中 ⇒ 400 JSON 字符串 `Invalid choice values: [...]`；
 	 * `allowEmpty=false` 且写空 ⇒ 400 明文 `Invalid fields: <name> (value must not be empty, …)`。
@@ -384,6 +389,7 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 			const id = Number(sub[1]);
 			const hit = issues.find((i) => i.id === id);
 			if (!hit) return reply(res, 404, {});
+			if (sub[2] === "links" && opts.failLinks) return reply(res, 500, { error: "links boom" });
 			if (sub[2] === "fields") return reply(res, 200, fieldValuesOf(id));
 			if (sub[2] === "comments") return reply(res, 200, hit.comments ?? []);
 			return reply(

@@ -8,6 +8,7 @@
 
 import { type OneDevClient, OneDevError } from "../client.js";
 import { batchItemError, translateError } from "../errors.js";
+import { SPEC_SUB_ISSUES, fetchIssueLinks } from "../map-guard.js";
 import { analyzeAndFix, combineHygiene } from "../text-hygiene.js";
 import type { Issue, OpBrief } from "../types.js";
 import { assertConfidentialFlag, setConfidentialById } from "./confidential.js";
@@ -53,6 +54,11 @@ export interface BatchUpdateResult extends Partial<OpBrief> {
 	readbackState?: string;
 	/** #156: 流转后回读与目标不一致的告警（自动流转抢了方向盘）。 */
 	stateWarning?: string;
+	/**
+	 * #156 追加（工单评论 6102）：本次 `targetState` 作用在**有子票的票**上时出现。
+	 * 键只在命中时**存在**（无子票 ⇒ 键缺失，不是空字符串）——守卫断言键存在性。
+	 */
+	derivationWarning?: string;
 	error?: string;
 }
 export async function updateIssuesBatch(
@@ -225,6 +231,32 @@ async function applyDescriptionEdits(
 }
 
 /**
+ * #156 追加（工单评论 6102）：父票**派生告警**。
+ *
+ * 病史：实例的父子流转规则改成「父票状态完全由子票派生」（子票有 Open ⇒ 父票 Open；有
+ * In Progress/In Review ⇒ 父票 In Progress；全部 Closed ⇒ 父票 In Review，见 `#158`）。于是对
+ * **有子票的票**手工设 `targetState` 几乎注定被下一次派生覆盖——这个陷阱不能静默。
+ *
+ * 判定**复用** `map-guard.ts` 的既有原件（`SPEC_SUB_ISSUES` + `fetchIssueLinks`，不另写一份）：
+ * 本票是 spec 1 边的 **source 侧** ⇔ 它是父票。方向性不能省：spec 1 边里本票作为 target 时
+ * 它是**子票**，子票手工改状态正是“改子票”这条正当路径，绝不该告警。
+ *
+ * 降级：`fetchIssueLinks` 内部已把失败降级成 `[]`（提示不是守卫）——查不到就**不告警也不失败**，
+ * 流转结果照常返回。
+ *
+ * 请求预算：只在本次调用带 `targetState` 时跑，故 +1 次 `GET /issues/{id}/links`；不带则 0。
+ */
+async function derivationWarningOf(
+	cli: OneDevClient,
+	internalId: number
+): Promise<string | undefined> {
+	const links = await fetchIssueLinks(cli, internalId);
+	const isParent = links.some((l) => l?.specId === SPEC_SUB_ISSUES && l?.sourceId === internalId);
+	if (!isParent) return undefined;
+	return "本票有子票（Sub Issues）：实例的父子流转规则是「父票状态由子票派生」（子票有 Open ⇒ 父票 Open；有 In Progress/In Review ⇒ 父票 In Progress；全部 Closed ⇒ 父票 In Review）。本次手工设置的状态可能被覆盖：下次任一子票状态变化时会重新派生父票状态。要稳定改变父票状态，请改子票状态或调整实例工作流规则（pi-onedev#158）。";
+}
+
+/**
  * Single-issue update (#5 unified brief): applies title/description edits
  * (text-hygiene applied pre-REST) and returns the standard op brief on top of
  * the legacy `updated`/`hygiene` fields so callers can chain without re-query.
@@ -299,6 +331,9 @@ export async function updateIssue(
 			);
 			changed.push("state");
 		}
+		// #156 追加：父票派生告警（仅本次带 targetState 才查一次子票；无子票 ⇒ 键不存在）。
+		const derivationWarning =
+			input.targetState !== undefined ? await derivationWarningOf(cli, wire.id) : undefined;
 		if (changed.length === 0)
 			throw new Error(
 				"update 需提供 title / description / confidential / fields / targetState 中的至少一项"
@@ -320,6 +355,7 @@ export async function updateIssue(
 				: {}),
 			...(transitioned?.readbackState ? { readbackState: transitioned.readbackState } : {}),
 			...(transitioned?.stateWarning ? { stateWarning: transitioned.stateWarning } : {}),
+			...(derivationWarning ? { derivationWarning } : {}),
 			number: brief.number,
 			id: brief.id,
 			state: brief.state,
