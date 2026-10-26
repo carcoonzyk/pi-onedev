@@ -44,6 +44,15 @@ describe("addLink appends the custom-spec hint on specId>2 failures (#16)", () =
 			async getPaged() {
 				return [{ id: 1, number: 1, title: "a" }];
 			},
+			// #112：批路径经 getPagedResult（此处只需给完整性三件套，不参与本测试判据）。
+			async getPagedResult() {
+				const items = [{ id: 1, number: 1, title: "a" }];
+				return {
+					items,
+					exhausted: true,
+					completeness: { returned: items.length, truncated: false, nextOffset: null },
+				};
+			},
 		};
 	}
 

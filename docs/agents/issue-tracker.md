@@ -98,7 +98,7 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
   - 没被 include 的族**不会发请求**（裁剪省的是 HTTP，不是"先全拿再删 key"）。
   - 最小集**恒带** `confidential`（密级是身份级信息）。
   - `method:"get"` 默认带**拓扑速判**：`has_parent` / `has_children`（严格布尔，根票恒 `false`）+ `sub_issues_summary:{total,completed}`（`completed` 以配置 `closedStates` 为准）。
-  - `method:"get_sub_issues"` 配 `depth`：数字=层数（默认 `1`，只取直接子票）；`"all"`=真递归。节点预算 `MAX_SUB_ISSUE_NODES=100`，超限**必回** `truncated:true`（禁止静默截断）。
+  - `method:"get_sub_issues"` 配 `depth`：数字=层数（默认 `1`，只取直接子票）；`"all"`=真递归。节点预算 `MAX_SUB_ISSUE_NODES=100`，超限**必回** `truncated:true`（禁止静默截断）。节点计数键是 `returned`（pi-onedev#112 从 `total` 改名：它本来就是「返回节点数」）；这是**节点预算型**截断而非 offset 分页，故**不给** `nextOffset`。
   - `tree:true` 是 **已废弃的等价别名**，等价于 `method:"get_sub_issues"` + `depth:"all"`（同一份实现，不是第二套）；与不等价的 `method` 同传 ⇒ VALIDATION 且零 HTTP。
   - 父/子通道是 **DSL 下推**：子票 `any "Parent Issue" matching (…)`、父票 `any "Sub Issues" matching (…)` —— 一次请求取整层（含 state/title/number），不是逐票 `GET /links`。
 - `create`: `project` + `title`，可选 `description`、`parentRef`（直挂父单，自动建 spec 1 边）、`subIssues:[{title,description}]`（批量派生并挂载）、`confidential`（#66 密级；建票后立刻走已验证的置密端点并回读，非布尔 ⇒ 一张票都不建）、`templateKind`+`templateVars`（#81 模板回填：不传 `description` 时由内置骨架渲染正文；与 `description` 互斥，`templateVars` 无 `templateKind` 也报错，两者都在**建单之前**判、零工单零请求）、`fields`（#61 自定义字段写入，见下节）
@@ -106,6 +106,9 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
 - `close`: `ref` 或 `refs:[...]`（批量、部分失败不中断 → `{total,succeeded,failed,results}`，成功项=op brief、失败项=`{ref,code,message}`）+ 可选 `comment` + 可选 `fields`（状态流转字段写入：工作流 **promptFields** 强约束靠它过关；批量时同一份字段应用到每个 ref，形状在发请求前校验）；内置 **Map Guard**：命中 `wayfinder:map` 标题的根单不会被连带关闭（真要关须显式 `closeMap:true`）
 - `reopen`: `ref`（单个）+ 可选 `comment` + 可选 `fields`（同 `close`）
 - `list`: `project` / `state` / `query`（原始 DSL）/ `limit`（默认 50）/ `offset`（单页窗口；给了 offset 即绕过自动翻页）
+  - 返回形状：`{returned, truncated, nextOffset, issues, hint?}`（pi-onedev#112）。**旧的 `total` 已删**——它的值只是返回条数，却在冒充「一共有几条」；真总数拿不到就**省略**，绝不塞返回条数。
+  - `truncated` = 本次返回**未证明**覆盖全集（分批路径已观察到短页/空页 ⇒ `false` + `nextOffset:null`；因 `limit` 上限而停且没见过短页 ⇒ `true` + `nextOffset` 指向续读点）。`offset` 单页窗口只有一次请求，故走保守判据：满窗口一律 `truncated:true`（猜「刚好取完」猜错就是静默少给）。
+  - 完整性判据的**单一真相**在 `src/list-envelope.ts`（与 `onedev_comment list`、`pulls`/`builds`/`iterations` 共用同一份计算）。
 
 转换都走 `POST /issues/{id}/state-transitions`（载荷 `{state, fields, comment}`）；已在目标态时幂等（`noop:true`）。目标态取自配置 `closedStates` / `reopenState`；406 自定义态拒绝时 hint 会列出候选状态名。
 
@@ -139,7 +142,8 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
 - `link`: `linkAction:"add"|"list"|"remove"`；add 用 `source` / `target` / `specId`，list 用 `ref`，remove 用 `linkId`
 - `projects`: 无参=列表；`ref`=取单个（拿 `cloneUrl` / `httpCloneUrl`）；`name`(+`description`)=创建（创建后把 group `pi-agents` 授 Code Writer）
 - `search`: `query`（OneDev DSL）+ 可选 `project` / `limit`
-- `pulls` / `builds` / `iterations`: 列表（`query` / `limit`）或单个（`pullId` / `buildId`(+`buildLogs`) / `iterationId`）
+- `pulls` / `builds` / `iterations`: 列表（`query` / `limit`）或单个（`pullId` / `buildId`(+`buildLogs`) / `iterationId`)
+  - 三个列表响应都带 `{returned, truncated, nextOffset}`（pi-onedev#112；此前是**裸数组**，调用方只能靠数长度猜「是不是全集」）。`iterations` 只给 `project` 不给 `ref` ⇒ 项目级迭代列表；给 `ref` ⇒ 工单所属迭代（服务端回全量数组 ⇒ 额外带**真的** `totalCount`）
 - `context`: `whoami` | `health` | `config` — 连不通时先跑 `health`
 - `attachment`（#64）: `ref` + `attachmentPath`(+`attachmentName`) — 二进制证据上传（octet-stream 原始字节），回 `{url, absoluteUrl, markdown, bytes}`；`url` 直接写进 markdown
 - `audit`（#64）: `ref` + 可选 `auditOrder`(`asc`|`desc`) / `limit` / `offset` — 变更审计时间线，每条归一成 `{kind, summary, unknown, detail?}`；正文类变更**只报字符数**

@@ -152,10 +152,16 @@ describe("onedev_issues tool surface (R2 #15/#13)", () => {
 		process.env.PI_ONEDEV_SERVER = base;
 		const out = await loadTool().execute("t", { action: "list" });
 		const parsed = JSON.parse(out.content[0].text) as {
-			total: number;
+			returned: number;
+			truncated: boolean;
+			nextOffset: number | null;
 			issues: { number: number; urlHint: string; project: string | null }[];
 		};
-		expect(parsed.total).toBe(2);
+		// #112：完整性三件套取代了冒充"总数"的 `total`（它的值只是返回条数）。
+		expect(parsed.returned).toBe(2);
+		expect(parsed.truncated).toBe(false);
+		expect(parsed.nextOffset).toBeNull();
+		expect(Object.keys(parsed)).not.toContain("total");
 		expect(parsed.issues.find((i) => i.number === 5)?.urlHint).toBe("alpha/one#5");
 		expect(parsed.issues.find((i) => i.number === 6)?.urlHint).toBe("beta/two#6");
 	});

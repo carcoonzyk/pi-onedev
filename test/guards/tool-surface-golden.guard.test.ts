@@ -17,16 +17,17 @@
  *   - 采集器级：同 arity 不同实现 ⇒ 指纹不同，仅空白/注释差异 ⇒ 指纹相同（证明钉的是
  *     **实现体**，不是排版，也不是文本包含）。
  *
- * ## golden 刷新（已声明的边界 N4b）
- * 改完 `src/tools/*` 的注册面后，**在 vitest 环境内**重生成（原因见 support 模块头注
- * 「口径边界」：Vite 的 SSR 转换会重写 import 绑定，裸 `node` 取到的源码文本不同）：
+ * ## golden 刷新（唯一合法入口：`npm run gen:golden`）
+ * 改完 `src/tools/*` 的注册面后重锚 golden，**只能**跑生成器（pi-onedev#111）：
  * ```sh
- * PI_UPDATE_TOOL_SURFACE_GOLDEN=1 npx vitest run test/guards/tool-surface-golden.guard.test.ts
- * npx biome format --write test/support/tool-surface-golden.json
+ * npm run gen:golden
  * ```
- * 刷新本身不是缺陷（#45 已声明为边界）；缺陷是"改了注册面却没刷新"。
+ * 生成器在 Vite 的 SSR 变换里采集（与守卫同一条管线，指纹口径见 support 模块头注），
+ * 自带脏树/过期 dist 前置拒绝，且**不**被 `gate.sh` 任何腿调用。
+ * **禁止手工编辑 golden**：手工重锚错了不会报错，它会把基线挪到错误值，然后本守卫
+ * 对着错误基线永远绿（`#111` 立项理由）。
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { EXPECTED_ONEDEV_TOOLS } from "../../dist/tool-surface.js";
@@ -54,17 +55,12 @@ const golden = parseGoldenSnapshot(
 const actual = await collectToolSurface(new URL("../../dist/index.js", import.meta.url).href);
 
 /**
- * 声明的再生成入口（N4b 边界）：只在 `PI_UPDATE_TOOL_SURFACE_GOLDEN=1` 时写盘，
- * 其余时候**一条断言都不做**，所以它既不是"自愈"也不是"默认放行"。
- * 必须在 vitest 内跑 —— 指纹取值依赖加载环境（见文件头）。
+ * 声明的再生成入口已**移出守卫**（pi-onedev#111）：守卫里曾经有一条
+ * `PI_UPDATE_TOOL_SURFACE_GOLDEN=1` 的写盘钩子，那等于给守卫留了一条"自动改基线"的旁路——
+ * 任何一次带着该环境变量的运行都会静默重锚。现在唯一写入口是
+ * `npm run gen:golden`（`scripts/gen-tool-surface-golden.mjs`，脏树拒绝 + 不经门禁），
+ * 本文件只读不写。
  */
-it.runIf(process.env.PI_UPDATE_TOOL_SURFACE_GOLDEN === "1")(
-	"刷新 golden（仅 PI_UPDATE_TOOL_SURFACE_GOLDEN=1；写盘后需 biome format）",
-	() => {
-		writeFileSync(goldenPath, `${JSON.stringify(actual, null, "\t")}\n`);
-		expect(actual.tools.length).toBeGreaterThan(0);
-	}
-);
 
 /** 夹具：深拷贝一份快照再施加一处变异（不碰真实注册面）。 */
 function mutated(mutate: (s: ToolSurfaceSnapshot) => void): ToolSurfaceSnapshot {

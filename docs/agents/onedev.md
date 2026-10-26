@@ -30,7 +30,13 @@
   - `offset`: 0-based 窗口起点，作用在 `order` 排序**之后**；超出总数 ⇒ 返回空集（**不**退化成从头重来）；
   - `limit`: 窗口大小，默认 50，客户端上限 `MAX_COMMENT_WINDOW=200`；超上限或非正整数 ⇒ `code: VALIDATION` **响亮报错**（绝不静默钳制）；
   - 返回形状：`{order, offset, limit, totalCount, returned, truncated, nextOffset, comments, hint?}`。`truncated` 是**单一真相**：`truncated ⇔ returned < totalCount`（窗口没覆盖全部评论），此时 `hint` 给出续读 offset 与 `order:"desc"` 提示；`nextOffset` 为当前顺序下的下一窗口起点（`null`=该方向已无更多）。
-- `onedev_issues` 工具参数显式暴露可选的 `offset` 参数（0-based）；传入 `offset` 时为**单页窗口**语义：只发一次 GET（offset+count），单页 count 依然安全钳制在 <= 100，超限时在响应 `hint` 字段说明；不做续页循环。list 返回形状为 `{total, issues, hint?}`。
+- `onedev_issues` 工具参数显式暴露可选的 `offset` 参数（0-based）；传入 `offset` 时为**单页窗口**语义：只发一次 GET（offset+count），单页 count 依然安全钳制在 <= 100，超限时在响应 `hint` 字段说明；不做续页循环。
+- **列表完整性契约（#112）**：所有列表类响应统一带 `{returned, truncated, nextOffset}`，判据的单一真相在 `src/list-envelope.ts`。
+  - `onedev_issue list` 返回 `{returned, truncated, nextOffset, issues, hint?}`；**旧字段 `total` 已删**（它的值只是返回条数，冒充「一共有几条」）。
+  - `onedev_act` 的 `pulls` / `builds` / 项目级 `iterations` 返回 `{returned, truncated, nextOffset, <items>}`（此前是裸数组）。
+  - `totalCount` 只在**总数廉价可知**的面出现（服务端回全量数组：评论窗口、工单所属迭代）；拿不到就**省略**，绝不拿返回条数冒充。
+  - `truncated` ⇔ `nextOffset !== null` 恒成立：`false` = 已证明覆盖全集；`true` = 未证明（无总数时按「是否见过短页」判定，单页窗口下满窗口一律保守置真）。
+- **`getPaged` 的 `batch.length < count ⇒ break` 是正确判据**（短页 ⇔ 服务端已经没有更多），不是「满页被钳制」的截断缺陷（`#97` 的勘误已撤回错误结论）：不要为「多问一次」给它加存在性探针。
 
 ### 正文写入模式 descriptionMode（#92）
 
@@ -174,6 +180,21 @@ npm run gate   # build → check → test 全绿即健康
 
 测试中的 toolkit-guard 三断言盯防"包能否被 pi 正确加载"：
 dist 可加载、pi.extensions 目标存在、exports 与 extensions 一致。
+
+### 工具面 golden 的重锚（#111）
+
+`test/support/tool-surface-golden.json` 是逐字段全等快照（4 个 `onedev_*` 的
+name/label/description/promptSnippet/parameters/executeArity/executeDigest）。**改了注册面就必须重锚**，
+而重锚**只能**跑生成器：
+
+```bash
+npm run gen:golden   # scripts/gen-tool-surface-golden.mjs
+```
+
+- **禁止手工编辑 golden**：手工改错不会报错 —— 它把基线挪到一个错误值，守卫对着错误基线**永远绿**（这就是 #111 的立项理由）。
+- 生成器走 **Vite 的 SSR 变换**采集（与守卫同一条管线）；裸 `node` 取到的 `executeDigest` 是**另一组值**——这正是它不自己 fork 采集逻辑的原因。
+- 四条不变式：① 干净树跑一次逐字节不变；② 除 golden 自身外任何未提交改动 ⇒ 拒跑并点名路径；③ 改坏一个 digest ⇒ 守卫只红那一处，跑脚本后 `git diff --numstat` 恰好 `1/1`；④ 生成器**不是门禁腿**（`gate.sh` 任何腿都不调用它 —— 门禁自动改基线比手工改更危险）。
+- 因此工作流被固定为：**先提交源码 → 重锚 golden → 单独提交 golden**。
 
 ## 约定
 

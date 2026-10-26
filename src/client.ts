@@ -15,7 +15,17 @@
  * parameters can never redirect a call elsewhere.
  */
 
+import { type ListCompleteness, listCompleteness } from "./list-envelope.js";
 import type { ResolvedAccount, User } from "./types.js";
+
+/** 一次分页拉取的结果 + 完整性事实（pi-onedev#112）。 */
+export interface PagedResult<T> {
+	items: T[];
+	/** 分页器**观察到**的取尽事实（短页/空页）；
+	 * "没证明取尽" ≠ "还有"，转成响应字段只能走 {@link listCompleteness}。 */
+	exhausted: boolean;
+	completeness: ListCompleteness;
+}
 
 /**
  * Stable machine-readable error classification (wayfinder vNext contract).
@@ -265,26 +275,60 @@ export class OneDevClient {
 	}
 
 	/**
-	 * Page through a collection endpoint (`offset`/`count` are mandatory there).
-	 * Stops at a short batch or once `limit` items were collected.
+	 * Page through a collection endpoint (`offset`/`count` are mandatory there) and
+	 * report **completeness facts** (pi-onedev#112) so callers can build the
+	 * `{returned, truncated, nextOffset}` envelope without re-deriving them.
+	 *
+	 * `exhausted` is a **fact about what we observed**: true ⇔ a short/empty batch
+	 * proved there is nothing after it. It is deliberately *not* named `truncated`:
+	 * "didn't prove exhaustion" and "there is more" are different claims, and only
+	 * {@link listCompleteness} is allowed to turn the fact into the response field.
+	 */
+	async getPagedResult<T>(
+		path: string,
+		query: Record<string, string | number | undefined> = {},
+		limit?: number
+	): Promise<PagedResult<T>> {
+		const out: T[] = [];
+		let offset = typeof query.offset === "number" ? query.offset : 0;
+		const start = offset;
+		const max = typeof limit === "number" ? limit : Number.POSITIVE_INFINITY;
+		let exhausted = false;
+		while (out.length < max) {
+			const count = Math.min(PAGE_SIZE, max - out.length);
+			const batch = await this.get<T[]>(path, { ...query, offset, count });
+			if (!Array.isArray(batch) || batch.length === 0) {
+				exhausted = true;
+				break;
+			}
+			out.push(...batch);
+			offset += batch.length;
+			// 🔴 反向约束（pi-onedev#112；`#97` 勘误已撤回“满页被钳制”的错误结论）：
+			// `batch.length < count` ⇔ **最后一页不满** ⇔ 服务端已经没有更多了。这是**正确**的
+			// 终止判据，**不是**截断缺陷：不要为了“取多一次”把它改成总是再问一页。
+			if (batch.length < count) {
+				exhausted = true;
+				break;
+			}
+		}
+		const items = out.length > max ? out.slice(0, max) : out;
+		return {
+			items,
+			exhausted,
+			completeness: listCompleteness({ start, returned: items.length, exhausted }),
+		};
+	}
+
+	/**
+	 * Bare-array form of {@link getPagedResult} (kept for the call sites that only
+	 * need the rows: ready/拓扑/项目列表).
 	 */
 	async getPaged<T>(
 		path: string,
 		query: Record<string, string | number | undefined> = {},
 		limit?: number
 	): Promise<T[]> {
-		const out: T[] = [];
-		let offset = typeof query.offset === "number" ? query.offset : 0;
-		const max = typeof limit === "number" ? limit : Number.POSITIVE_INFINITY;
-		while (out.length < max) {
-			const count = Math.min(PAGE_SIZE, max - out.length);
-			const batch = await this.get<T[]>(path, { ...query, offset, count });
-			if (!Array.isArray(batch) || batch.length === 0) break;
-			out.push(...batch);
-			offset += batch.length;
-			if (batch.length < count) break;
-		}
-		return out.length > max ? out.slice(0, max) : out;
+		return (await this.getPagedResult<T>(path, query, limit)).items;
 	}
 
 	/** Current authenticated user (cached). */

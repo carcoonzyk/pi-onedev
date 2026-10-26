@@ -43,8 +43,14 @@ interface TopoNode {
 
 export interface SubIssueTree {
 	subIssues: TopoNode[];
-	/** 实际返回的节点数（不含根）。 */
-	total: number;
+	/**
+	 * 实际返回的节点数（不含根）。
+	 *
+	 * `#112`：字段名从 `total` 改成 `returned` —— 它本来就是"返回条数"，叫 `total` 会让调用方
+	 * 误以为"一共有几条"（正是本票要治的冒充）。本面是**节点预算型**截断（`MAX_SUB_ISSUE_NODES`），
+	 * 不是 offset 分页，因此**不给** `nextOffset`（给了也无法续读，那是另一个谎）。
+	 */
+	returned: number;
 	/** 请求的深度：正整数层数，或 `"all"`（真递归）。 */
 	depth: number | "all";
 	/** 实际触达的最大层号（无子票时 0）。 */
@@ -211,7 +217,7 @@ export async function buildSubIssueTree(
 	const subIssues = await expand(cli, root, 1, opts.depth, state, maxNodes);
 	return {
 		subIssues,
-		total: state.used,
+		returned: state.used,
 		depth: opts.depth,
 		maxDepthReached: state.maxDepth,
 		truncated: state.truncated,
