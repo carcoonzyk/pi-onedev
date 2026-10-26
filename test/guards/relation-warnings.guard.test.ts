@@ -137,6 +137,17 @@ describe("guard: 关系边 → 告警判据（#156 · parentWarning 纯函数面
 		}
 	});
 
+	it("父票项目未知（无 projectPath）⇒ 裸 `#number`（不猜路径、不额外请求），仍不产垃圾引用", () => {
+		// 跨项目/项目路径拿不到时**不加错前缀**：前缀需要额外一次项目 GET，预算不允许也不该猜。
+		const text = String(
+			relationWarningsFromLinks([link(1, 501, 502)], 502, [{ id: 501, number: 7 }]).parentWarning
+		);
+		expect(text).toContain("#7");
+		expect(text).not.toContain("internal id");
+		expect(text).not.toContain("demo/proj");
+		expectNoGarbageRefs(text);
+	});
+
 	it("父票告警文案自带**可执行的下一步**（点明派生规则会留下自动流转评论）", () => {
 		const text = String(
 			relationWarningsFromLinks([link(1, 501, 502)], 502, [PARENT_REF]).parentWarning
