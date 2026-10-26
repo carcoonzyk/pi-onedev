@@ -18,6 +18,8 @@
 import { type OneDevClient, OneDevError } from "../client.js";
 import { translateError } from "../errors.js";
 import { qv } from "../format.js";
+import type { ListCompleteness } from "../list-envelope.js";
+import { listCompleteness } from "../list-envelope.js";
 import type { Issue } from "../types.js";
 
 export interface ListIssuesOpts {
@@ -66,8 +68,18 @@ export function clampPageLimit(limit?: number): { limit: number; clamped: boolea
 	return { limit: Math.min(Math.max(1, Math.floor(raw)), ONEDEV_MAX_PAGE_SIZE), clamped };
 }
 
-/** Result of {@link listIssuesDetailed}: issues plus 傻瓜化 hints. */
-export interface ListIssuesResult {
+/**
+ * Result of {@link listIssuesDetailed}: issues plus foolproof metadata.
+ *
+ * `#112`：完整性契约统一为 {@link ListCompleteness} 三件套（`returned` / `truncated` /
+ * `nextOffset`）——此前的 `total` 字段名里装的是**返回条数**，冒充“一共有几条”（“还有没有”
+ * 只能靠调用方猜）。现在：
+ * - 分批路径（offset 省略）：已观察到短页/空页 ⇒ `truncated:false` + `nextOffset:null`；
+ *   因命中 `limit` 上限而停且没见过短页 ⇒ `truncated:true` + `nextOffset` 指向续读点。
+ * - `offset` 单页窗口：只发一次请求 ⇒ 保守判据（满窗口 ⇒ `truncated:true`），
+ *   因为“刚好取完”猜错就是静默少给。
+ */
+export interface ListIssuesResult extends ListCompleteness {
 	issues: Issue[];
 	/** Present when the caller-requested single-page count exceeded the server ceiling and was clamped to 100. */
 	hint?: string;
@@ -100,11 +112,15 @@ export async function listIssuesDetailed(
 				count,
 				query,
 			});
-			return { issues, ...(hint ? { hint } : {}) };
+			return {
+				issues,
+				// 单次窗口 ⇒ 只有“本次请求了多大窗口”这一个事实，只能保守判定（见 ListIssuesResult 头注）。
+				...listCompleteness({ start: opts.offset, returned: issues.length, window: count }),
+				...(hint ? { hint } : {}),
+			};
 		}
-		return {
-			issues: await cli.getPaged<Issue>("/issues", { query }, opts.limit),
-		};
+		const paged = await cli.getPagedResult<Issue>("/issues", { query }, opts.limit);
+		return { issues: paged.items, ...paged.completeness };
 	} catch (err) {
 		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
 	}

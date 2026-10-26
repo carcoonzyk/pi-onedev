@@ -27,18 +27,27 @@
 
 import type { OneDevClient } from "./client.js";
 import { type BuildBrief, briefBuild } from "./format.js";
+import type { ListCompleteness } from "./list-envelope.js";
 import type { Build } from "./types.js";
+
+/**
+ * 构建列表（pi-onedev#112）：返回体带完整性三件套 `{returned, truncated, nextOffset}`
+ * （改造前是裸数组：调用方只能靠数长度猜“是不是全集”）。
+ */
+export interface BuildListResult extends ListCompleteness {
+	builds: BuildBrief[];
+}
 
 export async function listBuilds(
 	cli: OneDevClient,
 	params: { query?: string; limit?: number } = {}
-): Promise<BuildBrief[]> {
-	const builds = await cli.getPaged<Build>(
+): Promise<BuildListResult> {
+	const paged = await cli.getPagedResult<Build>(
 		"/builds",
 		params.query ? { query: params.query } : {},
 		params.limit ?? 50
 	);
-	return builds.map(briefBuild);
+	return { ...paged.completeness, builds: paged.items.map(briefBuild) };
 }
 
 export async function getBuild(cli: OneDevClient, buildId: number): Promise<BuildBrief> {

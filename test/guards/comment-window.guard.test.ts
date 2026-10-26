@@ -322,11 +322,16 @@ describe("guard: onedev_comment list 窗口化（pi-onedev#83）", () => {
 						// 单一真相：totalCount 恒等于服务端评论数
 						expect(r.totalCount, view).toBe(RAW.length);
 						expect(r.returned, view).toBe(expected.length);
-						// 不变式：truncated ⇔ 窗口未覆盖全部评论
-						expect(r.truncated, view).toBe(expected.length < RAW.length);
-						// 不变式：nextOffset ⇔ 当前顺序下还有未返回的评论
-						const next = offset + expected.length;
+						// 不变式（#112 收紧）：truncated ⇔ **窗口之后**还有未返回的评论。
+						// 修正说明：原判据是 `returned < totalCount`（即 `expected.length < RAW.length`），
+						// 它在 offset>0 时会把"已经读到尾部"报成 truncated:true 而 nextOffset 又是 null
+						// —— 一对自相矛盾的字段。`#112` 把判据收敛到"起点 + 返回条数 < 总数"，
+						// 于是 truncated ⇔ nextOffset !== null 恒成立（单一真相在 src/list-envelope.ts）。
+						const next = Math.min(offset, RAW.length) + expected.length;
+						expect(r.truncated, view).toBe(next < RAW.length);
 						expect(r.nextOffset, view).toBe(next < RAW.length ? next : null);
+						// 一致性：两个字段不许各说各话。
+						expect(r.truncated, view).toBe(r.nextOffset !== null);
 						cases += 1;
 					}
 				}

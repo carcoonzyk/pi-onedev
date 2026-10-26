@@ -253,7 +253,7 @@ describe("guard: depth 真递归（pi-onedev#90 轴2）", () => {
 				depth: "all",
 			})) as TreePayload;
 			expect(tree.maxDepthReached).toBe(3);
-			expect(tree.total).toBe(6);
+			expect(tree.returned).toBe(6);
 			expect(tree.truncated).toBe(false);
 			expectLevels(tree.subIssues, THREE_LEVELS);
 		});
@@ -268,7 +268,7 @@ describe("guard: depth 真递归（pi-onedev#90 轴2）", () => {
 			})) as TreePayload;
 			expect(tree.depth).toBe(1);
 			expect(tree.maxDepthReached).toBe(1);
-			expect(tree.total).toBe(3);
+			expect(tree.returned).toBe(3);
 			expectLevels(tree.subIssues, [THREE_LEVELS[0]]);
 		});
 	});
@@ -338,7 +338,7 @@ describe("guard: MAX_NODES 熔断必须显式 truncated（pi-onedev#90 轴3）",
 				depth: "all",
 			})) as TreePayload;
 			expect(tree.maxNodes).toBe(100);
-			expect(tree.total).toBe(100);
+			expect(tree.returned).toBe(100);
 			expect(tree.truncated).toBe(true);
 			// 熔断发生在第 3 个 L1 分支内 ⇒ 实际触达 2 层
 			expect(tree.maxDepthReached).toBe(2);

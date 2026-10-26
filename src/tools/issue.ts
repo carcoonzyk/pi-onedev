@@ -265,22 +265,29 @@ export function registerIssueTool(api: ExtensionAPI): void {
 						return JSON.stringify(r, null, 2);
 					}
 					case "list": {
-						const { issues, hint } = await listIssuesDetailed(cli, {
-							project: params.project,
-							state: params.state,
-							query: params.query,
-							limit: params.limit,
-							offset: params.offset,
-						});
+						const { issues, hint, returned, truncated, nextOffset } = await listIssuesDetailed(
+							cli,
+							{
+								project: params.project,
+								state: params.state,
+								query: params.query,
+								limit: params.limit,
+								offset: params.offset,
+							}
+						);
 						const { briefs, hint: urlHintHint } = await briefGlobalIssues(
 							cli,
 							issues,
 							params.project ?? null
 						);
 						const hints = [hint, urlHintHint].filter((h): h is string => Boolean(h));
+						// `#112`：完整性契约 {returned, truncated, nextOffset}（单一真相在 list-envelope.ts）。
+						// 旧字段 `total` 装的是**返回条数**却冒充“一共几条”，已删：拿不到真总数就**省略**。
 						return JSON.stringify(
 							{
-								total: briefs.length,
+								returned,
+								truncated,
+								nextOffset,
 								issues: briefs,
 								...(hints.length > 0 ? { hint: hints.join("；") } : {}),
 							},

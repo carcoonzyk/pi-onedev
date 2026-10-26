@@ -223,6 +223,16 @@ describe("Regression Guard: Pagination Decoupling (#39)", () => {
 				receivedLimit = limit;
 				return Array.from({ length: limit ?? 0 }, (_v, i) => ({ id: i }));
 			},
+			// #112：listIssuesDetailed 的分批路径改走 getPagedResult（完整性三件套的唯一来源）。
+			async getPagedResult(path: string, query: unknown, limit?: number) {
+				const items = await this.getPaged(path, query, limit);
+				const exhausted = items.length < (limit ?? 0);
+				return {
+					items,
+					exhausted,
+					completeness: { returned: items.length, truncated: !exhausted, nextOffset: null },
+				};
+			},
 		};
 
 		const res = await listIssuesDetailed(fakeCli as never, { project: "demo", limit: 500 });

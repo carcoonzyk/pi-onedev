@@ -47,6 +47,16 @@ function makeCli(page: number): {
 				title: "t",
 			}));
 		},
+		// #112：listIssuesDetailed 的分批路径走 getPagedResult（完整性三件套的唯一来源）。
+		async getPagedResult(path: string, query: unknown, limit?: number) {
+			const items = await this.getPaged(path, query, limit);
+			const exhausted = items.length < (typeof limit === "number" ? limit : page);
+			return {
+				items,
+				exhausted,
+				completeness: { returned: items.length, truncated: !exhausted, nextOffset: null },
+			};
+		},
 	};
 	return { cli: cli as never, gets, pagedLimits };
 }
@@ -200,7 +210,9 @@ describe("onedev_issues tool execution with offset (#40)", () => {
 				limit: 150,
 			});
 			const payload = JSON.parse(res.content[0].text) as {
-				total: number;
+				returned: number;
+				truncated: boolean;
+				nextOffset: number | null;
 				issues: unknown[];
 				hint?: string;
 			};
@@ -237,7 +249,9 @@ describe("onedev_issues tool execution with offset (#40)", () => {
 				limit: 50,
 			});
 			const payload = JSON.parse(res.content[0].text) as {
-				total: number;
+				returned: number;
+				truncated: boolean;
+				nextOffset: number | null;
 				issues: unknown[];
 				hint?: string;
 			};

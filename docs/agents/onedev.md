@@ -30,7 +30,13 @@
   - `offset`: 0-based 窗口起点，作用在 `order` 排序**之后**；超出总数 ⇒ 返回空集（**不**退化成从头重来）；
   - `limit`: 窗口大小，默认 50，客户端上限 `MAX_COMMENT_WINDOW=200`；超上限或非正整数 ⇒ `code: VALIDATION` **响亮报错**（绝不静默钳制）；
   - 返回形状：`{order, offset, limit, totalCount, returned, truncated, nextOffset, comments, hint?}`。`truncated` 是**单一真相**：`truncated ⇔ returned < totalCount`（窗口没覆盖全部评论），此时 `hint` 给出续读 offset 与 `order:"desc"` 提示；`nextOffset` 为当前顺序下的下一窗口起点（`null`=该方向已无更多）。
-- `onedev_issues` 工具参数显式暴露可选的 `offset` 参数（0-based）；传入 `offset` 时为**单页窗口**语义：只发一次 GET（offset+count），单页 count 依然安全钳制在 <= 100，超限时在响应 `hint` 字段说明；不做续页循环。list 返回形状为 `{total, issues, hint?}`。
+- `onedev_issues` 工具参数显式暴露可选的 `offset` 参数（0-based）；传入 `offset` 时为**单页窗口**语义：只发一次 GET（offset+count），单页 count 依然安全钳制在 <= 100，超限时在响应 `hint` 字段说明；不做续页循环。
+- **列表完整性契约（#112）**：所有列表类响应统一带 `{returned, truncated, nextOffset}`，判据的单一真相在 `src/list-envelope.ts`。
+  - `onedev_issue list` 返回 `{returned, truncated, nextOffset, issues, hint?}`；**旧字段 `total` 已删**（它的值只是返回条数，冒充「一共有几条」）。
+  - `onedev_act` 的 `pulls` / `builds` / 项目级 `iterations` 返回 `{returned, truncated, nextOffset, <items>}`（此前是裸数组）。
+  - `totalCount` 只在**总数廉价可知**的面出现（服务端回全量数组：评论窗口、工单所属迭代）；拿不到就**省略**，绝不拿返回条数冒充。
+  - `truncated` ⇔ `nextOffset !== null` 恒成立：`false` = 已证明覆盖全集；`true` = 未证明（无总数时按「是否见过短页」判定，单页窗口下满窗口一律保守置真）。
+- **`getPaged` 的 `batch.length < count ⇒ break` 是正确判据**（短页 ⇔ 服务端已经没有更多），不是「满页被钳制」的截断缺陷（`#97` 的勘误已撤回错误结论）：不要为「多问一次」给它加存在性探针。
 
 ### 正文写入模式 descriptionMode（#92）
 
