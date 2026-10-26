@@ -83,6 +83,21 @@ export interface FakeIssueServerOptions {
 	 */
 	failLinks?: boolean;
 	/**
+	 * 模拟“父票引用解析不可用”（`GET /issues/{id}` 对该 id 回 500）：pi-onedev#156 评论 6117
+	 * 之后的 T11 降级面——解析失败 ⇒ 文案退回 `internal id` 形态并声明降级，**流转照常成功**。
+	 */
+	failIssueGetIds?: number[];
+	/**
+	 * 模拟“wire 里没有可用编号”（权限裁剪 / 字段缺失）：该 id 的 `number` 从载荷里去掉，
+	 * 引用必须退回 `internal id`，**不得**产出 `#undefined` / `#null` / `#NaN`。
+	 */
+	omitIssueNumberIds?: number[];
+	/**
+	 * 同上但载荷里是 **`number: null`**（服务端权限裁剪的真实形态，与“字段缺失”分属两条分支）：
+	 * 闸门只能认「正整数」，`null` 不得漏成引用 `#null`。
+	 */
+	nullIssueNumberIds?: number[];
+	/**
 	 * 字段池（pi-onedev#61）：未登记的字段名 ⇒ 406 `Undefined field: <name>`；
 	 * `choices` 命不中 ⇒ 400 JSON 字符串 `Invalid choice values: [...]`；
 	 * `allowEmpty=false` 且写空 ⇒ 400 明文 `Invalid fields: <name> (value must not be empty, …)`。
@@ -219,7 +234,8 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 
 	const wireOf = (i: FakeIssue): Record<string, unknown> => ({
 		id: i.id,
-		number: i.number,
+		...(opts.omitIssueNumberIds?.includes(i.id) ? {} : { number: i.number }),
+		...(opts.nullIssueNumberIds?.includes(i.id) ? { number: null } : {}),
 		title: i.title,
 		state: i.state,
 		projectId: projectIds[i.projectPath],
@@ -401,6 +417,8 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 
 		const one = /^\/~api\/issues\/(\d+)$/.exec(path);
 		if (one && req.method === "GET") {
+			if (opts.failIssueGetIds?.includes(Number(one[1])))
+				return reply(res, 500, { error: "issue boom" });
 			const hit = issues.find((i) => i.id === Number(one[1]));
 			if (!hit) return reply(res, 404, {});
 			return reply(res, 200, wireOf(hit));

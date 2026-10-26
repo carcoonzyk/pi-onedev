@@ -8,6 +8,7 @@
 
 import { type OneDevClient, OneDevError } from "../client.js";
 import { batchItemError, translateError } from "../errors.js";
+import { parseIssueRef } from "../format.js";
 import { analyzeAndFix, combineHygiene } from "../text-hygiene.js";
 import type { Issue, OpBrief } from "../types.js";
 import { assertConfidentialFlag, setConfidentialById } from "./confidential.js";
@@ -62,6 +63,8 @@ export interface BatchUpdateResult extends Partial<OpBrief> {
 	/**
 	 * #156 追加（实战反方向）：本次 `targetState` 作用在**有父票的票**（即子票）上时出现。
 	 * 兄弟票状态推进会把父票一起推走并留下自动流转评论，当事人通常毫无察觉 ⇒ 必须点名父票。
+	 * 引用形态是 **web 引用**（`path#number` / `#number`，取自额外 1 次 `GET /issues/{id}`）；
+	 * 该 GET 失败 ⇒ 退回 `internal id` 形态并声明降级，**不让流转失败**。
 	 * 同样只在命中时**存在**（无父票 ⇒ 键缺失）。
 	 */
 	parentWarning?: string;
@@ -313,8 +316,16 @@ export async function updateIssue(
 		}
 		// #156 追加：父子关系告警（仅本次带 targetState 才查一次 links；**两个方向共用这一次**
 		// GET：有子票 ⇒ derivationWarning，有父票 ⇒ parentWarning；无命中 ⇒ 键不存在）。
+		// 有父票时再为父票补 1 次 `GET /issues/{id}` 取 **web 引用**（`#156` 评论 6117：`internal id
+		// 1767` 对人不可读 = 把翻译成本转嫁给调用方）；该 GET 失败/编号不可用 ⇒ 退回 internal id
+		// 形态 + 降级声明，**不让流转失败**（提示不是守卫）。
 		const relationWarnings =
-			input.targetState !== undefined ? await fetchRelationWarnings(cli, wire.id) : {};
+			input.targetState !== undefined
+				? await fetchRelationWarnings(cli, wire.id, {
+						projectPath: parseIssueRef(ref).projectPath ?? defaultProject,
+						projectId: wire.projectId ?? wire.project,
+					})
+				: {};
 		if (changed.length === 0)
 			throw new Error(
 				"update 需提供 title / description / confidential / fields / targetState 中的至少一项"

@@ -507,6 +507,30 @@ function linksRequests(srv: FakeIssueServer) {
 	return srv.requests.filter((r) => r.path.endsWith("/links"));
 }
 
+/**
+ * **本票之外**的 `GET /issues/{id}` 请求：父票 web 引用解析的**唯一探针**。
+ *
+ * 为何要排除本票自身：`transitionIssue` 的回读校验本来就发一次 `GET /issues/{本票 id}`，
+ * 把它算进预算会让“有父票 = 2”变成 3，也会让“无父票 = 1”的红/绿取决于回读实现细节。
+ * 同时刻意排除 `/issues`（列表，`resolveIssue` 正常路径）与 `/issues/{id}/links|fields`。
+ */
+function foreignIssueGets(srv: FakeIssueServer, selfId: number) {
+	return srv.requests.filter(
+		(r) =>
+			r.method === "GET" &&
+			/^\/~api\/issues\/\d+$/.test(r.path) &&
+			r.path !== `/~api/issues/${selfId}`
+	);
+}
+
+/**
+ * 关系告警的请求预算 = links + **父票** GET（不含本票自身回读）。
+ * 三档：不带 `targetState` ⇒ 0；带且无父票 ⇒ 1；带且有父票 ⇒ 2。
+ */
+function warningBudget(srv: FakeIssueServer, selfId: number): number {
+	return linksRequests(srv).length + foreignIssueGets(srv, selfId).length;
+}
+
 describe("guard: 父票派生告警（#156 T10）", () => {
 	it("T10 · 有子票 ⇒ derivationWarning 存在且文案点明「由子票派生 / 可能被覆盖 / 下次重新派生」", async () => {
 		await withWorld({ issues: parentWorld(), links: SUB_LINKS }, async ({ issue, srv }) => {
@@ -611,16 +635,20 @@ describe("guard: 父票派生告警（#156 T10）", () => {
 // 父票被连带推走，当事人完全不会意识到自己动了父票）
 //
 // 判据纪律（与 T10 同构，不另起一套）：
-//   - 有父票 ⇒ `parentWarning` **存在**且文案**点名父票引用**（这不是装饰：不知道被牵动的
-//     是哪张票，告警就等于"小心哦"）；
-//   - 无父票 ⇒ 该键**不存在**（`in` 判定）—— 否则"一律返告警"也能过；
-//   - 降级：links 失败 ⇒ 两个键都不存在且流转照常返回（提示不是守卫）；
-//   - 请求预算：父/子两个方向**共用同一次** `GET /issues/{id}/links`（带 targetState ⇒ +1，不带 ⇒ 0）。
+//   - 有父票 ⇒ `parentWarning` **存在**且文案**点名父票的 web 引用**（`path#number`，取自
+//     额外 1 次 `GET /issues/{id}`）。`internal id 1767` 对人不可读、对 agent 等于“请再发一次
+//     请求去翻译”（`#156` 评论 6117）⇒ **不可接受**，故这里同时断言 internal id 形态**不出现**；
+//   - 无父票 ⇒ 该键**不存在**（`in` 判定）—— 否则“一律返告警”也能过；
+//   - 降级：links 失败 ⇒ 两个键都不存在且流转照常返回；**父票 GET 失败/编号不可用** ⇒ 退回
+//     `internal id` 形态 + 声明降级，同样不失败（提示不是守卫）；
+//   - 请求预算（三种情况**各一条断言**）：不带 `targetState` ⇒ **0**；带且**无父票**（含有子票
+//     的父票）⇒ **1**（仅 links）；带且**有父票** ⇒ **2**（links + 父票 GET）。
 // ---------------------------------------------------------------------------
 
 /**
  * 有父票的**叶子票**：父票 internal id 501 ↔ number 7，子票 internal id 502 ↔ number 8。
- * id 与 number **刻意取不同值**：只有这样才能判出"文案里点名的是 link 里的 id，而不是本票的 number"。
+ * id 与 number **刻意取不同值**：只有这样才能判出“文案里点名的是父票的 web 引用，而不是
+ * 本票的 number / 父票的 internal id”。
  */
 function leafWorld(): FakeIssue[] {
 	return [
@@ -645,7 +673,7 @@ const CHAIN_LINKS = [
 ];
 
 describe("guard: 子票状态推进的父票连带告警（#156 T11）", () => {
-	it("T11 · 有父票 ⇒ parentWarning 存在且**点名父票引用**（link 的 source 侧 id，不是本票 number）", async () => {
+	it("T11 · 有父票 ⇒ parentWarning 存在且点名父票 **web 引用**（`demo/proj#7`，不是 internal id）", async () => {
 		await withWorld({ issues: leafWorld(), links: PARENT_LINK }, async ({ issue, srv }) => {
 			const payload = await call(issue, {
 				action: "update",
@@ -655,9 +683,13 @@ describe("guard: 子票状态推进的父票连带告警（#156 T11）", () => {
 			// 变异「删掉父票方向检查」⇒ 键消失 ⇒ 这条直接红。
 			expect("parentWarning" in payload).toBe(true);
 			const warning = String(payload.parentWarning);
-			// 点名父票：internal id **501**（父票）。若实现拿 targetId 当父票、或拿本票 number 8 凑数，都红。
-			expect(warning).toContain("internal id 501");
-			expect(warning).not.toContain("internal id 502");
+			// 点名父票：`demo/proj#7`（父票 number 7）。变异「不为父票补 GET」⇒ 退回 internal id ⇒ 红。
+			expect(warning).toContain("demo/proj#7");
+			// 变异「父票 id 取 targetId」⇒ 点名的是子票（#8）⇒ 红。
+			expect(warning).not.toContain("#8");
+			// `#156` 评论 6117 裁定：internal id 形态不可接受，且解析成功时**不得**声称降级。
+			expect(warning).not.toContain("internal id");
+			expect(warning).not.toContain("解析失败");
 			// 文案必须说清"被牵动的是父票 + 派生规则会把父票推走"
 			expect(warning).toContain("父票");
 			expect(warning).toContain("由子票派生");
@@ -666,8 +698,10 @@ describe("guard: 子票状态推进的父票连带告警（#156 T11）", () => {
 			// 告警不阻断流转
 			expect(payload.state).toBe("In Progress");
 			expect(srv.transitions).toHaveLength(1);
-			// 请求预算：恰好 1 次 links（父/子两向共用同一次 GET）
+			// 请求预算（有父票 = 2）：links 一次（两向共用）+ 父票 GET 一次（取 number）。
 			expect(linksRequests(srv)).toHaveLength(1);
+			expect(foreignIssueGets(srv, 502).map((r) => r.path)).toEqual(["/~api/issues/501"]);
+			expect(warningBudget(srv, 502)).toBe(2);
 		});
 	});
 
@@ -680,9 +714,24 @@ describe("guard: 子票状态推进的父票连带告警（#156 T11）", () => {
 			});
 			expect("parentWarning" in payload).toBe(false);
 			expect("derivationWarning" in payload).toBe(false);
-			// 查过一次，但没有任何关系边
+			// 查过一次 links，但没有任何关系边 ⇒ 无父票 ⇒ **不**发父票 GET（预算 1）。
 			expect(linksRequests(srv)).toHaveLength(1);
+			expect(foreignIssueGets(srv, ISSUE_ID)).toEqual([]);
+			expect(warningBudget(srv, ISSUE_ID)).toBe(1);
 			expect(payload.state).toBe("In Progress");
+		});
+	});
+
+	it("T11 · 不带 targetState ⇒ 关系告警一只请求都不发（预算 0）", async () => {
+		await withWorld({ issues: leafWorld(), links: PARENT_LINK }, async ({ issue, srv }) => {
+			const payload = await call(issue, { action: "update", ref: `${PROJECT}#8`, title: "改标题" });
+			expect(payload.ok).toBe(true);
+			expect("parentWarning" in payload).toBe(false);
+			expect("derivationWarning" in payload).toBe(false);
+			// 变异「把关系告警挪出 targetState 分支」⇒ links 次数 0→1 ⇒ 红。
+			expect(linksRequests(srv)).toEqual([]);
+			expect(foreignIssueGets(srv, 502)).toEqual([]);
+			expect(warningBudget(srv, 502)).toBe(0);
 		});
 	});
 
@@ -704,7 +753,57 @@ describe("guard: 子票状态推进的父票连带告警（#156 T11）", () => {
 		);
 	});
 
-	it("T11 · 中间层（既有父又有子）⇒ 两个键**同时**存在，且 links 仍只查了 1 次", async () => {
+	it("T11 · 父票 GET 失败 ⇒ 退回 internal id 形态 + 声明降级，**流转照常成功**（提示不是守卫）", async () => {
+		await withWorld(
+			{ issues: leafWorld(), links: PARENT_LINK, failIssueGetIds: [501] },
+			async ({ issue, srv }) => {
+				const payload = await call(issue, {
+					action: "update",
+					ref: `${PROJECT}#8`,
+					targetState: "In Progress",
+				});
+				expect(payload.status).toBeUndefined(); // 降级，不是错误信封
+				expect("parentWarning" in payload).toBe(true);
+				const warning = String(payload.parentWarning);
+				// 退回 internal id 形态，且必须**显式声明**解析失败（静默退化成 internal id 是撒谎）。
+				expect(warning).toContain("internal id 501");
+				expect(warning).toContain("解析失败");
+				// 垃圾引用一律不许出现。
+				for (const junk of ["#undefined", "#null", "#NaN"]) expect(warning).not.toContain(junk);
+				expect(payload.state).toBe("In Progress");
+				expect(srv.transitions).toHaveLength(1);
+				// 预算不因降级而变：仍然 attempts 了那一次父票 GET。
+				expect(warningBudget(srv, 502)).toBe(2);
+			}
+		);
+	});
+
+	it("T11 · 父票 wire 里 number 不可用（缺失 / null）⇒ 退回 internal id，**不得**输出 `#undefined` / `#null`", async () => {
+		// 两种真实形态分属不同数据分支：字段缺失（undefined） vs 服务端给 null（权限裁剪）。
+		const variants: Partial<FakeIssueServerOptions>[] = [
+			{ omitIssueNumberIds: [501] },
+			{ nullIssueNumberIds: [501] },
+		];
+		for (const variant of variants) {
+			await withWorld(
+				{ issues: leafWorld(), links: PARENT_LINK, ...variant },
+				async ({ issue }) => {
+					const payload = await call(issue, {
+						action: "update",
+						ref: `${PROJECT}#8`,
+						targetState: "In Progress",
+					});
+					const warning = String(payload.parentWarning);
+					expect(warning).toContain("internal id 501");
+					expect(warning).toContain("解析失败");
+					for (const junk of ["#undefined", "#null", "#NaN"]) expect(warning).not.toContain(junk);
+					expect(payload.state).toBe("In Progress");
+				}
+			);
+		}
+	});
+
+	it("T11 · 中间层（既有父又有子）⇒ 两个键**同时**存在，且请求预算 = links 1 + 父票 GET 1", async () => {
 		await withWorld({ issues: middleWorld(), links: CHAIN_LINKS }, async ({ issue, srv }) => {
 			const payload = await call(issue, {
 				action: "update",
@@ -713,14 +812,17 @@ describe("guard: 子票状态推进的父票连带告警（#156 T11）", () => {
 			});
 			expect("parentWarning" in payload).toBe(true);
 			expect("derivationWarning" in payload).toBe(true);
-			expect(String(payload.parentWarning)).toContain("internal id 601");
-			// 一次 GET 同时服务两个方向（多打一次就是预算违规）
+			expect(String(payload.parentWarning)).toContain("demo/proj#21");
+			// 一次 links 同时服务两个方向（多打一次就是预算违规）；父票 GET 只为本票的父票发
+			// （602 的父票是 601，不是子票 603）。
 			expect(linksRequests(srv)).toHaveLength(1);
+			expect(foreignIssueGets(srv, 602).map((r) => r.path)).toEqual(["/~api/issues/601"]);
+			expect(warningBudget(srv, 602)).toBe(2);
 		});
 	});
 
-	it("T11 · 方向性负控：只有子票（本票是 spec 1 的 source）⇒ 无 parentWarning", async () => {
-		await withWorld({ issues: parentWorld(), links: SUB_LINKS }, async ({ issue }) => {
+	it("T11 · 方向性负控：只有子票（本票是 spec 1 的 source）⇒ 无 parentWarning、不发父票 GET", async () => {
+		await withWorld({ issues: parentWorld(), links: SUB_LINKS }, async ({ issue, srv }) => {
 			const payload = await call(issue, {
 				action: "update",
 				ref: `${PROJECT}#1`,
@@ -728,6 +830,9 @@ describe("guard: 子票状态推进的父票连带告警（#156 T11）", () => {
 			});
 			expect("derivationWarning" in payload).toBe(true);
 			expect("parentWarning" in payload).toBe(false);
+			// 有子票无父票 = 预算 1（只有 links）。变异「无条件发父票 GET」⇒ 0→N ⇒ 红。
+			expect(foreignIssueGets(srv, 1)).toEqual([]);
+			expect(warningBudget(srv, 1)).toBe(1);
 		});
 	});
 });
