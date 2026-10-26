@@ -29,7 +29,7 @@
  *        node scripts/verify-instance-bootstrap.mjs snap.json
  *        cat snap.json | node scripts/verify-instance-bootstrap.mjs -      # 或走 stdin
  *
- * 退出码：0 = 全部 3 条轴 PASS；1 = 有 FAIL（逐条点名轴 id）；2 = 用法/JSON 错。
+ * 退出码：0 = 全部 4 条轴 PASS；1 = 有 FAIL（逐条点名轴 id）；2 = 用法/JSON 错。
  *
  * ## 为什么期望值写在这里（而不是文档里）
  * 期望值是**常量**，只能有一份。文档 `docs/agents/instance-bootstrap.md` 里的 link 名表由
@@ -55,7 +55,7 @@ const show = (v) => {
 };
 
 /**
- * 断言一份快照。**恒产生 3 行**（缺字段时对应轴照样报 FAIL，而不是静默跳过——
+ * 断言一份快照。**恒产生 4 行**（缺字段时对应轴照样报 FAIL，而不是静默跳过——
  * 否则「字段整个没了」会退化成「没有断言要跑」的假绿）。
  *
  * @param {{links?: unknown, setting?: unknown}} snapshot
@@ -65,10 +65,20 @@ export function assertBootstrap(snapshot) {
 	const lines = [];
 	const failures = [];
 	let total = 0;
-	/** @returns {boolean} */
-	const ok = (id, name, cond, detail) => {
+	/**
+	 * @param {string} id
+	 * @param {string} name
+	 * @param {boolean} cond
+	 * @param {string} [detail] PASS/FAIL 行尾的细节
+	 * @param {string} [failDetail] 判红时并入 `failures` 条目的细节（默认无——
+	 *   既有轴的 `failures` 条目是「轴 id + 轴名」的稳定标识，不能连带把易变的 detail
+	 *   塞进去；D1 是例外：它必须**在条目里逐个点名违规字段**，否则下游只看到
+	 *   「字段名非法」这种模糊话）。
+	 * @returns {boolean}
+	 */
+	const ok = (id, name, cond, detail, failDetail) => {
 		total += 1;
-		if (!cond) failures.push(`${id} ${name}`);
+		if (!cond) failures.push(`${id} ${name}${failDetail ? ` —— ${failDetail}` : ""}`);
 		lines.push(`${cond ? "PASS" : "FAIL"} ${id} ${name}${detail ? ` —— ${detail}` : ""}`);
 		return cond;
 	};
@@ -97,6 +107,53 @@ export function assertBootstrap(snapshot) {
 		"settings/issue.reconciled=true（未被打脏）",
 		setting.reconciled === true,
 		show(setting.reconciled)
+	);
+
+	// ── D 轴：字段名不得含空白（pi-onedev#154 潜伏缺陷触发器） ──────────
+	//
+	// 缺陷本体**未修**（真修 = `schema fields` 的名字真相源改从 `/~api/settings/issue` 取，
+	// 票面 Work 1–4）。这里只装触发器：`/~api/tod/get-valid-issue-fields` 会把字段名里的
+	// 空格消毒成连字符（`ai/IssueHelper.java:150` 的 `fieldName.replace(' ', '-')`），
+	// 而 `schema fields` 的名字取自该端点 ⇒ 名字含空格的字段，照候选抄写必 406。
+	// 触发面 = 字段名含空格；当前实例为 0（`Type` / `Priority` / `Assignees` / `Build` / `Tags`）。
+	//
+	// 判据域 = **全部** `fieldSpecs[].name`（数据定域，无位置哨兵、不看前 N 项）。
+	// 空集 fail-closed：没给 `fieldSpecs` / 给空数组 / 元素取不到名字 ⇒ 一律 FAIL，
+	// 不因「拿不到数据」而恒真通过。
+	const fieldSpecs = Array.isArray(setting.fieldSpecs) ? setting.fieldSpecs : null;
+	const specList = fieldSpecs ?? [];
+	const fieldNames = [];
+	const whitespaceNames = [];
+	const malformedSpecs = [];
+	for (const spec of specList) {
+		if (!spec || typeof spec !== "object" || typeof spec.name !== "string" || spec.name === "") {
+			malformedSpecs.push(show(spec));
+			continue;
+		}
+		fieldNames.push(spec.name);
+		if (/\s/.test(spec.name)) whitespaceNames.push(spec.name);
+	}
+	const d1Problems = [];
+	if (fieldSpecs === null) d1Problems.push("快照缺 setting.fieldSpecs（拿不到数据不算干净）");
+	else if (fieldSpecs.length === 0) d1Problems.push("setting.fieldSpecs 为空数组（空集不算干净）");
+	if (malformedSpecs.length > 0) {
+		d1Problems.push(`形状非法字段 ${show(malformedSpecs)}（取不到 name 不算干净）`);
+	}
+	if (whitespaceNames.length > 0) {
+		d1Problems.push(
+			`违规字段 ${show(whitespaceNames)}；pi-onedev#154：/~api/tod/get-valid-issue-fields 把名字里的空格消毒成连字符（IssueHelper.java:150），而 schema fields 的名字取自它 ⇒ 这些名字不能当写键（真实写键见 /~api/settings/issue 的同名字段，带空格）`
+		);
+	}
+	const d1Detail =
+		d1Problems.length === 0
+			? `${fieldNames.length} 个字段名：${show(fieldNames)}`
+			: d1Problems.join("；");
+	ok(
+		"D1",
+		"settings/issue.fieldSpecs[].name 不含空白字符（否则 schema fields 输出的名字不能当写键）",
+		d1Problems.length === 0,
+		d1Detail,
+		d1Detail
 	);
 
 	return { lines, failures, total };

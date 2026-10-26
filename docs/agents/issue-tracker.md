@@ -178,7 +178,7 @@ Used by `/wayfinder`. The **map** is an issue whose `Type` contains `map`（多�
 
 ## Setup / verification
 
-**实例 bootstrap 走 Admin UI，不写脚本**：[instance-bootstrap.md](instance-bootstrap.md) —— `Blocks` 的 `Asymmetric` / `Blocked By`（`#97`）逐步清单，附只读校验器 `node scripts/verify-instance-bootstrap.mjs <snap.json>`（`BOOTSTRAP: PASS (3/3)`）与真实回读片段。（自定义字段侧已随 `pi-onedev#155` 退役，本文不再包含字段 provision。）
+**实例 bootstrap 走 Admin UI，不写脚本**：[instance-bootstrap.md](instance-bootstrap.md) —— `Blocks` 的 `Asymmetric` / `Blocked By`（`#97`）逐步清单，附只读校验器 `node scripts/verify-instance-bootstrap.mjs <snap.json>`（`BOOTSTRAP: PASS (4/4)`）与真实回读片段。（自定义字段侧已随 `pi-onedev#155` 退役，本文不再包含字段 provision。）
 
 为什么没有 provision 脚本：`POST /~api/settings/issue` **无条件**置 `reconciled=false`，复原通道只有 UI（`#85` 实测）⇒ 走 REST 的脚本反而多一步人工。
 

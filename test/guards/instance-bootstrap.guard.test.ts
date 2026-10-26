@@ -54,8 +54,11 @@ const readJson = (rel: string): unknown => JSON.parse(read(rel));
 /** 从本实例真实抓取的只读快照（`fields` / `links` / `setting.{reconciled,fieldSpecs}`）。 */
 const REAL_SNAPSHOT = readJson(FIXTURE_REL) as Snapshot;
 
-/** 轴数地板 + 天花板（同一常数：既防删轴，也防悄悄加轴不更新断言）。 */
-const AXIS_COUNT = 3;
+/**
+ * 轴数地板 + 天花板（同一常数：既防删轴，也防悄悄加轴不更新断言）。
+ * 4 条 = `B1` / `B1a` / `C1` / `D1`（`D1` 是 pi-onedev#154 的潜伏缺陷触发器）。
+ */
+const AXIS_COUNT = 4;
 
 /** 跑一次断言，返回被点名的失败轴（顺序保持产出顺序）。 */
 function failuresOf(snapshot: unknown): string[] {
@@ -129,13 +132,15 @@ describe("guard: 实例 bootstrap 清单与只读校验器（pi-onedev#113 / #15
 		expect(Object.keys(BOOTSTRAP_SPEC)).toEqual(["linkNames"]);
 	});
 
-	it("真实快照：3 条轴全绿，且轴数恒为 3（防删轴/加轴不更新断言）", () => {
+	it("真实快照：4 条轴全绿，且轴数恒为 4（防删轴/加轴不更新断言）", () => {
 		const result = assertBootstrap(REAL_SNAPSHOT);
 		expect(result.failures, reportBootstrap(result)).toEqual([]);
 		expect(result.total).toBe(AXIS_COUNT);
 		expect(result.lines).toHaveLength(AXIS_COUNT);
 		// 每条轴都有 id 前缀（PASS/FAIL 之外，报告要能按 id 定位）
-		for (const line of result.lines) expect(line).toMatch(/^(PASS|FAIL) B1a? |^(PASS|FAIL) C1 /);
+		for (const line of result.lines) {
+			expect(line).toMatch(/^(PASS|FAIL) (B1a?|C1|D1) /);
+		}
 	});
 
 	it("快照夹具同形：三个投影键齐全（fields / links / setting.{reconciled,fieldSpecs}）", () => {
@@ -187,8 +192,85 @@ describe("guard: 实例 bootstrap 清单与只读校验器（pi-onedev#113 / #15
 			expect(failuresOf(snap)).toEqual(["C1 settings/issue.reconciled=true（未被打脏）"]);
 		});
 
-		it("M4 空快照 ⇒ 3 条轴全部判红（防空集恒真 / 静默跳过）", () => {
+		it("M4 空快照 ⇒ 4 条轴全部判红（防空集恒真 / 静默跳过）", () => {
 			expect(failuresOf({})).toHaveLength(AXIS_COUNT);
+		});
+	});
+
+	/**
+	 * `D1`：`setting.fieldSpecs[].name` 不得含空白字符（pi-onedev#154 潜伏缺陷触发器）。
+	 *
+	 * 缺陷本体不在本轮范围（真修 = 名字真相源改从 `/~api/settings/issue` 取，票面 Work 1–4）。
+	 * 本轮只保证：**哪天真有人新建了带空格的字段名，校验器当场响亮失败并点名**。
+	 * 判据是 `/\s/`（域 = 全部字段名，无位置哨兵、不看前 N 项）。
+	 */
+	describe("🔴 D1 哨兵：字段名不得含空白（pi-onedev#154）", () => {
+		/** 用给定字段名替换快照的 fieldSpecs（其余轴保持干净）。 */
+		const withFieldNames = (names: unknown[]): unknown => {
+			const snap = structuredClone(REAL_SNAPSHOT) as unknown as {
+				setting: Record<string, unknown>;
+			};
+			snap.setting.fieldSpecs = names.map((name) => ({ name }));
+			return snap;
+		};
+
+		it("干净快照（当前实例 5 个无空格字段名）⇒ D1 通过，并逐个列出被检查的名字", () => {
+			const result = assertBootstrap(REAL_SNAPSHOT);
+			expect(result.failures).toEqual([]);
+			expect(result.total).toBe(AXIS_COUNT);
+			const d1 = result.lines.find((l) => l.startsWith("PASS D1 "));
+			expect(d1).toBeDefined();
+			for (const name of ["Type", "Priority", "Assignees", "Build", "Tags"]) {
+				expect(d1).toContain(name);
+			}
+		});
+
+		it('塞入 "Wayfinder Role" ⇒ 恰好只红 D1，条目点名该字段 + #154 + 机理', () => {
+			const dirty = mutated((s) => {
+				s.setting.fieldSpecs = [...s.setting.fieldSpecs, { name: "Wayfinder Role" }];
+			});
+			const result = assertBootstrap(dirty);
+			// 只红 D1：其余 3 条轴不受牵连（负控可判别，C2）。
+			expect(result.failures).toHaveLength(1);
+			const [entry] = result.failures;
+			expect(entry.startsWith("D1 ")).toBe(true);
+			// 逐个点名具体违规字段名，不是「有字段名非法」。
+			expect(entry).toContain('["Wayfinder Role"]');
+			expect(entry).toContain("pi-onedev#154");
+			// 机理必须写进条目本身：消毒成连字符 ⇒ 不能当写键。
+			expect(entry).toContain("连字符");
+			expect(entry).toContain("不能当写键");
+			expect(reportBootstrap(result).split("\n").at(-1)).toBe(
+				`BOOTSTRAP: FAIL (${AXIS_COUNT - 1}/${AXIS_COUNT}) ${JSON.stringify(result.failures)}`
+			);
+		});
+
+		it("多个违例全部点名（精确数组，不是「有字段名非法」）", () => {
+			const failures = failuresOf(withFieldNames(["Type", "Wayfinder Role", "Team Owner"]));
+			expect(failures).toHaveLength(1);
+			expect(failures[0]).toContain('["Wayfinder Role","Team Owner"]');
+		});
+
+		it("制表符 / 换行同样命中（判据是 /\\s/，不只空格）", () => {
+			expect(failuresOf(withFieldNames(["Sprint\tName"]))[0]).toContain("Sprint\\tName");
+			expect(failuresOf(withFieldNames(["Lead\nName"]))[0]).toContain("Lead\\nName");
+		});
+
+		it("空集 fail-closed：快照没给 setting.fieldSpecs ⇒ D1 判红（拿不到数据不算干净）", () => {
+			const noSpecs = mutated((s) => {
+				(s.setting as unknown as Record<string, unknown>).fieldSpecs = undefined;
+			});
+			const failures = failuresOf(noSpecs);
+			expect(failures).toHaveLength(1);
+			expect(failures[0].startsWith("D1 ")).toBe(true);
+			expect(failures[0]).toContain("fieldSpecs");
+		});
+
+		it("空数组 / 畸形元素同样 fail-closed（防空集恒真与 undefined 旁路）", () => {
+			expect(failuresOf(withFieldNames([]))).toHaveLength(1);
+			// `[null]` 不能因为「取不到 name」而被当成干净（评审 P2）。
+			expect(failuresOf(withFieldNames([null]))).toHaveLength(1);
+			expect(failuresOf(withFieldNames([{ name: 42 }]))).toHaveLength(1);
 		});
 	});
 
@@ -225,8 +307,25 @@ describe("guard: 实例 bootstrap 清单与只读校验器（pi-onedev#113 / #15
 			expect(read(DOC_REL)).toContain("scripts/verify-instance-bootstrap.mjs");
 		});
 
-		it("文档记录实测判词（预期的 `BOOTSTRAP: PASS (3/3)`）", () => {
+		it("文档记录实测判词（预期的 `BOOTSTRAP: PASS (4/4)`，无双真相）", () => {
 			expect(read(DOC_REL)).toContain(`BOOTSTRAP: PASS (${AXIS_COUNT}/${AXIS_COUNT})`);
+			// 判词只有一份：文档里不得残留旧轴数（3/3）。
+			expect(read(DOC_REL)).not.toContain("BOOTSTRAP: PASS (3/3)");
+			expect(read(TRACKER_REL)).not.toContain("BOOTSTRAP: PASS (3/3)");
+		});
+
+		it("文档 §3.1 取照片段必须带 fieldSpecs（否则照文档跑会假红 D1）", () => {
+			const snapshotFences = parseFences(read(DOC_REL)).filter((f) =>
+				f.body.includes('credentials: "same-origin"')
+			);
+			expect(snapshotFences).toHaveLength(1);
+			expect(snapshotFences[0].body).toContain("fieldSpecs");
+		});
+
+		it("文档点名 #154 的字段命名约束（新建字段名不要含空格）", () => {
+			const text = read(DOC_REL);
+			expect(text).toContain("pi-onedev#154");
+			expect(text).toContain("不含空格");
 		});
 
 		it.each(NEGATIVE_NOTES)("Q5 否定项在文档里被机器化点名：$needle（$why）", ({ needle }) => {
