@@ -196,6 +196,22 @@ npm run gen:golden   # scripts/gen-tool-surface-golden.mjs
 - 四条不变式：① 干净树跑一次逐字节不变；② 除 golden 自身外任何未提交改动 ⇒ 拒跑并点名路径；③ 改坏一个 digest ⇒ 守卫只红那一处，跑脚本后 `git diff --numstat` 恰好 `1/1`；④ 生成器**不是门禁腿**（`gate.sh` 任何腿都不调用它 —— 门禁自动改基线比手工改更危险）。
 - 因此工作流被固定为：**先提交源码 → 重锚 golden → 单独提交 golden**。
 
+### 真服务端 live smoke（#114）
+
+`npm run smoke:live`([scripts/smoke-live.mjs](../../scripts/smoke-live.mjs))把「地图 `#84` 收口前那次
+一次性验证」固化成**可重放证据**：对真 OneDev 实例跑 14 条轴，验的是**库层对真服务端的行为**
+（不是工具注册面 —— 那是 golden 守卫的活）。
+
+- **不是门禁腿**：它要真服务端 + vault，CI 里必然 flaky；`gate.sh` 任何腿都不调用它（`#111` 轴④同理）。人工 / 评审时手跑。
+- **凭据只走 vault 通道**（与 `pagination-live` 守卫同一条路：`resolveAccount` + `resolveCredential`），输出里不含 secret。
+- **脏 `dist` 拒绝**：复用 `gen:golden` 的 `preflight()` 判据（`NO_BUILD` / `STALE_DIST`），拒绝时 `SMOKE: REFUSED[STALE_DIST]` + exit 2 —— 用旧 build 验新代码是最隐蔽的假绿。
+- **写操作只有「建探针票 + 立即删除」，且只删自己建的 id**：探针标题形如 `PROBE-<run-token>-<purpose>`（`run-id` 会打印在首行），`try/finally` 保证断言失败也清理。删除白名单是进程内的 `created` id 集合，收尾再用不得式 `deleted ⊆ created` 钉死。
+  - 🔴 **禁止按标题前缀删**（2026-10-26 事故）：首版拿 `"Title" contains "PROBE-"` 的项目级扫描结果直接删，删掉了一个**并行验收会话**的探针票 `#117`；那次删除既毁灭了对方证据，又差点让对方「零残留」断言以影子绑定方式变绿。前缀检索现在只允许用于**报告**（`SMOKE NOTE`），残留轴只统计本轮 `run-token`。
+  - 脚本每轮还会自建一张 `PROBE-FOREIGN-guard-*` 模拟「并行会话的票」，全程在场，并在删完自己的票之后断言它**仍在**（无广播删除负控）。
+- **不硬编码外盘数据**（`#44`）：期望值只有两类 —— 代码常量（`MINIMAL_KEYS` / `PROBE_PREFIX` / 页大小）或**从已取回的数据集推导**（`order:"desc"` 首条 id == 全量列表最大 id；子树节点数 == 同票 `sub_issues_summary.total`）。被测主体同样由数据推导：地图 = 项目内标题含 `[wayfinder:map]` 且子票最多的票，评论窗口主体 = 首页 `commentCount` 最大的票。
+- **退出码契约**：`0` 全绿 / `1` 有轴 FAIL / `2` 前置拒绝（dist 陈旧或缺失、无凭据、实例不可达、项目不存在、项目内无开放地图、参数误用）。
+- `ready` 的「恒 1 次请求」由**实测计数**证明（三条 `ready` 轴各自断言 `httpCalls === 1`），不靠读代码。
+
 ## 约定
 
 - 工具实现拆到 `src/tools/`，注册面留在 `src/index.ts`；

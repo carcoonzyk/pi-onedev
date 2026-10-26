@@ -34,6 +34,7 @@
 		"check:version-matrix": "bash scripts/check-version-matrix.sh",
 		"check:file-size": "node scripts/check-file-size.mjs",
 		"gen:golden": "node scripts/gen-tool-surface-golden.mjs",
+		"smoke:live": "node scripts/smoke-live.mjs",
 		"gate": "bash scripts/gate.sh",
 		"prepare": "husky"
 	},
