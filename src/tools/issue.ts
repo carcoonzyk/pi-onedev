@@ -140,7 +140,7 @@ export function registerIssueTool(api: ExtensionAPI): void {
 			targetState: Type.Optional(
 				Type.String({
 					description:
-						"update: 状态流转目标（**真名或 config states 别名**，如 inProgress / In Review）。解析：states 别名表（大小写不敏感）→ 原样透传。**不得指向 closedStates 内任何状态**（零 HTTP VALIDATION，指路 close：关单唯一入口，Map Guard 因此不被绕过）；目标态已是当前态 ⇒ 零 POST、noop:true、comment 不写；流转后**回读**，被实例自动流转改写 ⇒ stateWarning；**有子票的票**另带 derivationWarning（实例里父票状态由子票派生，手工设置可能被覆盖）",
+						"update: 状态流转目标（**真名或 config states 别名**，如 inProgress / In Review）。解析：states 别名表（大小写不敏感）→ 原样透传。**不得指向 closedStates 内任何状态**（零 HTTP VALIDATION，指路 close：关单唯一入口，Map Guard 因此不被绕过）；目标态已是当前态 ⇒ 零 POST、noop:true、comment 不写；流转后**回读**，被实例自动流转改写 ⇒ stateWarning；**有子票的票**另带 derivationWarning（实例里父票状态由子票派生，手工设置可能被覆盖）；**有父票的票（即子票）**另带 parentWarning 并**点名父票 internal id**（推进子票会连带把父票一起推走并在父票上留自动评论）。两个告警均只在命中时**存在**，共用同一次 links GET",
 				})
 			),
 			state: Type.Optional(Type.String({ description: "list: 状态过滤 ('Open'/'Closed')" })),

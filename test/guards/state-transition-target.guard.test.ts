@@ -605,3 +605,129 @@ describe("guard: 父票派生告警（#156 T10）", () => {
 		);
 	});
 });
+
+// ---------------------------------------------------------------------------
+// T11：**反方向**连带告警 `parentWarning`（#156 追加 · 实战踩坑：在子票上推进状态，
+// 父票被连带推走，当事人完全不会意识到自己动了父票）
+//
+// 判据纪律（与 T10 同构，不另起一套）：
+//   - 有父票 ⇒ `parentWarning` **存在**且文案**点名父票引用**（这不是装饰：不知道被牵动的
+//     是哪张票，告警就等于"小心哦"）；
+//   - 无父票 ⇒ 该键**不存在**（`in` 判定）—— 否则"一律返告警"也能过；
+//   - 降级：links 失败 ⇒ 两个键都不存在且流转照常返回（提示不是守卫）；
+//   - 请求预算：父/子两个方向**共用同一次** `GET /issues/{id}/links`（带 targetState ⇒ +1，不带 ⇒ 0）。
+// ---------------------------------------------------------------------------
+
+/**
+ * 有父票的**叶子票**：父票 internal id 501 ↔ number 7，子票 internal id 502 ↔ number 8。
+ * id 与 number **刻意取不同值**：只有这样才能判出"文案里点名的是 link 里的 id，而不是本票的 number"。
+ */
+function leafWorld(): FakeIssue[] {
+	return [
+		{ id: 501, number: 7, title: "活地图", state: "Open", projectPath: PROJECT },
+		{ id: 502, number: 8, title: "叶子票", state: "Open", projectPath: PROJECT },
+	];
+}
+/** spec 1 边：source = 父侧(501)、target = 子侧(502)。 */
+const PARENT_LINK = [{ id: 900, sourceId: 501, targetId: 502, specId: 1 }];
+
+/** 中间层：601 → 602 → 603（602 既有父又有子）。 */
+function middleWorld(): FakeIssue[] {
+	return [
+		{ id: 601, number: 21, title: "顶图", state: "Open", projectPath: PROJECT },
+		{ id: 602, number: 22, title: "中间票", state: "Open", projectPath: PROJECT },
+		{ id: 603, number: 23, title: "底层票", state: "Open", projectPath: PROJECT },
+	];
+}
+const CHAIN_LINKS = [
+	{ id: 910, sourceId: 601, targetId: 602, specId: 1 },
+	{ id: 911, sourceId: 602, targetId: 603, specId: 1 },
+];
+
+describe("guard: 子票状态推进的父票连带告警（#156 T11）", () => {
+	it("T11 · 有父票 ⇒ parentWarning 存在且**点名父票引用**（link 的 source 侧 id，不是本票 number）", async () => {
+		await withWorld({ issues: leafWorld(), links: PARENT_LINK }, async ({ issue, srv }) => {
+			const payload = await call(issue, {
+				action: "update",
+				ref: `${PROJECT}#8`,
+				targetState: "In Progress",
+			});
+			// 变异「删掉父票方向检查」⇒ 键消失 ⇒ 这条直接红。
+			expect("parentWarning" in payload).toBe(true);
+			const warning = String(payload.parentWarning);
+			// 点名父票：internal id **501**（父票）。若实现拿 targetId 当父票、或拿本票 number 8 凑数，都红。
+			expect(warning).toContain("internal id 501");
+			expect(warning).not.toContain("internal id 502");
+			// 文案必须说清"被牵动的是父票 + 派生规则会把父票推走"
+			expect(warning).toContain("父票");
+			expect(warning).toContain("由子票派生");
+			// 本票是子票，不是父票 ⇒ 派生告警不该出现（方向性两向互斥）
+			expect("derivationWarning" in payload).toBe(false);
+			// 告警不阻断流转
+			expect(payload.state).toBe("In Progress");
+			expect(srv.transitions).toHaveLength(1);
+			// 请求预算：恰好 1 次 links（父/子两向共用同一次 GET）
+			expect(linksRequests(srv)).toHaveLength(1);
+		});
+	});
+
+	it("T11 · 独立票（无父无子）⇒ parentWarning 与 derivationWarning **两个键都不存在**", async () => {
+		await withWorld({ issues: oneIssue() }, async ({ issue, srv }) => {
+			const payload = await call(issue, {
+				action: "update",
+				ref: REF,
+				targetState: "In Progress",
+			});
+			expect("parentWarning" in payload).toBe(false);
+			expect("derivationWarning" in payload).toBe(false);
+			// 查过一次，但没有任何关系边
+			expect(linksRequests(srv)).toHaveLength(1);
+			expect(payload.state).toBe("In Progress");
+		});
+	});
+
+	it("T11 · links 查询失败 ⇒ 两个键都不存在**且流转照常成功**（提示不是守卫）", async () => {
+		await withWorld(
+			{ issues: leafWorld(), links: PARENT_LINK, failLinks: true },
+			async ({ issue, srv }) => {
+				const payload = await call(issue, {
+					action: "update",
+					ref: `${PROJECT}#8`,
+					targetState: "In Progress",
+				});
+				expect(payload.status).toBeUndefined(); // 不是错误信封
+				expect("parentWarning" in payload).toBe(false);
+				expect("derivationWarning" in payload).toBe(false);
+				expect(payload.state).toBe("In Progress");
+				expect(srv.transitions).toHaveLength(1);
+			}
+		);
+	});
+
+	it("T11 · 中间层（既有父又有子）⇒ 两个键**同时**存在，且 links 仍只查了 1 次", async () => {
+		await withWorld({ issues: middleWorld(), links: CHAIN_LINKS }, async ({ issue, srv }) => {
+			const payload = await call(issue, {
+				action: "update",
+				ref: `${PROJECT}#22`,
+				targetState: "In Progress",
+			});
+			expect("parentWarning" in payload).toBe(true);
+			expect("derivationWarning" in payload).toBe(true);
+			expect(String(payload.parentWarning)).toContain("internal id 601");
+			// 一次 GET 同时服务两个方向（多打一次就是预算违规）
+			expect(linksRequests(srv)).toHaveLength(1);
+		});
+	});
+
+	it("T11 · 方向性负控：只有子票（本票是 spec 1 的 source）⇒ 无 parentWarning", async () => {
+		await withWorld({ issues: parentWorld(), links: SUB_LINKS }, async ({ issue }) => {
+			const payload = await call(issue, {
+				action: "update",
+				ref: `${PROJECT}#1`,
+				targetState: "In Progress",
+			});
+			expect("derivationWarning" in payload).toBe(true);
+			expect("parentWarning" in payload).toBe(false);
+		});
+	});
+});
