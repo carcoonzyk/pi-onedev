@@ -196,6 +196,20 @@ npm run gen:golden   # scripts/gen-tool-surface-golden.mjs
 - 四条不变式：① 干净树跑一次逐字节不变；② 除 golden 自身外任何未提交改动 ⇒ 拒跑并点名路径；③ 改坏一个 digest ⇒ 守卫只红那一处，跑脚本后 `git diff --numstat` 恰好 `1/1`；④ 生成器**不是门禁腿**（`gate.sh` 任何腿都不调用它 —— 门禁自动改基线比手工改更危险）。
 - 因此工作流被固定为：**先提交源码 → 重锚 golden → 单独提交 golden**。
 
+### 真服务端 live smoke（#114）
+
+`npm run smoke:live`([scripts/smoke-live.mjs](../../scripts/smoke-live.mjs))把「地图 `#84` 收口前那次
+一次性验证」固化成**可重放证据**：对真 OneDev 实例跑 14 条轴，验的是**库层对真服务端的行为**
+（不是工具注册面 —— 那是 golden 守卫的活）。
+
+- **不是门禁腿**：它要真服务端 + vault，CI 里必然 flaky；`gate.sh` 任何腿都不调用它（`#111` 轴④同理）。人工 / 评审时手跑。
+- **凭据只走 vault 通道**（与 `pagination-live` 守卫同一条路：`resolveAccount` + `resolveCredential`），输出里不含 secret。
+- **脏 `dist` 拒绝**：复用 `gen:golden` 的 `preflight()` 判据（`NO_BUILD` / `STALE_DIST`），拒绝时 `SMOKE: REFUSED[STALE_DIST]` + exit 2 —— 用旧 build 验新代码是最隐蔽的假绿。
+- **写操作只有「建探针票 + 立即删除」**：探针标题恒以 `PROBE-` 开头（`PROBE_PREFIX`），`try/finally` 保证断言失败也清理；开跑前后各扫一次 `PROBE-`，任一非零即点名票号（前置残留说明上一轮崩在 finally 之前）。
+- **不硬编码外盘数据**（`#44`）：期望值只有两类 —— 代码常量（`MINIMAL_KEYS` / `PROBE_PREFIX` / 页大小）或**从已取回的数据集推导**（`order:"desc"` 首条 id == 全量列表最大 id；子树节点数 == 同票 `sub_issues_summary.total`）。被测主体同样由数据推导：地图 = 项目内标题含 `[wayfinder:map]` 且子票最多的票，评论窗口主体 = 首页 `commentCount` 最大的票。
+- **退出码契约**：`0` 全绿 / `1` 有轴 FAIL / `2` 前置拒绝（dist 陈旧或缺失、无凭据、实例不可达、项目不存在、项目内无开放地图、参数误用）。
+- `ready` 的「恒 1 次请求」由**实测计数**证明（三条 `ready` 轴各自断言 `httpCalls === 1`），不靠读代码。
+
 ## 约定
 
 - 工具实现拆到 `src/tools/`，注册面留在 `src/index.ts`；
