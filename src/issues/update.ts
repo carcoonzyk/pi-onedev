@@ -22,6 +22,7 @@ import { assertFieldsShape } from "./field-shape.js";
 import { writeIssueFields } from "./fields.js";
 import { issueOpBrief } from "./read.js";
 import { resolveIssue } from "./ref.js";
+import { type TransitionResult, transitionIssue } from "./transition.js";
 import {
 	assertDescriptionModeSatisfiable,
 	assertDescriptionSourcesExclusive,
@@ -44,6 +45,14 @@ export interface BatchUpdateResult extends Partial<OpBrief> {
 	descriptionDeltas?: EditDelta[];
 	/** #61: `updated` 含 "fields" 时带回**回读**到的字段实际值。 */
 	fields?: Record<string, unknown>;
+	/** #156: `updated` 含 "state" 且目标态已是当前态 ⇒ 未发 POST、comment 未投递（幂等命中）。 */
+	noop?: boolean;
+	/** #156: 流转后回读校验（见 TransitionResult.stateVerified）。 */
+	stateVerified?: boolean;
+	/** #156: 回读到的真实状态（与 `state` 不一致时同时有 `stateWarning`）。 */
+	readbackState?: string;
+	/** #156: 流转后回读与目标不一致的告警（自动流转抢了方向盘）。 */
+	stateWarning?: string;
 	error?: string;
 }
 export async function updateIssuesBatch(
@@ -174,6 +183,24 @@ export interface UpdateIssueInput {
 	 * 与 title/description 走**不同端点**，写后回读逐字段校验。
 	 */
 	fields?: FieldValues;
+	/**
+	 * #156: 状态流转目标（**真名或 `states` 别名**）。解析（别名 → 真名）与 closed 守卫
+	 * 都在工具层零 HTTP 跑完（`src/issues/state-target.ts`），这里只负责接线。
+	 *
+	 * 为何是 `targetState` 而不是 `state`：`list` 已经用 `state` 做状态**过滤**，同名不同义会误导。
+	 */
+	targetState?: string;
+	/** #156: 随本次流转投递的留痕评论（无 `targetState` 时由工具层零 HTTP 拒绝）。 */
+	comment?: string;
+}
+
+/** `updateIssue` 的上下文（工具层从 config 推导后传入；不在本模块读配置）。 */
+export interface UpdateIssueOptions {
+	/**
+	 * 406 候选态（`stateCandidatesFrom(cfg)`：别名表取值 + closedStates + reopenState）。
+	 * 不给 ⇒ transitionIssue 退回 stock-first 兑底（旧行为）。
+	 */
+	stateCandidates?: readonly string[];
 }
 
 /**
@@ -206,7 +233,8 @@ export async function updateIssue(
 	cli: OneDevClient,
 	ref: string,
 	input: UpdateIssueInput,
-	defaultProject?: string
+	defaultProject?: string,
+	opts: UpdateIssueOptions = {}
 ): Promise<BatchUpdateResult> {
 	try {
 		// #92 前置校验（任何 REST 调用之前）：append 必须有新正文；#42 的
@@ -255,11 +283,30 @@ export async function updateIssue(
 			writtenFields = (await writeIssueFields(cli, wire.id, input.fields)).fields;
 			changed.push("fields");
 		}
+		// #156：状态流转放在**最后**——title/description/fields 的写入可能触发实例的自动流转规则
+		// （推分支 → In Progress、开 PR → In Review），放前面等于自己先把方向盘让出去。
+		// 幂等（目标态已是当前态 ⇒ 零 POST、comment 不写）与回读告警都在 `transitionIssue` 里实现
+		// （单一实现，本模块不另写一份）。代价是它自己再 resolve 一次引用（多一次零写请求）。
+		let transitioned: TransitionResult | undefined;
+		if (input.targetState !== undefined) {
+			transitioned = await transitionIssue(
+				cli,
+				ref,
+				input.targetState,
+				input.comment,
+				defaultProject,
+				opts.stateCandidates
+			);
+			changed.push("state");
+		}
 		if (changed.length === 0)
-			throw new Error("update 需提供 title / description / confidential / fields 中的至少一项");
+			throw new Error(
+				"update 需提供 title / description / confidential / fields / targetState 中的至少一项"
+			);
 		const brief = await issueOpBrief(cli, {
 			...wire,
 			...(input.title !== undefined ? { title: input.title } : {}),
+			...(transitioned !== undefined ? { state: transitioned.state } : {}),
 		});
 		return {
 			ok: true,
@@ -267,6 +314,12 @@ export async function updateIssue(
 			updated: changed,
 			...(confidential !== undefined ? { confidential } : {}),
 			...(writtenFields !== undefined ? { fields: writtenFields } : {}),
+			...(transitioned?.noop ? { noop: true } : {}),
+			...(transitioned?.stateVerified !== undefined
+				? { stateVerified: transitioned.stateVerified }
+				: {}),
+			...(transitioned?.readbackState ? { readbackState: transitioned.readbackState } : {}),
+			...(transitioned?.stateWarning ? { stateWarning: transitioned.stateWarning } : {}),
 			number: brief.number,
 			id: brief.id,
 			state: brief.state,

@@ -16,7 +16,8 @@
  */
 
 import type { OneDevClient } from "./client.js";
-import { resolveIssue } from "./issues.js";
+import { batchItemError } from "./errors.js";
+import { resolveIssue, transitionIssue } from "./issues.js";
 
 export async function getAssignees(
 	cli: OneDevClient,
@@ -88,6 +89,15 @@ export interface ClaimResult {
 	reason: "assigned" | "already-yours" | "conflict";
 	conflict?: ConflictInfo;
 	fieldsAfter: Record<string, unknown> | null;
+	/** #156: `start:true` 时流转后的**回读**状态（认领成功且流转也成功时才有）。 */
+	state?: string;
+	/** #156: `start:true` 且目标态已是当前态（零 POST 的幂等命中）。 */
+	noop?: boolean;
+	/**
+	 * #156: 认领**成功**但状态流转失败（或回读发现被自动流转抢了方向盘）。
+	 * 刻意不把整个 claim 判失败：票已经归你了，假装没认领就是撒谎。
+	 */
+	stateWarning?: string;
 }
 
 interface ChangeCandidate {
@@ -137,12 +147,49 @@ function safeStringify(v: unknown): string {
 }
 
 /**
+ * #156：`claim({start:true})` 的第二段——"认领成功 ⇒ 切到 config 的 `states.inProgress`"。
+ *
+ * **失败分离是硬约束**：认领已经成功（票在你手上），流转失败不得把整个 claim 判失败，
+ * 否则调用方会去重试认领（徒劳）或以为没认领（去抢别人的票）。故只挂 `stateWarning`
+ * （与 `create` 的 `fieldsWarning` 同构），`claimed` 保持 true。
+ *
+ * 幂等/回读告警全在 `transitionIssue` 里（单一实现）：目标态已是当前态 ⇒ 零 POST + noop。
+ */
+async function applyStartState(
+	cli: OneDevClient,
+	args: { ref: string; defaultProject?: string; startState?: string },
+	result: ClaimResult
+): Promise<ClaimResult> {
+	if (args.startState === undefined) return result;
+	try {
+		const t = await transitionIssue(cli, args.ref, args.startState, undefined, args.defaultProject);
+		return {
+			...result,
+			state: t.state,
+			...(t.noop ? { noop: true } : {}),
+			...(t.stateWarning ? { stateWarning: t.stateWarning } : {}),
+		};
+	} catch (err) {
+		return {
+			...result,
+			stateWarning: `认领成功，但状态流转到「${args.startState}」失败：${batchItemError(err)}`,
+		};
+	}
+}
+
+/**
  * Try to claim an issue by assigning it to `user ?? current account`.
  * Never throws on contention — reports the conflict instead.
  */
 export async function claimIssue(
 	cli: OneDevClient,
-	params: { ref: string; user?: string; defaultProject?: string }
+	params: {
+		ref: string;
+		user?: string;
+		defaultProject?: string;
+		/** #156: `claim({start:true})` 的目标态（已在工具层由 config `states.inProgress` 解析）。 */
+		startState?: string;
+	}
 ): Promise<ClaimResult> {
 	const me = await cli.me();
 	const target = params.user ?? me.name;
@@ -152,13 +199,13 @@ export async function claimIssue(
 	const current = normalizeAssignees(before.Assignees);
 
 	if (current.includes(target)) {
-		return {
+		return applyStartState(cli, params, {
 			claimed: true,
 			issue: wire.number,
 			user: target,
 			reason: "already-yours",
 			fieldsAfter: before,
-		};
+		});
 	}
 	if (current.length > 0) {
 		const changes = await cli.get<unknown>(`/issues/${wire.id}/changes`);
@@ -202,13 +249,13 @@ export async function claimIssue(
 	const after = await cli.get<Record<string, unknown>>(`/issues/${wire.id}/fields`);
 	const now = normalizeAssignees(after.Assignees);
 	if (now.length === 1 && now[0] === target) {
-		return {
+		return applyStartState(cli, params, {
 			claimed: true,
 			issue: wire.number,
 			user: target,
 			reason: "assigned",
 			fieldsAfter: after,
-		};
+		});
 	}
 
 	const changes = await cli.get<unknown>(`/issues/${wire.id}/changes`);

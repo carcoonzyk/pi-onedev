@@ -14,7 +14,7 @@
  */
 
 import { OneDevClient } from "./client.js";
-import { loadConfig, readStateConfig, resolveAccount } from "./config.js";
+import { type StateConfig, loadConfig, readStateConfig, resolveAccount } from "./config.js";
 import { errorEnvelope } from "./errors.js";
 import { resolveCredential } from "./vault.js";
 
@@ -49,11 +49,11 @@ export async function run(fn: () => Promise<string>): Promise<TextResult> {
 }
 
 /**
- * F (vNext): read closedStates/reopenState from the active config (defaults
- * applied + validated in readStateConfig). Called AFTER account resolution
+ * F (vNext): read closedStates/reopenState/**states 别名表** from the active config
+ * (defaults applied + validated in readStateConfig). Called AFTER account resolution
  * succeeded, so a readable config is guaranteed.
  */
-export function stateConfig(): { closedStates: string[]; reopenState: string } {
+export function stateConfig(): StateConfig {
 	const { config } = loadConfig();
 	return readStateConfig(config);
 }

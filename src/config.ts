@@ -35,6 +35,12 @@ export const DEFAULT_REOPEN_STATE = "Open";
 export interface StateConfig {
 	closedStates: string[];
 	reopenState: string;
+	/**
+	 * 状态别名表（pi-onedev#156）：别名 → 实例真名，键大小写不敏感。
+	 * 例：`{"inProgress": "In Progress", "inReview": "In Review"}`。
+	 * 解析实现是纯函数（`src/issues/state-target.ts`）；本文件只负责**读与校验**。
+	 */
+	stateAliases: Record<string, string>;
 }
 
 /**
@@ -62,7 +68,34 @@ export function readStateConfig(raw: RawConfig | null | undefined): StateConfig 
 			throw new Error('pi-onedev: config "reopenState" must be a non-empty string (e.g. "Open")');
 		reopenState = raw.reopenState.trim();
 	}
-	return { closedStates, reopenState };
+	const stateAliases = readStateAliases(raw?.states);
+	return { closedStates, reopenState, stateAliases };
+}
+
+/**
+ * `states` 别名表（pi-onedev#156）——形状非法一律 fail-fast。
+ *
+ * 静默容忍的代价在这里特别高：别名表被读成 `{}` 时，`targetState:"inProgress"` 会**原样透传**
+ * 到服务端变成一次 406（看起来像"实例不支持"），而真相是配置写错了。故形状错误在
+ * `loadConfig` 阶段就炸，并点名正确形状。
+ */
+function readStateAliases(raw: unknown): Record<string, string> {
+	if (raw === undefined) return {};
+	const isPlainObject = raw !== null && typeof raw === "object" && !Array.isArray(raw);
+	const entries = isPlainObject ? Object.entries(raw as Record<string, unknown>) : [];
+	const valid =
+		isPlainObject &&
+		entries.every(
+			([alias, state]) =>
+				alias.trim().length > 0 && typeof state === "string" && state.trim().length > 0
+		);
+	if (!valid)
+		throw new Error(
+			'pi-onedev: config "states" must be an object of alias → non-empty state name, e.g. {"inProgress": "In Progress"}'
+		);
+	return Object.fromEntries(
+		entries.map(([alias, state]) => [alias.trim(), (state as string).trim()])
+	);
 }
 
 export interface LoadOptions {

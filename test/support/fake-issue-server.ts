@@ -73,6 +73,11 @@ export interface FakeIssueServerOptions {
 	/** 模拟"服务端回了 200 但密级没变"（#66 的写后回读校验判据）。 */
 	ignoreConfidential?: boolean;
 	/**
+	 * 模拟"实例自动流转抢方向盘"（pi-onedev#156 轴 T7）：state-transitions 回了 200，但票的状态
+	 * 落在**另一个**值上（推分支 → In Progress、开 PR → In Review）。回读校验拿这个值报警。
+	 */
+	autoTransitionTo?: string;
+	/**
 	 * 字段池（pi-onedev#61）：未登记的字段名 ⇒ 406 `Undefined field: <name>`；
 	 * `choices` 命不中 ⇒ 400 JSON 字符串 `Invalid choice values: [...]`；
 	 * `allowEmpty=false` 且写空 ⇒ 400 明文 `Invalid fields: <name> (value must not be empty, …)`。
@@ -351,7 +356,8 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 					return replyText(res, 400, `Field "${missing[0]}" is required for this transition`);
 				transitions.push({ id, body });
 				const hit = issues.find((i) => i.id === id);
-				if (hit) hit.state = String(body.state ?? hit.state);
+				// #156：autoTransitionTo 在“服务端已接受”之后**改写**状态（自动流转抢方向盘）。
+				if (hit) hit.state = opts.autoTransitionTo ?? String(body.state ?? hit.state);
 				res.writeHead(200, { "content-type": "application/json" });
 				res.end("");
 			});

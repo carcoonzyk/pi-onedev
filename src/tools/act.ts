@@ -26,7 +26,9 @@ import * as attachmentsOps from "../attachments.js";
 import * as auditOps from "../audit.js";
 import * as buildsOps from "../builds.js";
 import { type InstanceCapability, withCapability } from "../capability.js";
+import { OneDevError } from "../client.js";
 import * as contextOps from "../context.js";
+import { resolveStartState } from "../issues/state-target.js";
 import * as iterationsOps from "../iterations.js";
 import * as linksOps from "../links.js";
 import * as projectsOps from "../projects.js";
@@ -35,7 +37,7 @@ import * as schemaRulesOps from "../schema-rules.js";
 import * as schemaOps from "../schema.js";
 import * as searchOps from "../search.js";
 import { run } from "../tool-runtime.js";
-import { makeClient } from "../tool-runtime.js";
+import { makeClient, stateConfig } from "../tool-runtime.js";
 import * as worklogOps from "../worklog.js";
 import { ACT_ACTIONS, ACT_PARAMETERS, type ActParams } from "./act-params.js";
 
@@ -65,21 +67,36 @@ export function registerActTool(api: ExtensionAPI): void {
 	api.registerTool({
 		name: "onedev_act",
 		label: "OneDev Act",
-		description: `onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: ${ACT_ACTIONS.join(" | ")}。特性：① attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；② audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；③ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；④ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）；⑤ link 语义化依赖（list 用 view: blocked_by|blocking|all，每条边带 direction/peerRef/peerState/open；add/remove 用 relation 换算 source=blocker/target=blocked，旧 specId 形态保留；source===target 自环拒绝）。`,
+		description: `onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: ${ACT_ACTIONS.join(" | ")}。特性：① claim 认领（防竞争：写前复查 + 写后回读）+ 可选 start:true 认领成功后切到 config states.inProgress（失败分离：claimed:true + stateWarning）；② attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；③ audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；④ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；⑤ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）；⑥ link 语义化依赖（list 用 view: blocked_by|blocking|all，每条边带 direction/peerRef/peerState/open；add/remove 用 relation 换算 source=blocker/target=blocked，旧 specId 形态保留；source===target 自环拒绝）。`,
 		promptSnippet:
 			"OneDev secondary action aggregator (claim/link/pulls/builds/iterations/projects/search/context/attachment/audit/worklog/schema)",
 		parameters: ACT_PARAMETERS,
 		async execute(_id, rawParams) {
 			return run(async () => {
 				const params = asActParams(rawParams);
+				// #156：参数只在其作用动作上有意义——静默忽略会让调用方以为生效了（零 HTTP 即报错）。
+				if (params.action !== "claim" && params.start !== undefined)
+					throw new OneDevError(
+						`start 只用于 action=claim（当前 action=${String(params.action)}，未发出任何请求）`,
+						undefined,
+						true,
+						{
+							code: "VALIDATION",
+							hint: '要把票切到进行中请用 onedev_act({action:"claim", ref, start:true})',
+						}
+					);
 				const cli = await makeClient(params.account);
 				switch (params.action) {
 					case "claim": {
 						if (!params.ref) return "error: action=claim requires ref";
+						// #156：start 的目标态**只从 config 来**（`states.inProgress`，不硬编码 In Progress）。
+						// 未配置 ⇒ 零 HTTP VALIDATION（不猜默认名，也不静默无操作）。
+						const startState = params.start === true ? resolveStartState(stateConfig()) : undefined;
 						const r = await assigneesOps.claimIssue(cli, {
 							ref: params.ref,
 							user: params.user,
 							defaultProject: params.project,
+							...(startState !== undefined ? { startState } : {}),
 						});
 						return json(r);
 					}

@@ -41,6 +41,8 @@ export interface ActParams {
 	project?: string;
 	ref?: string;
 	user?: string;
+	/** #156: `claim` 认领成功后切到 config `states.inProgress`。 */
+	start?: boolean;
 	linkAction?: "add" | "list" | "remove";
 	source?: string;
 	target?: string;
@@ -84,6 +86,12 @@ export const ACT_PARAMETERS = Type.Object({
 	ref: Type.Optional(Type.String({ description: "工单/项目引用" })),
 	// claim 参数
 	user: Type.Optional(Type.String({ description: "claim: 指定认领者用户名 (默认当前登录账号)" })),
+	start: Type.Optional(
+		Type.Boolean({
+			description:
+				"claim: 认领成功后把票切到 config states.inProgress（如 In Progress）。失败分离：认领成功 + 流转失败 ⇒ claimed:true + stateWarning（不把整个 claim 判失败）；未配置 states.inProgress ⇒ 零 HTTP VALIDATION",
+		})
+	),
 	// link 参数
 	linkAction: Type.Optional(
 		StringEnum(["add", "list", "remove"], { description: "link: 子动作 add | list | remove" })

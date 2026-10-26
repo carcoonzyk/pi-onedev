@@ -9,6 +9,8 @@
  *   - tree: true：**已废弃的等价别名**，等价于 `method:"get_sub_issues"` + `depth:"all"`
  *     （同一份实现，不是第二套）；
  *   - Map Guard：内置守护防止服务端工作流自动连带关闭父地图。
+ *   - targetState（pi-onedev#156）：`update` 的第三类写入——状态流转到 config 允许的**任意**状态
+ *     （In Progress / In Review 等），解析与 closed 守卫零 HTTP 在 `../issues/state-target.ts`。
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -21,11 +23,16 @@ import { fieldsParamDescription, knownFieldNames } from "../issues/known-fields.
 import { listIssuesDetailed } from "../issues/query.js";
 import { READ_METHODS, issueRead, resolveReadMethod } from "../issues/read-ops.js";
 import {
+	assertCommentRequiresTarget,
+	resolveTransitionTarget,
+	stateCandidatesFrom,
+} from "../issues/state-target.js";
+import {
 	TEMPLATE_KINDS,
 	describeIssueTemplates,
 	renderIssueTemplate,
 } from "../issues/templates.js";
-import { closeIssue, reopenIssue, stateCandidateNames } from "../issues/transition.js";
+import { closeIssue, reopenIssue } from "../issues/transition.js";
 import { updateIssue } from "../issues/update.js";
 import { StringEnum, accountParam, verboseParam } from "../tool-params.js";
 import { makeClient, run, stateConfig } from "../tool-runtime.js";
@@ -35,7 +42,7 @@ export function registerIssueTool(api: ExtensionAPI): void {
 	api.registerTool({
 		name: "onedev_issue",
 		label: "OneDev Issue",
-		description: `onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 "all" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:["all"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填；⑦ fields 是工单字段（${knownFieldNames()} 与本实例字段池同名，非「自定义」专属）：create/update 写入（写后回读校验），close/reopen 是工作流 promptFields；非法值/不存在的字段 ⇒ VALIDATION 信封点名字段并列可选值。`,
+		description: `onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 "all" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:["all"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填；⑦ fields 是工单字段（${knownFieldNames()} 与本实例字段池同名，非「自定义」专属）：create/update 写入（写后回读校验），close/reopen 是工作流 promptFields；非法值/不存在的字段 ⇒ VALIDATION 信封点名字段并列可选值；⑧ update 支持 targetState（真名或 config states 别名）+ comment 留痕：别名解析与 closed 守卫零 HTTP（关单入口只允许 close，Map Guard 因而不可绕过）；已在目标态 ⇒ 零 POST + noop:true；流转后回读，被实例自动流转改写 ⇒ stateWarning。`,
 		promptSnippet: "OneDev issue lifecycle & sub-issues tree management",
 		parameters: Type.Object({
 			action: StringEnum(["get", "create", "update", "close", "reopen", "list", "template"], {
@@ -109,7 +116,12 @@ export function registerIssueTool(api: ExtensionAPI): void {
 				)
 			),
 			refs: Type.Optional(Type.Array(Type.String(), { description: "close: 批量关闭的工单列表" })),
-			comment: Type.Optional(Type.String({ description: "close/reopen: 流转留痕评论" })),
+			comment: Type.Optional(
+				Type.String({
+					description:
+						"close/reopen/update(targetState): 流转留痕评论。update 侧只在带 targetState 时有意义（孤立 comment ⇒ 零 HTTP VALIDATION）",
+				})
+			),
 			confidential: Type.Optional(
 				Type.Boolean({
 					description:
@@ -124,6 +136,12 @@ export function registerIssueTool(api: ExtensionAPI): void {
 			),
 			closeMap: Type.Optional(
 				Type.Boolean({ description: "close: 允许关闭 wayfinder 主地图（Type 含 map）而不触发复活" })
+			),
+			targetState: Type.Optional(
+				Type.String({
+					description:
+						"update: 状态流转目标（**真名或 config states 别名**，如 inProgress / In Review）。解析：states 别名表（大小写不敏感）→ 原样透传。**不得指向 closedStates 内任何状态**（零 HTTP VALIDATION，指路 close：关单唯一入口，Map Guard 因此不被绕过）；目标态已是当前态 ⇒ 零 POST、noop:true、comment 不写；流转后**回读**，被实例自动流转改写 ⇒ stateWarning",
+				})
 			),
 			state: Type.Optional(Type.String({ description: "list: 状态过滤 ('Open'/'Closed')" })),
 			query: Type.Optional(Type.String({ description: "list: 额外 OneDev 查询语法" })),
@@ -219,7 +237,8 @@ export function registerIssueTool(api: ExtensionAPI): void {
 					}
 					case "close": {
 						const cfg = stateConfig();
-						const candidates = stateCandidateNames([...cfg.closedStates, cfg.reopenState]);
+						// #156 约束 5：候选集 = 别名表 + closedStates + reopenState（单一构造源在 state-target.ts）。
+						const candidates = stateCandidatesFrom(cfg);
 						const targets = params.refs ?? (params.ref ? [params.ref] : []);
 						if (targets.length === 0) return "error: action=close requires ref or refs:[]";
 						const r = await closeIssue(cli, targets, {
@@ -236,7 +255,7 @@ export function registerIssueTool(api: ExtensionAPI): void {
 					case "reopen": {
 						if (!params.ref) return "error: action=reopen requires ref";
 						const cfg = stateConfig();
-						const candidates = stateCandidateNames([...cfg.closedStates, cfg.reopenState]);
+						const candidates = stateCandidatesFrom(cfg);
 						const r = await reopenIssue(cli, params.ref, params.comment, params.project, {
 							reopenState: cfg.reopenState,
 							stateCandidates: candidates,
@@ -246,6 +265,14 @@ export function registerIssueTool(api: ExtensionAPI): void {
 					}
 					case "update": {
 						if (!params.ref) return "error: action=update requires ref";
+						// #156：零 HTTP 校验链（在任何请求之前）。约束 2 先判（comment 无流转无处安放），
+						// 再解析别名 + 约束 1（closed 守卫），于是被拒绝的调用**一个请求都不发**。
+						assertCommentRequiresTarget(params.comment, params.targetState);
+						const cfg = stateConfig();
+						const targetState =
+							params.targetState !== undefined
+								? resolveTransitionTarget(params.targetState, cfg)
+								: undefined;
 						const r = await updateIssue(
 							cli,
 							params.ref,
@@ -260,8 +287,12 @@ export function registerIssueTool(api: ExtensionAPI): void {
 								confidential: params.confidential,
 								// pi-onedev#61：字段走独立端点（整体替换 + 写后回读）。
 								fields: params.fields,
+								// pi-onedev#156：状态流转（**已解析的真名**；别名不会落到 wire 上）。
+								targetState,
+								comment: params.comment,
 							},
-							params.project
+							params.project,
+							{ stateCandidates: stateCandidatesFrom(cfg) }
 						);
 						return JSON.stringify(r, null, 2);
 					}

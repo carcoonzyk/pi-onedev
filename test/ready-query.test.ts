@@ -19,15 +19,24 @@ const raw = (json: string): RawConfig => JSON.parse(json) as RawConfig;
 const BLOCKING = ["Blocked By"];
 
 describe("readStateConfig (vNext C)", () => {
-	it('defaults to closedStates=["Closed"], reopenState="Open"', () => {
-		expect(readStateConfig(null)).toEqual({ closedStates: ["Closed"], reopenState: "Open" });
-		expect(readStateConfig(undefined)).toEqual({ closedStates: ["Closed"], reopenState: "Open" });
+	it('defaults to closedStates=["Closed"], reopenState="Open", states={}', () => {
+		// #156：StateConfig 新增 stateAliases 字段（配置 states 别名表，默认空）。
+		expect(readStateConfig(null)).toEqual({
+			closedStates: ["Closed"],
+			reopenState: "Open",
+			stateAliases: {},
+		});
+		expect(readStateConfig(undefined)).toEqual({
+			closedStates: ["Closed"],
+			reopenState: "Open",
+			stateAliases: {},
+		});
 	});
 
 	it("accepts multi-terminal instances and trims both fields", () => {
 		expect(
 			readStateConfig(raw('{"closedStates":[" Closed ","Discarded"],"reopenState":" Todo "}'))
-		).toEqual({ closedStates: ["Closed", "Discarded"], reopenState: "Todo" });
+		).toEqual({ closedStates: ["Closed", "Discarded"], reopenState: "Todo", stateAliases: {} });
 	});
 
 	it("fails fast with a closedStates-named error on invalid shapes", () => {

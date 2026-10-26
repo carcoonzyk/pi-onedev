@@ -10,7 +10,7 @@ import type { ErrorCode } from "../client.js";
 import { DEFAULT_CLOSED_STATES, DEFAULT_REOPEN_STATE } from "../config.js";
 import { batchItemError, classifyErrorCode } from "../errors.js";
 import { guardWayfinderMaps } from "../map-guard.js";
-import type { OpBrief } from "../types.js";
+import type { Issue, OpBrief } from "../types.js";
 import {
 	extractPromptFields,
 	isPromptFieldRejection,
@@ -18,6 +18,7 @@ import {
 } from "./prompt-fields.js";
 import { issueOpBrief } from "./read.js";
 import { resolveIssue } from "./ref.js";
+import { dedupeStateNames } from "./state-target.js";
 
 export interface TransitionResult extends Partial<OpBrief> {
 	number: number;
@@ -25,6 +26,20 @@ export interface TransitionResult extends Partial<OpBrief> {
 	toState: string;
 	/** #6 idempotency: true when the target state was ALREADY current — no POST was sent, comment ignored. */
 	noop?: boolean;
+	/**
+	 * #156 约束 4：**真实流转后**的回读校验结果（只在实际发了 POST 时出现）。
+	 * `true` = 回读状态与目标一致；`false` = 回读不可用（接口失败 / 载荷没带 state）⇒ 无法断言，
+	 * **不等于**“被改写”。`noop` 路径不出现（没有写入要校验）。
+	 */
+	stateVerified?: boolean;
+	/** #156：回读到的真实状态（仅 `stateVerified:true` 时出现；与 `state` 不一致时**同时**有 `stateWarning`）。 */
+	readbackState?: string;
+	/**
+	 * #156 约束 4：回读状态 ≠ 目标态时出现。
+	 * 真实病史：实例的自动流转规则（推分支 → `In Progress`、开 PR → `In Review`）会在我们写完之后
+	 * 抢方向盘。“POST 200”是事实，“目标态生效”不是——所以这里必须响亮，不能静默。
+	 */
+	stateWarning?: string;
 	/** Present when the ref was resolved via the global-internal-id fallback (#4). */
 	resolvedBy?: string;
 }
@@ -43,28 +58,28 @@ function sameState(a?: string | null, b?: string | null): boolean {
  */
 export const STOCK_ISSUE_STATES = ["Open", "Closed", "Released", "Discarded"] as const;
 
-/** Dedupe candidate state names (case-insensitive), stock names first, order-stable (vNext D.5). */
+/** Dedupe candidate state names (case-insensitive), stock names first, order-stable (vNext D.5).
+ *
+ * #156：stock 名单现在**只是无配置时的兑底**（库级调用方不传 candidates 时用）；工具层一律传
+ * `stateCandidatesFrom(cfg)`（别名表 + closedStates + reopenState），因为本实例的真名是
+ * `In Progress` / `In Review`，stock 四态与它完全对不上。 */
 export function stateCandidateNames(extra: readonly string[] = []): string[] {
-	const seen = new Set<string>();
-	const out: string[] = [];
-	for (const s of [...STOCK_ISSUE_STATES, ...extra]) {
-		if (typeof s !== "string" || s.trim().length === 0) continue;
-		const key = s.trim().toLowerCase();
-		if (seen.has(key)) continue;
-		seen.add(key);
-		out.push(s.trim());
-	}
-	return out;
+	return dedupeStateNames([...STOCK_ISSUE_STATES, ...extra]);
 }
 
 /**
  * vNext D.5: custom-state rejection hint upgraded to list the candidate state
- * names (stock 四态 + config closedStates/reopenState) so agents can retry with
- * a valid target without admin access to the instance UI.
+ * names so agents can retry with a valid target without admin access to the
+ * instance UI.
+ *
+ * #156 约束 5：候选集**不再掺 stock 四态**（Open/Closed/Released/Discarded）。本实例的真名是
+ * `In Progress` / `In Review`，stock 名单与它完全对不上——掺进去只会让 agent 拿着错名字重试。
+ * 候选集的单一构造源是 `stateCandidatesFrom`（`./state-target.ts`：别名表取值 + closedStates
+ * + reopenState，零 HTTP）。
  */
 export function customStateHintText(candidates: readonly string[]): string {
 	const names = candidates.length > 0 ? candidates.join("、") : "<未知>";
-	return `提示：close/reopen 目标态按 stock 工作流为 Closed/Open；实例可能自定义状态名（OneDev REST 无非 admin 的状态名查询端点：SettingResource GET /settings/issue 需管理员权限）。候选状态名（stock 四态 + 配置 closedStates/reopenState）：${names}`;
+	return `提示：目标态取自配置（states 别名表 + closedStates/reopenState），实例可能自定义状态名（OneDev REST 无非 admin 的状态名查询端点：SettingResource GET /settings/issue 需管理员权限）。候选状态名：${names}`;
 }
 
 function isCustomStateRejection(err: unknown): boolean {
@@ -151,7 +166,11 @@ export async function transitionIssue(
 		}
 		if (isCustomStateRejection(err)) {
 			const status = err instanceof OneDevError ? err.status : undefined;
-			const candidates = stateCandidateNames(stateCandidates);
+			// #156 约束 5：调用方给的候选集**逐字采用**（不掺 stock 四态）——候选的构造源是
+			// `stateCandidatesFrom(cfg)`；调用方没给才退回 stock-first 兑底。
+			const candidates = stateCandidates
+				? dedupeStateNames(stateCandidates)
+				: stateCandidateNames();
 			const msg = err instanceof Error ? err.message : String(err);
 			throw new OneDevError(`${msg} ${customStateHintText(candidates)}`, status, true, {
 				code: "STATE_TRANSITION",
@@ -160,6 +179,15 @@ export async function transitionIssue(
 		}
 		throw err;
 	}
+	// #156 约束 4：回读校验。POST 200 不等于目标态生效（自动流转会抢方向盘）。
+	// `state` 仍报**目标态**（既有契约，brief 语义是“这次要切到哪”）；实际回读值走
+	// `readbackState`，不一致时同时给 `stateWarning`——事实不被掩盖，向后兼容也不破。
+	const readback = await readStateAfter(cli, wire.id);
+	const stateVerified = readback !== null;
+	const stateWarning =
+		readback !== null && !sameState(readback, toState)
+			? stateMismatchWarning(readback, toState)
+			: undefined;
 	// #5 unified brief: state/title reflect the issue AFTER the transition.
 	const brief = await issueOpBrief(cli, { ...wire, state: toState }, { fromState: wire.state });
 	return {
@@ -173,10 +201,37 @@ export async function transitionIssue(
 		urlHint: brief.urlHint,
 		webUrl: brief.webUrl,
 		oneLiner: brief.oneLiner,
+		stateVerified,
+		...(readback !== null ? { readbackState: readback } : {}),
+		...(stateWarning ? { stateWarning } : {}),
 		...(wire.resolvedBy ? { resolvedBy: wire.resolvedBy } : {}),
 	};
 }
 
+/**
+ * #156 约束 4：流转后**回读**当前 state。
+ *
+ * 为什么不能直接用“目标态”装成结果：实例侧存在自动流转规则（推送分支 → `In Progress`、
+ * 开 PR → `In Review`），它们会在本次写入**之后**把方向盘抢走。此时“POST 200”是事实，
+ * “目标态生效”不是事实。
+ *
+ * 回读失败（404 / 网络 / 载荷没带 state）⇒ 返回 `null` ⇒ `stateVerified:false`，**不**编造
+ * “被改写”的告警：那是一个不同的结论（Q5：“无法验证”与“验证失败”不能合成一个）。
+ */
+async function readStateAfter(cli: OneDevClient, internalId: number): Promise<string | null> {
+	try {
+		const fresh = await cli.get<Issue>(`/issues/${internalId}`);
+		const state = fresh?.state;
+		return typeof state === "string" && state.trim().length > 0 ? state.trim() : null;
+	} catch {
+		return null;
+	}
+}
+
+/** #156 约束 4 的告警文案（回读与目标不一致时唯一出口）。 */
+function stateMismatchWarning(readback: string, toState: string): string {
+	return `流转已被服务端接受，但回读到当前状态是「${readback}」而非目标「${toState}」：实例的自动流转规则（如推送分支→In Progress、开 PR→In Review）可能在本次写入后覆盖了它。状态没落在你指定的目标上，请复核后再决定是否重试。`;
+}
 export interface CloseOptions {
 	/** Transition comment delivered on real transitions (not on idempotent no-ops). */
 	comment?: string;

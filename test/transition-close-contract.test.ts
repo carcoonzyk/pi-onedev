@@ -179,20 +179,24 @@ describe("transitionIssue vNext contract", () => {
 			async (cli) => {
 				let caught: unknown;
 				try {
-					await ops.transitionIssue(cli, "demo/proj#3", "Doing", "why", undefined, [
-						"Doing",
-						"Done",
-					]);
+					// pi-onedev#156 约束 5：候选集由**调用方**给（工具层传 `stateCandidatesFrom(cfg)`），
+					// transitionIssue 逐字采用——不再掺 stock 四态（那四态与本实例完全对不上）。
+					const candidates = ["Doing", "In Progress", "In Review", "Closed", "Open"];
+					await ops.transitionIssue(cli, "demo/proj#3", "Nope", "why", undefined, candidates);
 				} catch (err) {
 					caught = err;
 				}
 				expect(caught).toBeInstanceOf(OneDevError);
 				const e = caught as InstanceType<typeof OneDevError>;
 				expect(e.code).toBe("STATE_TRANSITION"); // stable envelope code
-				expect(e.hint).toContain("目标态「Doing」被服务端拒绝");
-				expect(e.hint).toContain("候选状态名：");
-				for (const name of ["Open", "Closed", "Released", "Discarded", "Doing", "Done"]) {
-					expect(e.hint).toContain(name); // stock four + caller extras, deduped
+				expect(e.hint).toContain("目标态「Nope」被服务端拒绝");
+				// 精确相等（非 contains）：列表与传入候选集完全一致，顺序也跟传入顺序。
+				expect(e.hint?.endsWith("候选状态名：Doing、In Progress、In Review、Closed、Open")).toBe(
+					true
+				);
+				// 负控：stock 名单不得被实现层私自拼回去。
+				for (const stock of ["Released", "Discarded"]) {
+					expect(e.hint).not.toContain(stock);
 				}
 				expect(e.message).toContain("No applicable manual transition spec");
 			},

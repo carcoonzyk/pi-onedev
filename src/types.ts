@@ -26,6 +26,12 @@ export interface RawConfig {
 	closedStates?: string[];
 	/** vNext: target state for reopen. Default "Open". */
 	reopenState?: string;
+	/**
+	 * pi-onedev#156: 状态别名表（别名 → 实例真名），键大小写不敏感。
+	 * 例：`{"inProgress": "In Progress", "inReview": "In Review"}`；
+	 * `claim({start:true})` 读的键是 `inProgress`。
+	 */
+	states?: Record<string, string>;
 }
 
 /** A fully resolved account ready to build a client from. */
