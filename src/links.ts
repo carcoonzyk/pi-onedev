@@ -1,63 +1,134 @@
 /**
- * onedev_links ops: add / list / remove.
+ * onedev_links ops: add / addBatch / remove（**写面**；读面见 `./link-views.ts`）。
  *
  * POST   /issue-links   {sourceId,targetId,specId} -> new link id
- * GET    /issues/{id}/links
  * GET/DELETE /issue-links/{id}
  *
- * Direction semantics (verified on the live instance's admin settings,
- * ~administration/settings/issue-links): stock specs are
- *   - "Sub Issues" (opposite "Parent Issue"): source = parent side
- *   - "Related" (symmetric)
- * Link specs are instance-configured and NOT enumerable via REST — callers
- * pass a numeric specId; see IMPLEMENTATION-NOTES.md.
+ * ---------------------------------------------------------------------------
+ * 语义化写法（pi-onedev#91）
+ * ---------------------------------------------------------------------------
+ * 调用方不再面对裸 specId：`relation: "blocked_by" | "blocking"` 由本模块换算成
+ * blocker/blocked 角色。约定恒为 **source = blocker，target = blocked**（#33）。
+ *
+ *   relation:"blocking"  ⇒ subject 阻塞 peer ⇒ POST {sourceId: subject, targetId: peer}
+ *   relation:"blocked_by" ⇒ subject 被 peer 阻塞 ⇒ POST {sourceId: peer, targetId: subject}
+ *
+ * 换算的判据是**服务端收到的 body**，不是函数签名。显式 `specId` 的旧形态完整保留
+ * （向后兼容），两种写法同时给出且指向不同 spec ⇒ 任何 HTTP 之前就拒绝。
+ *
+ * `Blocks`(spec 3) 在 `#97` 之后有了 opposite 名 `Blocked By`，但两侧共用同一个
+ * specId ⇒ **方向不在 specId 上**，由 `sourceId === thisIssueId` 本地推导（见
+ * `./link-views.ts` 模块头）。本票不发明第二个 specId。
  */
 
 import { type OneDevClient, OneDevError } from "./client.js";
 import { batchItemError, customSpecHintText, translateError } from "./errors.js";
 import { parseIssueRef } from "./format.js";
-import { resolveIssue } from "./issues.js";
-import type { IssueLink } from "./types.js";
+import { type ResolvedIssue, resolveIssue } from "./issues.js";
+import {
+	type LinkRelation,
+	RELATION_DIRECTION,
+	SPEC_BLOCKS,
+	directionOf,
+	peerIdOf,
+	rolesOf,
+} from "./link-views.js";
 
-export async function addLink(
+export {
+	type LinkBrief,
+	type LinkDirection,
+	type LinkRelation,
+	type LinkView,
+	SPEC_BLOCKS,
+	listLinks,
+} from "./link-views.js";
+
+/** 成对解析 source/target（add 与 remove 共用同一套作用域规则）。 */
+async function resolvePair(
 	cli: OneDevClient,
-	params: {
-		source: string;
-		target: string;
-		specId?: number;
-		defaultProject?: string;
-	}
-): Promise<{ id: number; sourceId: number; targetId: number; specId: number }> {
-	try {
-		const specId = params.specId ?? 1; // stock instances: 1 = "Sub Issues"/"Parent Issue"
-		const srcRef = parseIssueRef(params.source);
-		const tgtRef = parseIssueRef(params.target);
+	source: string,
+	target: string,
+	defaultProject?: string
+): Promise<{ src: ResolvedIssue; tgt: ResolvedIssue }> {
+	const srcRef = parseIssueRef(source);
+	const tgtRef = parseIssueRef(target);
+	const src = await resolveIssue(cli, source, defaultProject);
 
-		const src = await resolveIssue(cli, params.source, params.defaultProject);
+	// Target scope: explicit project in the target ref wins, then the source's
+	// project scope, then the caller's default project.
+	const tgtScope = tgtRef.projectPath ?? srcRef.projectPath ?? defaultProject;
+	const tgt = await resolveIssue(
+		cli,
+		tgtRef.projectPath ? target : `${tgtScope}#${tgtRef.number}`,
+		tgtScope ?? defaultProject
+	);
+	return { src, tgt };
+}
 
-		// Target scope: explicit project in the target ref wins, then the source's
-		// project scope, then the caller's default project.
-		const tgtScope = tgtRef.projectPath ?? srcRef.projectPath ?? params.defaultProject;
-		const tgt = await resolveIssue(
-			cli,
-			tgtRef.projectPath ? params.target : `${tgtScope}#${tgtRef.number}`,
-			tgtScope ?? params.defaultProject
+export interface AddLinkInput {
+	source: string;
+	target: string;
+	/** 显式 spec 的旧形态（向后兼容）；给了 `relation` 时不得与之矛盾。 */
+	specId?: number;
+	/** 语义化写法：subject=`source`，peer=`target`，内部换算 blocker/blocked。 */
+	relation?: LinkRelation;
+	defaultProject?: string;
+}
+
+export interface AddLinkResult {
+	id: number;
+	sourceId: number;
+	targetId: number;
+	specId: number;
+	/** 仅在语义化写法下回显，表明 source/target 是如何换算到 wire 角色的。 */
+	relation?: LinkRelation;
+}
+
+export async function addLink(cli: OneDevClient, params: AddLinkInput): Promise<AddLinkResult> {
+	// 参数冲突在任何 HTTP 之前拒绝：两种写法同时给出且指向不同 spec ⇒ 无可判定语义。
+	if (params.relation !== undefined && params.specId !== undefined && params.specId !== SPEC_BLOCKS)
+		throw new OneDevError(
+			`relation:"${params.relation}" 与 specId:${params.specId} 冲突：blocked_by/blocking 恒指 Blocks(specId ${SPEC_BLOCKS})，两者同时给且不一致时无法判定该写哪类关系`,
+			undefined,
+			true,
+			{ code: "VALIDATION", hint: "二选一：语义化写 relation，或旧形态写 specId" }
 		);
 
+	try {
+		const specId = params.relation ? SPEC_BLOCKS : (params.specId ?? 1); // stock: 1 = Sub Issues
+		const { src, tgt } = await resolvePair(
+			cli,
+			params.source,
+			params.target,
+			params.defaultProject
+		);
+
+		// 自环守卫（#91 验收轴 3）：比对**解析后的 id**，因此在任何 POST 之前拒绝，
+		// 服务端不会因此多出任何一条边（守卫回读全边数量做精确计数）。
 		if (src.id === tgt.id) throw new Error("cannot link an issue to itself");
 
+		const wire = params.relation
+			? rolesOf(params.relation, src.id, tgt.id)
+			: { blockerId: src.id, blockedId: tgt.id };
+
 		const created = await cli.post("/issue-links", {
-			sourceId: src.id,
-			targetId: tgt.id,
+			sourceId: wire.blockerId,
+			targetId: wire.blockedId,
 			specId,
 		});
-		return { id: Number(created), sourceId: src.id, targetId: tgt.id, specId };
+		return {
+			id: Number(created),
+			sourceId: wire.blockerId,
+			targetId: wire.blockedId,
+			specId,
+			...(params.relation ? { relation: params.relation } : {}),
+		};
 	} catch (err) {
 		const msg = translateError(err);
 		// Issue #16: specId > 2 is NOT a stock spec (stock = 1 Sub Issues, 2 Related,
 		// per DefaultDataService.java); failures on custom specs must point at the
 		// instance's own docs instead of implying stock semantics.
-		const specId = params.specId ?? 1;
+		const specId = params.relation ? SPEC_BLOCKS : (params.specId ?? 1);
 		throw new OneDevError(
 			specId > 2 ? `${msg}（${customSpecHintText(specId)}）` : msg,
 			(err as { status?: number })?.status,
@@ -113,24 +184,42 @@ export async function addLinksBatch(
 	};
 }
 
-export interface LinkBrief extends IssueLink {
-	hint: string;
-}
-
-export async function listLinks(
+/** 按 relation + 对端引用删除边（#91）：调用方不再需要先 list 再 remove by linkId。 */
+export async function removeLinkByRelation(
 	cli: OneDevClient,
-	params: { ref: string; defaultProject?: string }
-): Promise<LinkBrief[]> {
-	const wire = await resolveIssue(cli, params.ref, params.defaultProject);
-	const links = await cli.get<IssueLink[]>(`/issues/${wire.id}/links`);
-	if (!Array.isArray(links)) return [];
-	return links.map((l) => ({
-		...l,
-		hint:
-			l.sourceId === wire.id
-				? `this issue is the SOURCE side of spec ${l.specId}`
-				: `this issue is the TARGET side of spec ${l.specId}`,
-	}));
+	params: { ref: string; target: string; relation: LinkRelation; defaultProject?: string }
+): Promise<{
+	success: boolean;
+	ref: string;
+	target: string;
+	relation: LinkRelation;
+	removedLinkIds: number[];
+	hint?: string;
+}> {
+	const { src, tgt } = await resolvePair(cli, params.ref, params.target, params.defaultProject);
+	const want = RELATION_DIRECTION[params.relation];
+	const links = await cli.get<{ id: number; sourceId: number; targetId: number; specId: number }[]>(
+		`/issues/${src.id}/links`
+	);
+	const removedLinkIds = (Array.isArray(links) ? links : [])
+		.filter((l) => {
+			const dir = directionOf(l, src.id);
+			return l.specId === SPEC_BLOCKS && dir === want && peerIdOf(l, want) === tgt.id;
+		})
+		.map((l) => l.id);
+	for (const id of removedLinkIds) await cli.del(`/issue-links/${id}`);
+	return {
+		success: removedLinkIds.length > 0,
+		ref: params.ref,
+		target: params.target,
+		relation: params.relation,
+		removedLinkIds,
+		...(removedLinkIds.length === 0
+			? {
+					hint: `没有匹配的 link：${params.ref} 在 relation:"${params.relation}" 视角下与 ${params.target} 之间不存在 specId ${SPEC_BLOCKS} 的边（未删除任何东西）`,
+				}
+			: {}),
+	};
 }
 
 export async function removeLink(cli: OneDevClient, linkId: number): Promise<void> {

@@ -24,7 +24,17 @@
  * 链接 spec 名与方向（stock OneDev，`#84` 已记录无 link-spec 枚举端点）：
  *   spec 1 「Sub Issues」   opposite「Parent Issue」  方向性：parent(source) → child(target)
  *   spec 2 「Related」      opposite「Related」       对称
- *   spec 3 「Blocks」       opposite **无**（#87 发现 11：方向被抹平 ⇒ 不可查询化）
+ *   spec 3 「Blocks」       opposite「Blocked By」   方向性：blocker(source) → blocked(target)
+ *
+ * spec 3 的 opposite 名由 `pi-onedev#97` 在实例侧补齐（Admin UI，Asymmetric），本求值器
+ * 与之同形：#97 全域实测的等价式是
+ *   `x ∈ any "Blocks"     matching (S)` ⟺ ∃出边 x→y 且 y ⊨ S
+ *   `x ∈ any "Blocked By" matching (S)` ⟺ ∃入边 y→x 且 y ⊨ S
+ * ⇒ 名字选哪一侧**就是**方向语义（`#72` 的阻塞下推全靠它）。
+ *
+ * 未知 link 名的失败形态：live 实测（2026-10-26，本实例）是 **HTTP 500
+ * `Link spec not found: <name>`**，不是 406。`#72` 评论里记的 406 也照样被实现侧覆盖
+ * （两种状态都归为「实例缺该 link spec」），这里按 live 事实建模成 500。
  */
 
 export interface EvalIssue {
@@ -71,12 +81,25 @@ interface LinkSpecDef {
 const LINK_SPECS: LinkSpecDef[] = [
 	{ id: 1, name: "Sub Issues", opposite: "Parent Issue" },
 	{ id: 2, name: "Related", opposite: "Related", symmetric: true },
-	{ id: 3, name: "Blocks", opposite: null },
+	{ id: 3, name: "Blocks", opposite: "Blocked By" },
 ];
+
+/**
+ * 实例未配置该 link spec 名时**真实服务端**的失败形态（live 实测 2026-10-26）：
+ * `HTTP 500: Link spec not found: <name>`。夹具必须同形，否则实现侧「406 才处理」
+ * 的一行判断会在门禁里假绿、在真实例上静默退回未过滤集合。
+ */
+export class LinkSpecNotFound extends Error {
+	readonly status = 500;
+	constructor(name: string) {
+		super(`HTTP 500: Link spec not found: ${name}`);
+		this.name = "LinkSpecNotFound";
+	}
+}
 
 function specByName(name: string): LinkSpecDef {
 	const hit = LINK_SPECS.find((s) => s.name === name || s.opposite === name);
-	if (!hit) throw new QueryError(`unknown link spec name ${JSON.stringify(name)}`);
+	if (!hit) throw new LinkSpecNotFound(name);
 	return hit;
 }
 

@@ -18,7 +18,7 @@ wayfinder「pi-onedev vNext」决议实施（契约 A–H）：
 - update `descriptionMode` **工具层接线**（pi-onedev#92）：`onedev_issue` parameters 补 `descriptionMode: "replace"|"append"` 并透传到 `updateIssue()` —— 此前 ops 层已实现但工具面不可达，用户唯一可达路径是整篇覆盖；同时补两处前置校验（任何 REST 调用之前，故正文逐字不变）：`descriptionMode:"append"` 无 `description` ⇒ VALIDATION 报错；`description` 与 #42 的 `descriptionEdits` 同传 ⇒ VALIDATION 报错（互斥挂点）
 - `onedev_comment action=list` **客户端窗口化**（pi-onedev#83）：服务端 `GET /issues/{id}/comments` 不接受 offset/count（#88 实测），只能客户端做。新增 `order: "asc"|"desc"`（默认 `asc`，向后兼容）、`offset`（0-based，作用在排序之后）；响应从裸数组改为 `{order, offset, limit, totalCount, returned, truncated, nextOffset, comments, hint?}` —— 长命工单（地图/grilling 票）的尾部裁决不再结构性不可达。**不承诺带宽优化**（服务端仍回全量，省的是上下文）；`limit` 超客户端上限 200 或非法值 ⇒ VALIDATION 响亮报错（绝不静默钳制），窗口未覆盖全部评论时 `truncated: true` + `hint` 指路（消灭静默截断）
 - onedev_ready 新参数（E）：`titlePrefix`（Title contains）、`query`（原始查询透传）、`closedStates`（多终态排除链，工具层从 config 注入）；阻塞者判定从 `state==="Open"` 改为「不在 closedStates 中」（大小写不敏感）
-- onedev_ready 单 query 下推（pi-onedev#96）：未指派（`"Assignees" is empty`）、叶子性（`not (has any "Sub Issues")`）与图归属（`any "Parent Issue" matching (…)`）全部下推为一条 list query，**未给 `blockingSpecIds` 时恒 1 次 HTTP**（改造前 2N）；新增 `mapRef` 参数（既有 ref 文法）把前沿锚定到某张地图，`project` 降为可省（仅当 `mapRef` 带项目前缀）；两者都给且不一致 ⇒ fail-fast 不发请求
+- onedev_ready 单 query 下推（pi-onedev#96）：未指派（`"Assignees" is empty`）、叶子性（`not (has any "Sub Issues")`）与图归属（`any "Parent Issue" matching (…)`）全部下推为一条 list query，**未启用阻塞过滤时恒 1 次 HTTP**（改造前 2N）；新增 `mapRef` 参数（既有 ref 文法）把前沿锚定到某张地图，`project` 降为可省（仅当 `mapRef` 带项目前缀）；两者都给且不一致 ⇒ fail-fast 不发请求
 - issue 正文**锚点外科编辑** `descriptionEdits`（pi-onedev#42）：`onedev_issue({action:"update", descriptionEdits:[{oldText,newText}]})` 把 `edit` 工具的语义搬进 issue 正文。契约：每个 `oldText` 必须**恰好命中一次**（0 次 / ≥2 次 ⇒ `VALIDATION`，报出**命中次数** + **最近锚点候选** / 命中行号，且**零写入**）；所有 edits 对**同一份原始正文**匹配（非增量）⇒ 命中区间重叠即拒；原子：一次 `GET /issues/{id}` → 全或无 splice → 一次 `POST /issues/{id}/description`；与 `description`、`descriptionMode` **互斥**（且在任何 REST 调用之前校验，零请求）；形状（空数组/非数组/空 `oldText`/`oldText===newText`）同样前置拒绝。返回常规 brief + `descriptionDeltas`（逐条锚点/行号/长度变化）
 - 正文写入 content-type **守卫**（pi-onedev#42）：`POST /issues/{id}/description` 用 `text/plain` 会返回 `200` 但**完全不生效**（静默陷阱）。守卫 `test/guards/description-edits.guard.test.ts` 的 mock **复刻了该陷阱**（非 `application/json` 的写入 200 但不落盘），判据钉在**请求头 + 服务端存储正文的逐字相等**上 ⇒ 写入通道一旦退化回 `text/plain` 当场爆红
 - 工单模板 `onedev_issue action="template"`（pi-onedev#81）：**纯插件侧**内置骨架 + 变量填充，**零 HTTP / 零凭据**。`map`（wayfinder 五段式 Destination / Notes / Decisions so far / Not yet specified / Out of scope）、`research`（Question / Findings）、`task`（Question / Work / Done when）；不带 `templateKind` ⇒ 返回模板目录（自省）；未知 kind / 未知变量名 / 必填缺失 ⇒ `VALIDATION` 并列出合法清单，可选变量缺失渲染为可见 `<!-- TODO(name) -->`。`create` 不传 `description` 而传 `templateKind` ⇒ 正文**自动回填**（与 `description` 互斥，`templateVars` 无 `templateKind` 也报错；两者都在**建单之前**判，零工单零请求）。之所以不做服务端自省：`IssueTemplate` 模型虽在，但本实例 `~api` 面**没有读模板的端点**
@@ -27,7 +27,7 @@ wayfinder「pi-onedev vNext」决议实施（契约 A–H）：
 
 ### Removed
 
-- `onedev_ready` 的 per-candidate `GET /issues/{id}/fields` 与 `GET /issues/{id}/links` 两趟跟单（#96）——判据已下推；`/links` 仅保留给**阻塞过滤**（方向性不可查询化，由 #97 处理）
+- `onedev_ready` 的 per-candidate `GET /issues/{id}/fields` 与 `GET /issues/{id}/links` 两趟跟单（#96）——判据已下推；`/links` 曾保留给阻塞过滤，现已随后续 `#72`（`#97` 补齐 opposite 名）一并删除
 
 ### Fixed
 
@@ -35,6 +35,7 @@ wayfinder「pi-onedev vNext」决议实施（契约 A–H）：
 
 ### Changed
 
+- **BREAKING** `onedev_ready` 阻塞轴下推（pi-onedev#72）：`blockingSpecIds`（数字 spec id 数组）→ `blockingLinkNames`（link **名字**数组，默认 `["Blocked By"]` = `#97` 给 `Blocks` 补的 opposite/入边名）。三条连带契约：① 过滤**恒开且由服务端谓词执行**（`not (any "Blocked By" matching ("State" is not "<closed>"))`），于是 #82 那套「必填 fail-closed + 显式 `[]` 关闭」在物理上失去意义——`blockingSpecIds` 连同其 `required` 断言整体删除，`[]` 现在是 VALIDATION（不允许退回未过滤），返回体 `blockingFilterApplied` 与 `blockedBy` 也一并删除（恒真/恒空字段无信息量）；② per-candidate `GET /issues/{id}/links` + `GET /issues/{id}` 扫描删除 ⇒ ready 全程**恒 1 次 HTTP**（不再有 `1+K+M` 那一档）；③ 实例没配该 link spec 时报**结构化错误**点名叫缺哪个 + 指路 `~administration/settings/issue-links`（406 与 live 实测的 `HTTP 500 Link spec not found` 两种形态都覆盖），**绝不静默退回未过滤集合**
 - **BREAKING** `onedev_issues action=close` 参数 `ref:string` 改 `refs:string[]`（D.2/F）；reopen 保持单数签名，薄壳化到配置的 reopenState（D.3）
 - onedev_ready 主查询从 `"State" is "Open"` 改为每终态 `"State" is not "<X>"` 的 and 链 + 可选 titlePrefix/query 子句（复用 qv() 转义）（E）
 - SKILL.md / docs/agents/issue-tracker.md 同步 close refs[] 示例、transition 用法与 ready 新参数说明（G）

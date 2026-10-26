@@ -1,9 +1,9 @@
 /**
- * ready 前沿的**查询构造**面：把「未指派 / 叶子性 / 图归属」下推成一条 OneDev
- * query（pi-onedev#96 从 `src/ready.ts` 抽出，模块尺寸回落健康基准线）。
+ * ready 前沿的**查询构造**面：把「未指派 / 叶子性 / 图归属 / 阻塞」下推成一条 OneDev
+ * query（pi-onedev#96 从 `src/ready.ts` 抽出，`#72` 补上最后的阻塞轴）。
  *
  * ---------------------------------------------------------------------------
- * 目标 query（PI-onedev#96）
+ * 目标 query（PI-onedev#96 + #72）
  * ---------------------------------------------------------------------------
  *   GET /issues?query=
  *     "Project" is "<P>"                                                    (scope)
@@ -11,25 +11,44 @@
  *     and any "Parent Issue" matching ("Project" is "<P>" and "Number" is "<N>")  (mapRef only)
  *     and not (has any "Sub Issues")                                        (leaf-only)
  *     and "Assignees" is empty
+ *     and not (any "Blocked By" matching ("State" is not "<X>" …))           (blocking, #72)
  *     and "Title" contains "<prefix>"                                       (optional)
  *     and <raw caller query>                                                (optional, LAST)
  *
- * Evidence: `"Assignees" is empty` compiles to NOT EXISTS (#86); `any "Parent
- * Issue" matching (#N)` returns a whole map's children in one request (#87).
+ * Evidence: `"Assignees" is empty` compiles to NOT EXISTS (#86)；`any "Parent
+ * Issue" matching (#N)` returns a whole map's children in one request (#87)；
+ * `any "<spec name>" matching (…)` compiles to an EXISTS sub-query
+ * (`LinkMatchCriteria.java`), `not (…)` to NOT EXISTS.
  *
- * REQUEST BUDGET (machine-checked by test/guards/ready-pushdown.guard.test.ts):
- *   - without `blockingSpecIds`: **exactly 1**, independent of N (the project's
- *     non-terminal issue count). Structural, not luck: the list is fetched as a
- *     SINGLE-PAGE WINDOW (the `offset` path), which takes exactly one request
- *     **by construction** — there is no continuation loop left that *could* add
- *     a second one, whatever the limit/page-size arithmetic says. Asking for
- *     `limit + 1` rows also makes truncation provable instead of silently paged
- *     away. (getPaged would still cost 1 for `limit < 100`, but its bound then
- *     depends on that arithmetic; the window removes the dependency.)
- *   - with `blockingSpecIds`: `1 + K + M` — K = rows on that page (one `/links`
- *     each, needed because link directionality is NOT queryable here; see
- *     `src/ready.ts`), M = distinct OPEN incoming neighbours (one
- *     GET /issues/{id} each).
+ * ---------------------------------------------------------------------------
+ * 阻塞谓词的方向性（`#72`，靠 `#97` 给 spec 3 补的 opposite 名）
+ * ---------------------------------------------------------------------------
+ * `#97` 在实例侧给 `Blocks` 补了 opposite 名 `Blocked By`，于是方向在 DSL 层分离
+ * （全域实测 76 票 / 86 邻居 0 违规）：
+ *
+ *   `x ∈ any "Blocks"     matching (S)` ⟺ ∃**出边** x→y 且 y ⊨ S   // 我阻塞别人
+ *   `x ∈ any "Blocked By" matching (S)` ⟺ ∃**入边** y→x 且 y ⊨ S   // 别人阻塞我
+ *
+ * ready 要的是**后者**：自己作为 source 阻塞别人，绝不能把自己踢出前沿
+ * （pi-onedev#2 的方向性回归）。所以默认名是 `Blocked By`，而 `Blocks` 是错的方向——
+ * 这是合法语法但语义错的变异，由 `test/guards/ready-pushdown.guard.test.ts` 点名。
+ *
+ * 名字是**唯一可用**的定位方式：没有 link-spec 枚举端点（`/~api/link-specs` 404，#84），
+ * DSL 只吃名字。实例缺该名时服务端拒绝（语法错 406；未知 spec 名 live 实测
+ * `HTTP 500 Link spec not found: <name>`）⇒ 调用侧必须报**结构化错误**点名叫缺哪个，
+ * 绝不静默退回未过滤集合（见 `src/ready.ts` 的 `wrapBlockingPushdownFailure`）。
+ *
+ * REQUEST BUDGET (machine-checked by `test/guards/ready-pushdown.guard.test.ts`):
+ *   **exactly 1**, independent of N (the project's non-terminal issue count) and
+ *   independent of whether blocking is filtered — since `#72` the blocking axis
+ *   is a query predicate, so there is no `1 + K + M` tail any more. Structural,
+ *   not luck: the list is fetched as a SINGLE-PAGE WINDOW (the `offset` path),
+ *   which takes exactly one request **by construction** — there is no
+ *   continuation loop left that *could* add a second one, whatever the
+ *   limit/page-size arithmetic says. Asking for `limit + 1` rows also makes
+ *   truncation provable instead of silently paged away. (getPaged would still
+ *   cost 1 for `limit < 100`, but its bound then depends on that arithmetic;
+ *   the window removes the dependency.)
  *
  * QUERY GRAMMAR TRAPS (live-verified 406s, #86/#87 — all three are load-bearing):
  *   1. `not` MUST carry parentheses: `not (has any "Sub Issues")`. A bare
@@ -53,6 +72,17 @@ export const SUB_ISSUES_LINK_NAME = "Sub Issues";
 
 /** vNext E fallback when the tool layer passes no config-derived list. */
 export const DEFAULT_READY_CLOSED_STATES = ["Closed"];
+
+/**
+ * Default blocking link spec **name** (pi-onedev#72).
+ *
+ * `Blocked By` is the opposite name `#97` added to `Blocks` (spec 3), i.e. the
+ * INCOMING side: `any "Blocked By" matching (S)` matches x when some y → x and
+ * y ⊨ S. Using `Blocks` here would flip the direction and eject the issues we
+ * block ourselves (pi-onedev#2). Numeric spec ids are NOT usable in the DSL —
+ * there is no link-spec enumeration endpoint (`/~api/link-specs` is a 404, #84).
+ */
+export const DEFAULT_READY_BLOCKING_LINK_NAMES: readonly string[] = ["Blocked By"];
 
 export interface ReadyScope {
 	/** Effective project: `mapRef`'s own project path, else `project`. */
@@ -119,12 +149,19 @@ export function resolveReadyScope(params: { project?: string; mapRef?: string })
 
 /**
  * Compose the non-Project part of the ready query: the closedStates `not`
- * chain, the optional map anchor, the leaf-only and unassigned predicates, the
- * optional title prefix, then any raw caller query verbatim (last, wins
- * precedence on collision). Every injected value passes through qv() escaping.
+ * chain, the optional map anchor, the leaf-only / unassigned predicates, the
+ * blocking predicates (#72), the optional title prefix, then any raw caller
+ * query verbatim (last, wins precedence on collision). Every injected value
+ * passes through qv() escaping.
  */
 export function buildReadyQuery(params: {
 	closedStates: readonly string[];
+	/**
+	 * Link spec NAMES treated as blocking (INCOMING side). REQUIRED: the default
+	 * lives in {@link DEFAULT_READY_BLOCKING_LINK_NAMES} and is applied by the
+	 * caller, so there is exactly one place that decides "what blocks us".
+	 */
+	blockingLinkNames: readonly string[];
 	map?: { projectPath: string; number: number };
 	titlePrefix?: string;
 	query?: string;
@@ -139,8 +176,33 @@ export function buildReadyQuery(params: {
 	// Parens are grammar, not layout (trap 1); the operator name is unquoted (trap 2).
 	parts.push(`not (has any ${qv(SUB_ISSUES_LINK_NAME)})`);
 	parts.push(`"Assignees" is empty`);
+	parts.push(...blockingClauses(params.blockingLinkNames, params.closedStates));
 	if (params.titlePrefix && params.titlePrefix.length > 0)
 		parts.push(`"Title" contains ${qv(params.titlePrefix)}`);
 	if (params.query && params.query.length > 0) parts.push(params.query);
 	return parts.join(" and ");
+}
+
+/**
+ * Blocking predicates (pi-onedev#72): one `not (any "<name>" matching (…))` per
+ * configured name, ANDed — so a candidate is ready only when **no** open issue
+ * blocks it through **any** of those link specs (union of blocking specs).
+ *
+ * Each name is one link spec's INCOMING side; the inner criteria is the *open*
+ * predicate (`"State" is not "<closed>"` chain), so a blocker that already
+ * reached a terminal state stops blocking — same semantics the deleted
+ * per-candidate scan implemented, now decided server-side.
+ *
+ * Empty `closedStates` would leave the inner group empty (`matching ()` is a
+ * 406), so it degenerates to `not (has any "<name>")` — "any incoming link at
+ * all blocks", which is the honest meaning of "nothing is terminal".
+ */
+function blockingClauses(
+	blockingLinkNames: readonly string[],
+	closedStates: readonly string[]
+): string[] {
+	const open = closedStates.map((cs) => `"State" is not ${qv(cs)}`).join(" and ");
+	return blockingLinkNames.map((name) =>
+		open.length === 0 ? `not (has any ${qv(name)})` : `not (any ${qv(name)} matching (${open}))`
+	);
 }

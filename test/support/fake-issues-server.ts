@@ -21,6 +21,7 @@ import { OneDevClient } from "../../dist/client.js";
 import {
 	type EvalIssue,
 	type EvalLink,
+	LinkSpecNotFound,
 	QueryError,
 	evaluateIssueQuery,
 } from "./issue-query-eval.js";
@@ -93,7 +94,10 @@ export async function startFakeIssues(opts: FakeIssuesOptions): Promise<FakeIssu
 			try {
 				rows = query.length > 0 ? evaluateIssueQuery(query, state) : [...state.issues];
 			} catch (err) {
-				if (err instanceof QueryError) return reply(res, err.status, { error: err.message });
+				// 语法错（406）与「实例缺该 link spec 名」（live 实测 500 Link spec not found）
+				// 同形回放：状态码即真服务端状态码，实现侧不能只认其中一个。
+				if (err instanceof QueryError || err instanceof LinkSpecNotFound)
+					return reply(res, err.status, { error: err.message });
 				throw err;
 			}
 			const offset = Number(url.searchParams.get("offset") ?? "0") || 0;

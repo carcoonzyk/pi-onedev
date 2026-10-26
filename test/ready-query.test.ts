@@ -12,10 +12,11 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readStateConfig } from "../src/config.js";
-import { buildReadyQuery } from "../src/ready.js";
+import { DEFAULT_READY_BLOCKING_LINK_NAMES, buildReadyQuery } from "../src/ready.js";
 import type { RawConfig } from "../src/types.js";
 
 const raw = (json: string): RawConfig => JSON.parse(json) as RawConfig;
+const BLOCKING = ["Blocked By"];
 
 describe("readStateConfig (vNext C)", () => {
 	it('defaults to closedStates=["Closed"], reopenState="Open"', () => {
@@ -41,24 +42,42 @@ describe("readStateConfig (vNext C)", () => {
 	});
 });
 
-describe("buildReadyQuery (vNext E)", () => {
-	it("single terminal state -> one not-criterion, plus the pushed-down leaf/unassigned predicates", () => {
-		expect(buildReadyQuery({ closedStates: ["Closed"] })).toBe(
-			'"State" is not "Closed" and not (has any "Sub Issues") and "Assignees" is empty'
+describe("buildReadyQuery (vNext E / pi-onedev#72)", () => {
+	it("默认阻塞名是 Blocked By（#97 给 Blocks 补的 opposite 名）", () => {
+		expect([...DEFAULT_READY_BLOCKING_LINK_NAMES]).toEqual(["Blocked By"]);
+	});
+
+	it("single terminal state -> one not-criterion, plus the pushed-down leaf/unassigned/blocking predicates", () => {
+		expect(buildReadyQuery({ closedStates: ["Closed"], blockingLinkNames: BLOCKING })).toBe(
+			'"State" is not "Closed" and not (has any "Sub Issues") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed"))'
 		);
 	});
 
-	it("multi-terminal chain is order-stable and and-combined", () => {
-		expect(buildReadyQuery({ closedStates: ["Closed", "Discarded"] })).toBe(
-			'"State" is not "Closed" and "State" is not "Discarded" and not (has any "Sub Issues") and "Assignees" is empty'
+	it("multi-terminal chain is order-stable and and-combined (both at top level and inside the blocking predicate)", () => {
+		expect(
+			buildReadyQuery({ closedStates: ["Closed", "Discarded"], blockingLinkNames: BLOCKING })
+		).toBe(
+			'"State" is not "Closed" and "State" is not "Discarded" and not (has any "Sub Issues") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed" and "State" is not "Discarded"))'
+		);
+	});
+
+	it("multiple blocking link names = one negation each (union of blocking specs, AND of NOTs)", () => {
+		expect(
+			buildReadyQuery({ closedStates: ["Closed"], blockingLinkNames: ["Blocked By", "Depends On"] })
+		).toBe(
+			'"State" is not "Closed" and not (has any "Sub Issues") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed")) and not (any "Depends On" matching ("State" is not "Closed"))'
 		);
 	});
 
 	it("escapes titlePrefix through qv (embedded quote AND backslash survive)", () => {
 		expect(
-			buildReadyQuery({ closedStates: ["Closed"], titlePrefix: 'fix "regression" \\ done' })
+			buildReadyQuery({
+				closedStates: ["Closed"],
+				blockingLinkNames: BLOCKING,
+				titlePrefix: 'fix "regression" \\ done',
+			})
 		).toBe(
-			`"State" is not "Closed" and not (has any "Sub Issues") and "Assignees" is empty and "Title" contains "fix \\"regression\\" \\\\ done"`
+			`"State" is not "Closed" and not (has any "Sub Issues") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed")) and "Title" contains "fix \\"regression\\" \\\\ done"`
 		);
 	});
 
@@ -66,27 +85,29 @@ describe("buildReadyQuery (vNext E)", () => {
 		expect(
 			buildReadyQuery({
 				closedStates: ["Closed"],
+				blockingLinkNames: BLOCKING,
 				titlePrefix: "wf",
 				query: '"Assignee" is "me"',
 			})
 		).toBe(
-			'"State" is not "Closed" and not (has any "Sub Issues") and "Assignees" is empty and "Title" contains "wf" and "Assignee" is "me"'
+			'"State" is not "Closed" and not (has any "Sub Issues") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed")) and "Title" contains "wf" and "Assignee" is "me"'
 		);
 	});
 
-	it("empty closedStates still emits the two pushed-down predicates (no Project part here)", () => {
-		expect(buildReadyQuery({ closedStates: [], titlePrefix: "", query: "" })).toBe(
-			'not (has any "Sub Issues") and "Assignees" is empty'
-		);
+	it("empty closedStates: the blocking predicate degenerates to `has any` (no empty group)", () => {
+		expect(
+			buildReadyQuery({ closedStates: [], blockingLinkNames: BLOCKING, titlePrefix: "", query: "" })
+		).toBe('not (has any "Sub Issues") and "Assignees" is empty and not (has any "Blocked By")');
 	});
 
 	it('map anchor = two separate Project conjuncts (pi-onedev#96 / #87: "Number" is "path#N" is a 406)', () => {
 		const q = buildReadyQuery({
 			closedStates: ["Closed"],
+			blockingLinkNames: BLOCKING,
 			map: { projectPath: "demo/proj", number: 84 },
 		});
 		expect(q).toBe(
-			'"State" is not "Closed" and any "Parent Issue" matching ("Project" is "demo/proj" and "Number" is "84") and not (has any "Sub Issues") and "Assignees" is empty'
+			'"State" is not "Closed" and any "Parent Issue" matching ("Project" is "demo/proj" and "Number" is "84") and not (has any "Sub Issues") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed"))'
 		);
 		// 语法陷阱 1/2：括号是语法、算子不加引号。
 		expect(q).toContain('not (has any "Sub Issues")');
@@ -95,7 +116,9 @@ describe("buildReadyQuery (vNext E)", () => {
 	});
 
 	it("without a map the anchor clause is absent (project-wide scan preserved)", () => {
-		expect(buildReadyQuery({ closedStates: ["Closed"] })).not.toContain('"Parent Issue"');
+		expect(
+			buildReadyQuery({ closedStates: ["Closed"], blockingLinkNames: BLOCKING })
+		).not.toContain('"Parent Issue"');
 	});
 });
 
@@ -122,8 +145,7 @@ describe("readyIssues wire encoding of titlePrefix/query (vNext E)", () => {
 		});
 		const r = await readyIssues(cli, {
 			project: "demo/proj",
-			// pi-onedev#82：blockingSpecIds 已必填；[] = 显式关闭阻塞过滤（本用例只测 query 编码）。
-			blockingSpecIds: [],
+			// pi-onedev#72：阻塞轴恒开且下推；本用例只测 query 编码。
 			closedStates: ["Closed", "Discarded"],
 			titlePrefix: "wf fix",
 			query: '"Assignee" is "me"',
@@ -138,6 +160,7 @@ describe("readyIssues wire encoding of titlePrefix/query (vNext E)", () => {
 		expect(sent).toBe(
 			'"Project" is "demo/proj" and "State" is not "Closed" and "State" is not "Discarded" ' +
 				'and not (has any "Sub Issues") and "Assignees" is empty ' +
+				'and not (any "Blocked By" matching ("State" is not "Closed" and "State" is not "Discarded")) ' +
 				'and "Title" contains "wf fix" and "Assignee" is "me"'
 		);
 		// #96: 单页窗口（offset 路径）——恒 1 次请求，不走 getPaged 续页。
