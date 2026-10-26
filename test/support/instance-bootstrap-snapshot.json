@@ -1,0 +1,216 @@
+{
+	"fields": {
+		"Type": {
+			"type": "string",
+			"description": "Expects one of: New Feature, Improvement, Bug, Task, Support Request, Build Failed"
+		},
+		"Priority": {
+			"type": "string",
+			"description": "Expects one of: Minor, Normal, Major, Critical"
+		},
+		"Build": {
+			"type": "string",
+			"description": ""
+		},
+		"Assignees": {
+			"description": "Expects user login names",
+			"type": "array",
+			"items": {
+				"type": "string"
+			},
+			"uniqueItems": true
+		},
+		"Tags": {
+			"description": "Expects one or more of: wayfinder:map, wayfinder:research, wayfinder:prototype, wayfinder:grilling, wayfinder:task",
+			"type": "array",
+			"items": {
+				"type": "string"
+			},
+			"uniqueItems": true
+		}
+	},
+	"links": ["Sub Issues", "Parent Issue", "Related", "Blocks", "Blocked By"],
+	"setting": {
+		"reconciled": true,
+		"fieldSpecs": [
+			{
+				"@type": "ChoiceField",
+				"name": "Type",
+				"description": null,
+				"allowMultiple": false,
+				"allowEmpty": false,
+				"showCondition": null,
+				"nameOfEmptyValue": null,
+				"promptUponIssueOpen": true,
+				"applicableProjects": null,
+				"choiceProvider": {
+					"@type": "SpecifiedChoices",
+					"choices": [
+						{
+							"value": "New Feature",
+							"color": "#1bc5bd",
+							"applicableProjects": null
+						},
+						{
+							"value": "Improvement",
+							"color": "#1bc5bd",
+							"applicableProjects": null
+						},
+						{
+							"value": "Bug",
+							"color": "#F64E60",
+							"applicableProjects": null
+						},
+						{
+							"value": "Task",
+							"color": "#8950FC",
+							"applicableProjects": null
+						},
+						{
+							"value": "Support Request",
+							"color": "#8950FC",
+							"applicableProjects": null
+						},
+						{
+							"value": "Build Failed",
+							"color": "#F64E60",
+							"applicableProjects": null
+						}
+					]
+				},
+				"defaultValueProvider": {
+					"@type": "SpecifiedDefaultValue",
+					"defaultValues": [
+						{
+							"value": "New Feature",
+							"applicableProjects": null
+						}
+					]
+				},
+				"defaultMultiValueProvider": null
+			},
+			{
+				"@type": "ChoiceField",
+				"name": "Priority",
+				"description": null,
+				"allowMultiple": false,
+				"allowEmpty": false,
+				"showCondition": null,
+				"nameOfEmptyValue": null,
+				"promptUponIssueOpen": true,
+				"applicableProjects": null,
+				"choiceProvider": {
+					"@type": "SpecifiedChoices",
+					"choices": [
+						{
+							"value": "Minor",
+							"color": "#E4E6EF",
+							"applicableProjects": null
+						},
+						{
+							"value": "Normal",
+							"color": "#3699FF",
+							"applicableProjects": null
+						},
+						{
+							"value": "Major",
+							"color": "#FFA800",
+							"applicableProjects": null
+						},
+						{
+							"value": "Critical",
+							"color": "#F64E60",
+							"applicableProjects": null
+						}
+					]
+				},
+				"defaultValueProvider": {
+					"@type": "SpecifiedDefaultValue",
+					"defaultValues": [
+						{
+							"value": "Normal",
+							"applicableProjects": null
+						}
+					]
+				},
+				"defaultMultiValueProvider": null
+			},
+			{
+				"@type": "UserChoiceField",
+				"name": "Assignees",
+				"description": null,
+				"allowMultiple": true,
+				"allowEmpty": true,
+				"showCondition": null,
+				"nameOfEmptyValue": "Not assigned",
+				"promptUponIssueOpen": true,
+				"applicableProjects": null,
+				"choiceProvider": {
+					"@type": "AllUsers"
+				},
+				"defaultValueProvider": null,
+				"defaultMultiValueProvider": null
+			},
+			{
+				"@type": "BuildChoiceField",
+				"name": "Build",
+				"description": null,
+				"allowMultiple": false,
+				"allowEmpty": false,
+				"showCondition": {
+					"inputName": "Type",
+					"valueMatcher": {
+						"@type": "ValueIsOneOf",
+						"values": ["Build Failed"]
+					}
+				},
+				"nameOfEmptyValue": null,
+				"promptUponIssueOpen": true,
+				"applicableProjects": null
+			},
+			{
+				"@type": "ChoiceField",
+				"name": "Tags",
+				"description": null,
+				"allowMultiple": true,
+				"allowEmpty": false,
+				"showCondition": null,
+				"nameOfEmptyValue": null,
+				"promptUponIssueOpen": false,
+				"applicableProjects": null,
+				"choiceProvider": {
+					"@type": "SpecifiedChoices",
+					"choices": [
+						{
+							"value": "wayfinder:map",
+							"color": "#1f6feb",
+							"applicableProjects": null
+						},
+						{
+							"value": "wayfinder:research",
+							"color": "#8250df",
+							"applicableProjects": null
+						},
+						{
+							"value": "wayfinder:prototype",
+							"color": "#bf8700",
+							"applicableProjects": null
+						},
+						{
+							"value": "wayfinder:grilling",
+							"color": "#cf222e",
+							"applicableProjects": null
+						},
+						{
+							"value": "wayfinder:task",
+							"color": "#1a7f37",
+							"applicableProjects": null
+						}
+					]
+				},
+				"defaultValueProvider": null,
+				"defaultMultiValueProvider": null
+			}
+		]
+	}
+}
