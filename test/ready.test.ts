@@ -7,6 +7,11 @@
  * `getPaged()` 直接返回 `data.open`，于是"服务端过滤"这一整层在测试里根本不存在；
  * 下推之后那种夹具会退化成恒真。现在 query 真的被解析求值，改坏即 406。
  *
+ * pi-onedev#72: 阻塞轴也下推成谓词，且**方向由 link 名字决定**
+ * （`"Blocked By"` = 入边：别人阻塞我；`"Blocks"` = 出边：我阻塞别人）。
+ * 旧夹具用 `specId: 5` 表达"某个阻塞 spec"——那套数字 id 契约已被本票删除，
+ * 方向性判据改钉在名字上（同一个语义，单一真相源）。
+ *
  * 每条用例保留原有的语义判据（方向性 / 地图排除 / 叶子性），并额外钉住 1 请求。
  */
 import { describe, expect, it } from "vitest";
@@ -40,8 +45,6 @@ const link = (id: number, sourceId: number, targetId: number, specId: number): E
 	specId,
 });
 
-const blockedSpec = [5];
-
 async function withServer<T>(
 	world: { issues: EvalIssue[]; links: EvalLink[] },
 	fn: (cli: Client, requests: { method: string; path: string }[]) => Promise<T>
@@ -54,40 +57,32 @@ async function withServer<T>(
 	}
 }
 
-describe("findOpenBlockers directional semantics via readyIssues", () => {
+describe("blocking direction semantics via readyIssues (pi-onedev#2 → #72)", () => {
 	it("SOURCE-side open neighbor does NOT block (issue#2 regression)", async () => {
 		const world = {
 			issues: [issue(10, 1), issue(20, 2)],
-			links: [link(1, 10, 20, 5)], // 10 is the SOURCE ⇒ 10 blocks 20, never the reverse
+			links: [link(1, 10, 20, 3)], // 10 is the SOURCE ⇒ 10 blocks 20, never the reverse
 		};
 		await withServer(world, async (cli, requests) => {
-			const r = await readyIssues(cli, {
-				project: PROJECT,
-				blockingSpecIds: blockedSpec,
-				verbose: true,
-			});
+			const r = await readyIssues(cli, { project: PROJECT, verbose: true });
 			expect(r.readyCount).toBe(1);
 			expect(r.issues.map((i: ReadyIssue) => i.number)).toEqual([1]);
-			// direction check: the open neighbor must not even be fetched as a blocker
-			expect(requests.some((p) => p.path === "/~api/issues/20")).toBe(false);
+			// 方向由 `"Blocked By"`（入边）决定，故 source 侧的邻居连一眼都不必看。
+			expect(requests.filter((p) => /^\/~api\/issues\/\d+$/.test(p.path))).toEqual([]);
+			expect(requests.length).toBe(1);
 		});
 	});
 
 	it("TARGET-side open neighbor DOES block", async () => {
 		const world = {
 			issues: [issue(10, 1), issue(20, 2, { projectPath: "other" })],
-			links: [link(1, 20, 10, 5)], // incoming: 20 (另一项目) blocks 10
+			links: [link(1, 20, 10, 3)], // incoming: 20 (另一项目) blocks 10
 		};
-		await withServer(world, async (cli, requests) => {
-			const r = await readyIssues(cli, {
-				project: PROJECT,
-				blockingSpecIds: blockedSpec,
-				verbose: true,
-			});
+		await withServer(world, async (cli) => {
+			const r = await readyIssues(cli, { project: PROJECT, verbose: true });
 			expect(r.readyCount).toBe(0);
 			expect(r.issues).toEqual([]);
-			expect(r.checked).toBe(1); // 服务端过滤后只有 1 行候选
-			expect(requests.some((p) => p.path === "/~api/issues/20")).toBe(true);
+			expect(r.checked, "被阻塞的候选行在服务端就被排除，客户端连行都看不到").toBe(0);
 		});
 	});
 
@@ -95,18 +90,42 @@ describe("findOpenBlockers directional semantics via readyIssues", () => {
 		const world = {
 			issues: [issue(10, 1), issue(30, 3, { state: "Closed" }), issue(31, 4, { state: "Closed" })],
 			links: [
-				link(1, 30, 10, 5), // incoming from a CLOSED issue
-				link(2, 10, 31, 5), // outgoing to a CLOSED issue
+				link(1, 30, 10, 3), // incoming from a CLOSED issue
+				link(2, 10, 31, 3), // outgoing to a CLOSED issue
 			],
 		};
 		await withServer(world, async (cli) => {
-			const r = await readyIssues(cli, {
-				project: PROJECT,
-				blockingSpecIds: blockedSpec,
-				verbose: true,
-			});
+			const r = await readyIssues(cli, { project: PROJECT, verbose: true });
 			expect(r.readyCount).toBe(1);
 			expect(r.issues.map((i: ReadyIssue) => i.number)).toEqual([1]);
+		});
+	});
+
+	it("multi-terminal instances: a non-closedStates neighbor still blocks", async () => {
+		const world = {
+			issues: [issue(10, 1), issue(20, 2, { state: "Discarded" })],
+			links: [link(1, 20, 10, 3)],
+		};
+		await withServer(world, async (cli) => {
+			const stillNonTerminal = await readyIssues(cli, {
+				project: PROJECT,
+				closedStates: ["Closed"],
+				verbose: true,
+			});
+			// Discarded 不在 closedStates ⇒ 它自己就是开放叶子（可认领），且仍阻塞 10。
+			expect(
+				stillNonTerminal.issues.map((i: ReadyIssue) => i.number),
+				"Discarded 不在 closedStates ⇒ 它是候选、且仍算开放阻塞"
+			).toEqual([2]);
+			const terminal = await readyIssues(cli, {
+				project: PROJECT,
+				closedStates: ["Closed", "Discarded"],
+				verbose: true,
+			});
+			expect(
+				terminal.issues.map((i: ReadyIssue) => i.number),
+				"Discarded 纳入终态后即不再阻塞，10 变成可认领"
+			).toEqual([1]);
 		});
 	});
 });
@@ -145,11 +164,7 @@ describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32)", () => 
 			links: [] as EvalLink[],
 		};
 		await withServer(world, async (cli, requests) => {
-			const r = await readyIssues(cli, {
-				project: PROJECT,
-				blockingSpecIds: [], // #82：显式关闭阻塞过滤（本用例只验证地图标题排除）
-				verbose: true,
-			});
+			const r = await readyIssues(cli, { project: PROJECT, verbose: true });
 			expect(r.readyCount).toBe(2);
 			expect(r.issues.map((i: ReadyIssue) => i.number)).toEqual([2, 3]);
 			// 无 Sub Issues 的空地图只能靠标题判据挡掉，而该判据是纯本地的（0 请求）。
@@ -168,11 +183,7 @@ describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32)", () => 
 			links: [link(101, 1, 10, 1), link(102, 1, 11, 1)],
 		};
 		await withServer(world, async (cli, requests) => {
-			const r = await readyIssues(cli, {
-				project: PROJECT,
-				blockingSpecIds: [], // #82：显式关闭阻塞过滤（本用例只验证叶子性下推）
-				verbose: true,
-			});
+			const r = await readyIssues(cli, { project: PROJECT, verbose: true });
 			expect(r.readyCount).toBe(2);
 			expect(r.issues.map((i: ReadyIssue) => i.number)).toEqual([10, 11]);
 			// 叶子性已下推：父工单在**服务端**就被排除，故客户端根本没看见它。
@@ -193,29 +204,21 @@ describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32)", () => 
 				link(1, 1, 10, 1),
 				link(2, 1, 11, 1),
 				link(3, 1, 12, 1),
-				// Ticket A blocks Ticket B (spec 3 Blocks: blocker 置 source)
+				// Ticket A blocks Ticket B (spec 3 Blocks: blocker 置 source ⇒ B 的入边)
 				link(50, 10, 11, 3),
 			],
 		};
 		const srv = await startFakeIssues(world);
 		try {
 			// 1. Ticket A still Open: only Ticket A is ready
-			const r1 = await readyIssues(srv.cli, {
-				project: PROJECT,
-				blockingSpecIds: [3],
-				verbose: true,
-			});
+			const r1 = await readyIssues(srv.cli, { project: PROJECT, verbose: true });
 			expect(r1.readyCount).toBe(1);
 			expect(r1.issues.map((i: ReadyIssue) => i.number)).toEqual([10]);
 
 			// 2. When Ticket A is Closed: Ticket B becomes unblocked and enters the frontier
 			srv.setIssues([map, ticketB, ticketC, emptyMap, issue(10, 10, { state: "Closed" })]);
 			srv.reset();
-			const r2 = await readyIssues(srv.cli, {
-				project: PROJECT,
-				blockingSpecIds: [3],
-				verbose: true,
-			});
+			const r2 = await readyIssues(srv.cli, { project: PROJECT, verbose: true });
 			expect(r2.readyCount).toBe(1);
 			expect(r2.issues.map((i: ReadyIssue) => i.number)).toEqual([11]);
 		} finally {

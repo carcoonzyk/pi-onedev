@@ -92,3 +92,71 @@ export function setDiff(
 		onlyB: [...sb].filter((x) => !sa.has(x)).sort((x, y) => x - y),
 	};
 }
+
+/** 旧算法（`#82`/`#96`）里“阻塞 spec id”的默认值：本实例 `Blocks` = specId 3。 */
+const BLOCKING_SPEC_IDS = [3] as const;
+
+/**
+ * **旧算法**的本地复刻（`pi-onedev#72` 的集合等价 oracle）：逐候选扫边，
+ * “被阻塞” = 存在**入边**（本票是 target）且邻居 state 不在 closedStates。
+ *
+ * 方向性是载人的（`#2` 回归）：本票作为 **source** 的边（我阻塞别人）永不算阻塞。
+ * 它只能看到夹具世界本身（不看实现发出的 query），所以拿它跟下推结果对账
+ * 才是“两条独立真相源逐 id 相等”，而不是自己跟自己对。
+ */
+export function openIncomingBlockerIds(
+	world: { issues: readonly EvalIssue[]; links: readonly EvalLink[] },
+	issueId: number,
+	opts: { specIds?: readonly number[]; closedStates?: readonly string[] } = {}
+): number[] {
+	const specIds = opts.specIds ?? BLOCKING_SPEC_IDS;
+	const closed = new Set((opts.closedStates ?? ["Closed"]).map((s) => s.trim().toLowerCase()));
+	const neighbors = new Set<number>();
+	for (const l of world.links) {
+		if (!specIds.includes(l.specId)) continue;
+		if (l.targetId !== issueId) continue; // 只认入边
+		if (l.sourceId !== issueId) neighbors.add(l.sourceId);
+	}
+	return [...neighbors]
+		.filter((id) => {
+			const other = world.issues.find((i) => i.id === id);
+			// 旧算法：邻居读不到 ⇒ 当作不阻塞。
+			return other !== undefined && !closed.has(other.state.trim().toLowerCase());
+		})
+		.sort((a, b) => a - b);
+}
+
+/**
+ * **旧算法的完整前沿**（`#96`/`#82` 形态）：服务端候选筛选（非终态 / 未指派 / 叶子 /
+ * 图归属）+ 逐候选入边扫边。`pi-onedev#72` 把最后那一步下推成 DSL 谓词，本函数就是
+ * “下推前的答案”——拿它跟下推结果**逐 id 相等**，才是两条独立真相源对账。
+ *
+ * 地图标题规则与 `src/map-guard.ts` 同形，但在这里**重写一份**（oracle 不得直接调用被测
+ * 实现，否则那一条判据就变成自己跟自己对）。
+ */
+export function localFrontierIds(
+	world: { issues: readonly EvalIssue[]; links: readonly EvalLink[] },
+	opts: {
+		projectPath?: string;
+		/** 只算该地图的 Sub Issues 子单（省略 = 项目级扫描）。 */
+		mapId?: number;
+		closedStates?: readonly string[];
+	} = {}
+): number[] {
+	const closed = new Set((opts.closedStates ?? ["Closed"]).map((s) => s.trim().toLowerCase()));
+	const children = opts.mapId === undefined ? null : childIdsLocal(world.links, opts.mapId);
+	const mapTitle = /(?:^|\[|\b)wayfinder:\s*map(?:\b|\]|\s|$)/i;
+	return sortedIds(
+		world.issues
+			.filter((i) => opts.projectPath === undefined || i.projectPath === opts.projectPath)
+			.filter((i) => !closed.has(i.state.trim().toLowerCase()))
+			.filter((i) => (i.assignees ?? []).length === 0)
+			.filter((i) => !mapTitle.test(i.title))
+			.filter((i) => children === null || children.includes(i.id))
+			.filter((i) => !world.links.some((l) => l.specId === 1 && l.sourceId === i.id))
+			.filter(
+				(i) => openIncomingBlockerIds(world, i.id, { closedStates: [...closed] }).length === 0
+			)
+			.map((i) => i.id)
+	);
+}

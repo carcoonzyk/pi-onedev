@@ -4,7 +4,7 @@
 >
 > - **Canonical: OneDev** via `pi-onedev` extension (`onedev_*` tools). Server: `https://www.onedev.test`. All new wayfinder maps/tickets live here. `infra` is the canonical project (`"Project" is "infra"`).
 > - **Archived: Gitea** — `gitea.test` / `gh` CLI / `pi-gitea-rust` is read-only after migration (see `infra#9` Gitea 转入活跃归档). Do not create new maps there. Gitea reference kept below for historical lookup only.
-> - **Agent entrypoint:** `docs/agents/issue-tracker.md` in any repo (this file). `blockingSpecIds`, project path, and operation examples below are authoritative for OneDev. Gitea operations are documented in the archived section at the end.
+> - **Agent entrypoint:** `docs/agents/issue-tracker.md` in any repo (this file). `blockingLinkNames`（阻塞 link 名 `Blocked By`）、project path, and operation examples below are authoritative for OneDev. Gitea operations are documented in the archived section at the end.
 
 OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `https://www.onedev.test`.
 
@@ -16,7 +16,7 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 | ---- | ---- | ---- | ------ |
 | `onedev_issue` | 1 | 工单生命周期 + 子母工单一等公民 | `get` `create` `update` `close` `reopen` `list` `template` |
 | `onedev_comment` | 1 | 评论留痕（ADR / 反证 / 门禁证据） | `add` `list` |
-| `onedev_ready` | 1 | wayfinder 就绪前沿 | —（参数化查询：`project` / `blockingSpecIds` / `titlePrefix` / `query` / `closedStates` / `limit`） |
+| `onedev_ready` | 1 | wayfinder 就绪前沿 | —（参数化查询：`project` / `blockingLinkNames` / `titlePrefix` / `query` / `closedStates` / `limit`） |
 | `onedev_act` | 2 | 运维聚合 | `claim` `link` `pulls` `builds` `iterations` `projects` `search` `context` `attachment` `audit` `worklog` `schema` |
 
 ## Hard facts — 踩过就会再踩
@@ -26,7 +26,7 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 - **Sub Issues(spec 1) 是 1:N**：一张子票**只能有一个父**。迁移父子关系必须**先断旧边、再挂新边**（先挂会 400；`src/errors.ts` 会把服务端原话翻成「该工单已有一个父节点」）。断边先用 `onedev_act({action:"link", linkAction:"list", ref})` 取 `linkId`，再 `linkAction:"remove"`。
 - **`not` 必须带括号**：`not (has any "Sub Issues")` ✅ ／ `not has any "Sub Issues"` ❌ 406。括号是语法，不是风格。
 - **`has any` 不加引号**：`has any "Sub Issues"` ✅ ／ `"has any" "Sub Issues"` ❌ 406。引号只包 **link 名字**这个操作数，不包算子。
-- **无 link spec 枚举端点**（`/~api/link-specs` → 404）：DSL 只吃 link 的**名字**，工具只吃数字 `id`，两者不可互推 ⇒ `blockingSpecIds`（id）与 link 名字必须**同时**记在本文件里，改名即断。
+- **无 link spec 枚举端点**（`/~api/link-specs` → 404）：DSL 只吃 link 的**名字**，数字 spec `id` 只用于**写边**（`specId: 3`）。`pi-onedev#72` 起 ready 的阻塞轴也只吃名字（`blockingLinkNames`，默认 `Blocked By`）——id 与名字的对应关系仍必须记在本文件里（写边用 id、查询用名字；改任一端都即断）。
 - **issue 没有 label 实体**：OneDev 无 `IssueLabel`（`LabelSpec` 只服务 Project / Build / Pack / PullRequest；#23 / #28 裁定）⇒ **不能**给工单打 `wayfinder:map` 之类的标签。打标走工单的**多值 `ChoiceField`**（值是 Hex 色值），且字段需先在实例级 provision（#85 / #89）。wayfinder 的类型语义因此承载在**标题前缀**上（见 Wayfinding operations），`onedev_ready` 也是按**标题**排除地图根单。
 - **`descriptionMode:"append"` 已可达（#92 已落地）**：`onedev_issue({action:"update"})` 现支持 `descriptionMode:"replace"`(默认) | `"append"`；`append` 是**读改写**（先 GET 当前正文再追加，非原子，并发编辑可能丢失），不是整段替换。前置校验在**任何 REST 调用之前**触发（正文逐字不变）：`append` 不带 `description` ⇒ VALIDATION；`description` 与 `descriptionEdits` 同传 ⇒ VALIDATION（互斥）。
 
@@ -37,9 +37,9 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 - **工单模板是插件侧内置的（#81）**：服务端确有 `IssueTemplate` 模型，但本实例 `~api` 面**没有读模板的端点**。`onedev_issue({action:"template"})` 零 HTTP 渲染内置骨架：`map`（wayfinder 五段式：`## Destination` / `## Notes` / `## Decisions so far` / `## Not yet specified` / `## Out of scope`）、`research`（`## Question` / `## Findings`）、`task`（`## Question` / `## Work` / `## Done when`）。不带 `templateKind` ⇒ 返回模板目录（自省）。`create` 不传 `description` 而传 `templateKind` ⇒ 正文**自动回填**；`description` 与 `templateKind` 同传 ⇒ VALIDATION 且零工单。
 
 <!-- wayfinder:blocks-spec -->
-> Mapping: parent → spec 1 (Sub Issues / Parent Issue), blocks → spec 3 (Blocks N:N; whichever allocated).
-blockingSpecIds: [3]
-Wayfinder Blocks spec: N:N link spec named "Blocks" (multiple:true). Use for blocking edges; "Related" (spec 2) is for non-blocking associations.
+> Mapping: parent → spec 1 (Sub Issues / Parent Issue), blocks → spec 3 (Blocks N:N; `Blocked By` as asymmetric opposite name).
+blockingLinkName: "Blocked By"
+Wayfinder Blocks spec: N:N link spec named "Blocks" (multiple:true), provisioned with the **asymmetric opposite name** "Blocked By" (pi-onedev#97). Use for blocking edges; "Related" (spec 2) is for non-blocking associations. `onedev_ready` filters on the link **NAME** "Blocked By"（入边那一侧），never on the numeric id.
 <!-- wayfinder:blocks-spec -->
 
 ## Conventions — foolproof
@@ -125,13 +125,13 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
 
 ### `onedev_ready` — 就绪前沿
 
-`onedev_ready({project:"infra", blockingSpecIds:[3]})` — 非终态（`closedStates`）+ 未指派 + 无开放**入边**阻塞（方向性 incoming-only：target 侧且 source 仍开放才阻断；自己作为 source 阻塞别人不影响自身就绪）；按标题排除 `wayfinder:map` 根单、按 spec 1 子边排除有子单的父单，仅返可认领叶子。可选 `titlePrefix`（`"Title" contains`）、原始 `query` 透传（and 追加在末位）、逐次 `closedStates` 覆盖。
+`onedev_ready({project:"infra"})` — 非终态（`closedStates`）+ 未指派 + 无开放**入边**阻塞（方向性 incoming-only：target 侧且 source 仍开放才阻断；自己作为 source 阻塞别人不影响自身就绪）；按标题排除 `wayfinder:map` 根单、按 spec 1 子边排除有子单的父单，仅返可认领叶子。可选 `titlePrefix`（`"Title" contains`）、原始 `query` 透传（and 追加在末位）、逐次 `closedStates` 覆盖。阻塞轴默认按 link 名 `Blocked By`（`#97` 给 Blocks 补的 opposite 名）——不需要传任何参数，也**不能**关闭。
 
-**`mapRef` — 图归属锚点（#96）**：`onedev_ready({mapRef:"infra#84", blockingSpecIds:[3]})` 把前沿锚定到某张地图，只返该地图的 Sub Issues 子单。`mapRef` 走**既有 ref 文法**（`#84` / `infra#84` / `84`）——带项目前缀时 `project` 可省（项目取该前缀），裸 `#84`/`84` 仍需配 `project`；两者都给且**不一致 ⇒ fail-fast 不发请求**。省略 `mapRef` 即纯项目扫描。
+**`mapRef` — 图归属锚点（#96）**：`onedev_ready({mapRef:"infra#84"})` 把前沿锚定到某张地图，只返该地图的 Sub Issues 子单。`mapRef` 走**既有 ref 文法**（`#84` / `infra#84` / `84`）——带项目前缀时 `project` 可省（项目取该前缀），裸 `#84`/`84` 仍需配 `project`；两者都给且**不一致 ⇒ fail-fast 不发请求**。省略 `mapRef` 即纯项目扫描。
 
-**单 query 下推（#96）**：未指派（`"Assignees" is empty`）、叶子性（`not (has any "Sub Issues")`）与图归属（`any "Parent Issue" matching (…)`）已全部下推为**一条 list query**（改造前 2N 次跟单）。per-candidate 的 `GET /issues/{id}/fields` 与 `GET /issues/{id}/links` 两趟跟单已移除；`/links` 仅保留给**阻塞过滤**（方向性不可查询化）。
+**全部下推为单条 query（#96 → #72）**：未指派（`"Assignees" is empty`）、叶子性（`not (has any "Sub Issues")`）、图归属（`any "Parent Issue" matching (…)`）与阻塞（`not (any "Blocked By" matching ("State" is not "Closed"))`）**全部下推为一条 list query**（改造前 2N 次跟单，`#96` 后 1+K+M，`#72` 后**恒 1 次**）。per-candidate 的 `GET /issues/{id}/fields`、`GET /issues/{id}/links` 与 `GET /issues/{id}` 三趟跟单已全部删除。
 
-**缺省即 fail-closed（#82，作废旧的「未给 ⇒ 恒 1 次 HTTP」表述）**：未给 `blockingSpecIds` 时**零请求**，直接返回 `VALIDATION` 结构化错误——拒绝把「未过滤候选」当 frontier 返回。显式 `[]` 才关闭阻塞过滤：此时 list query 1 次、返回体带 `blockingFilterApplied:false`，且该 `readyCount` 是未过滤候选数、**不是** frontier。
+**阻塞过滤恒开且由服务端执行（#72，作废 #82 的「必填 + 显式 [] 关闭」契约）**：`blockingLinkNames?: string[]` 默认 `["Blocked By"]`，参数**可省**——省略即默认过滤，因为「忘传」这个动作在下推后物理上不存在（谓词恒在 query 里）；反之 `[]` 是 `VALIDATION` 错误（“关闭过滤”状态已不存在），返回体里也没有 `blockingFilterApplied` 这种恒真字段。实例若**没配**该 link spec，DSL 会拒绝（语法错 406；未知 spec 名 live 实测 `HTTP 500 Link spec not found: <name>`），工具报**结构化错误**点名叫缺哪个名字并指路 `~administration/settings/issue-links`，**绝不退回未过滤集合**。方向反例：把名字写成 `Blocks`（出边）会把“我阻塞别人”的票误踢出前沿——这是合法语法、语义错，守卫专门点名。
 
 ### `onedev_act` — 运维聚合
 
@@ -159,19 +159,19 @@ Used by `/wayfinder`. The **map** is an issue whose title carries `[wayfinder:ma
 
 - **Map**: `onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map: <destination>"})`
 - **Child ticket**: `onedev_issue({action:"create", project:"infra", title:"[wayfinder:task] <question>", parentRef:mapRef})` — `parentRef` 直接建 spec 1 边；迁移一张**已有**子票时必须先断旧边再挂新边（spec 1 是 1:N，先挂会 400）
-- **Blocking**: `onedev_act({action:"link", linkAction:"add", source:blockerRef, target:blockedRef, specId:3})` — wayfinder Blocks N:N（方向性 **incoming-only**：blocker 恒置 `source`，blocked 恒置 `target`）。只有入边且 source 仍开放才阻断；`onedev_ready` 用 `blockingSpecIds:[3]` 过滤
-- **Frontier query**: `onedev_ready({mapRef:"infra#84", blockingSpecIds:[3]})` — 该地图下无阻塞、未指派、无子单的开放子工单（叶子）。`mapRef` 走既有 ref 文法，`project` 可省；不给 `mapRef` 即整项目扫描
+- **Blocking**: `onedev_act({action:"link", linkAction:"add", source:blockerRef, target:blockedRef, specId:3})` — wayfinder Blocks N:N（方向性 **incoming-only**：blocker 恒置 `source`，blocked 恒置 `target`）。只有入边且 source 仍开放才阻断；`onedev_ready` **默认**按 link 名 `Blocked By` 过滤（恒开，无需传参）
+- **Frontier query**: `onedev_ready({mapRef:"infra#84"})` — 该地图下无阻塞、未指派、无子单的开放子工单（叶子）。`mapRef` 走既有 ref 文法，`project` 可省；不给 `mapRef` 即整项目扫描
 - **Claim**: `onedev_act({action:"claim", ref:"infra#N"})` — 开工**前**认领，别双开
 - **Resolve**: `onedev_comment({action:"add", ref:"infra#N", content:"<resolution>"})` → `onedev_issue({action:"close", refs:["infra#N"]})` → 把 pointer 追加进地图的 Decisions-so-far
 - **Read a whole map**: `onedev_issue({action:"get", ref, include:["description","fields"]})`（要全字段族再上 `include:["all"]`）+ `onedev_comment({action:"list", ref, limit:100})`
 
 ## Setup / verification
 
-Provision Blocks spec (idempotent): `node scripts/setup-blocks.mjs` — POSTs `/issue-link-specs {name:"Blocks", multiple:true}` and falls back to DB (`o_linkspec`) on 404; writes `blockingSpecIds` back to this file. Verify: `onedev_act({action:"link", linkAction:"list", ref:"infra#84"})` 里应出现 `specId: 3` 的边——**无 link spec 枚举端点**，只能用真实边自验；不要手拼 REST。
+Provision Blocks spec (idempotent): `node scripts/setup-blocks.mjs` — POSTs `/issue-link-specs {name:"Blocks", multiple:true}` and falls back to DB (`o_linkspec`) on 404; writes the spec-id mapping note back to this file (it does **not** write a readiness config key any more — since `pi-onedev#72` the filter is a link **name**). Verify: `onedev_act({action:"link", linkAction:"list", ref:"infra#84"})` 里应出现 `specId: 3` 的边——**无 link spec 枚举端点**，只能用真实边自验；不要手拼 REST。
 
 ## Handling multiple specs
 
-Stock OneDev ships `spec 1 = Sub Issues` (parent→child) and `spec 2 = Related` (symmetric). Wayfinder adds `spec 3 = Blocks` (or whichever `id` the DB allocates; script records the real id). Never hard-code `3` — read `blockingSpecIds` from this file.
+Stock OneDev ships `spec 1 = Sub Issues` (parent→child) and `spec 2 = Related` (symmetric). Wayfinder adds `spec 3 = Blocks` (or whichever `id` the DB allocates; script records the real id in the marker block above). Never hard-code `3` when **writing** edges. Readiness filtering is by link **name** (`Blocked By`), so a re-allocated id never changes the frontier query.
 
 ---
 
