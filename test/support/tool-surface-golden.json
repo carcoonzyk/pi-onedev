@@ -396,7 +396,7 @@
 		{
 			"name": "onedev_act",
 			"label": "OneDev Act",
-			"description": "onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: claim | link | pulls | builds | iterations | projects | search | context | attachment | audit | worklog | schema。特性：① attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；② audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；③ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；④ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）。",
+			"description": "onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: claim | link | pulls | builds | iterations | projects | search | context | attachment | audit | worklog | schema。特性：① attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；② audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；③ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；④ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）；⑤ link 语义化依赖（list 用 view: blocked_by|blocking|all，每条边带 direction/peerRef/peerState/open；add/remove 用 relation 换算 source=blocker/target=blocked，旧 specId 形态保留；source===target 自环拒绝）。",
 			"promptSnippet": "OneDev secondary action aggregator (claim/link/pulls/builds/iterations/projects/search/context/attachment/audit/worklog/schema)",
 			"parameters": {
 				"type": "object",
@@ -515,12 +515,42 @@
 					},
 					"specId": {
 						"type": "number",
-						"description": "link add: specId (1=Sub, 2=Related, 3=Blocks)",
+						"description": "link add: 旧形态 specId (1=Sub, 2=Related, 3=Blocks)。语义化优先，见 relation",
 						"default": 1
 					},
 					"linkId": {
 						"type": "number",
 						"description": "link remove: 关系链接 ID"
+					},
+					"relation": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "blocked_by"
+							},
+							{
+								"type": "string",
+								"const": "blocking"
+							}
+						],
+						"description": "link add/remove: 语义化依赖关系，调用方不再面对 specId。subject=source、peer=target；\"blocked_by\"=我被 target 阻塞（换算成 source=target/target=source），\"blocking\"=我阻塞 target。内部恒用 Blocks(specId 3)"
+					},
+					"view": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "blocked_by"
+							},
+							{
+								"type": "string",
+								"const": "blocking"
+							},
+							{
+								"type": "string",
+								"const": "all"
+							}
+						],
+						"description": "link list: 依赖视角（默认 all）。blocked_by=别人阻塞我（入边），blocking=我阻塞别人（出边）；每条边带 direction/peerRef/peerState/open。方向由 sourceId 本地判定，不靠 specId"
 					},
 					"pullId": {
 						"type": "number",
@@ -675,7 +705,7 @@
 				}
 			},
 			"executeArity": 2,
-			"executeDigest": "1ab01dd6ab2fc8f13241ec74d413c90ba9c27ea3001ce292f87387dc6e676cc5"
+			"executeDigest": "0e50c0e76d6234126ee683ad58520ef8ca0a513c37977526abf690fb38802dca"
 		}
 	]
 }
