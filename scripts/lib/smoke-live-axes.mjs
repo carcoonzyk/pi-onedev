@@ -4,7 +4,8 @@
  * 纪律：
  *   - 每条轴独立收集（`axis()` 把异常落成该轴 FAIL），一条轴炸掉不影响其余轴；
  *   - 期望值全部**从数据推导**或取**代码常量**，没有一条外盘硬编码（`#44` 的教训）；
- *   - 写操作只有「建探针票 + 立即删除」，`try/finally` 保证失败也清理。
+ *   - 写操作只有「建探针票 + 立即删除」，`try/finally` 保证失败也清理，且**只删自己建的 id**
+ *     （按标题前缀删除的事故见文件末尾 `probeAxes()` 上方的事故记录）。
  */
 
 import {
@@ -16,8 +17,8 @@ import {
 	probeResidue,
 } from "./smoke-live-support.mjs";
 
-/** 轴集合（顺序即报告顺序；每条都对应票面/地图判据）。 */
-export async function runAxes(ctx) {
+/** 能力轴（9 条，只读；顺序即报告顺序）。探测票轴见下方 `probeAxes()`。 */
+async function capabilityAxes(ctx) {
 	const { dist, cli, report, project, map, stateConfig, counter } = ctx;
 	const qv = dist.qv;
 	const closedStates = stateConfig.closedStates;
@@ -211,85 +212,180 @@ export async function runAxes(ctx) {
 			);
 		}
 	);
+}
 
-	// P0 前置残留：上一轮崩在 finally 之前留下的探针票必须**先被看见**，而不是被当成本轮的。
-	const pre = await probeResidue(dist, cli, project, qv);
-	const preOk = report.record(
-		"probe: 开工前 PROBE- 零残留",
-		pre.returned === 0 && pre.truncated === false,
-		{
-			returned: pre.returned,
-			numbers: pre.issues.map((i) => i.number),
-		}
-	);
-	if (!preOk) {
-		for (const name of [
-			"probe: 建票回读（title 逐字往返）",
-			"ready: titlePrefix 恒 1 次请求且恰好命中探针",
-			"probe: 删除生效（回读 404）",
-			"probe: 收尾 PROBE- 零残留",
-		])
-			report.record(name, false, "前置残留未清理，拒绝再建探针（先手工处置上方点名的票）");
-		return;
-	}
+// ---------------------------------------------------------------------------
+// 探针票（本脚本**唯一**的写面）：一律 **id 追踪**，禁止任何按标题前缀的删除
+// ---------------------------------------------------------------------------
+//
+// 🔴 事故（2026-10-26，本脚本首版，已修复）：首版把 `"Title" contains "PROBE-"` 的项目级
+// 扫描结果直接拿来删，于是在 13:50 删掉了一个**并行验收会话**的探针票
+// `pi-onedev#117 / "PROBE-W84 dual tags (auto-deleted)"`（对方 13:48 建、13:49 close、
+// 13:50 整体消失；对方工具面没有 delete 能力，唯一可能就是我）。两重伤害：
+//   ① **广播删除**：任何标题带 `PROBE-` 的票——别人的验收票、人类手建的探针——都会被扫掉；
+//   ② **影子绑定**：对方的「零残留」断言之所以最终绿，是因为**我替它删了**——它若没察觉，
+//      就会把「自己没做完的清理」记成 PASS，一次假绿就此诞生。
+// 故此后只有 `ctx.created` 里的 id 可删；前缀检索只允许用于**报告**（`SMOKE NOTE`），
+// 且残留轴只统计**本轮 token**（别人的残留不该让我们红，更不该被我们碰）。
 
-	// P1/P2 探针生命周期：**唯一**的写操作，`try/finally` 保证失败也清理。
-	let probe = null;
+/**
+ * 建一张探针票并把 id 登记进 `ctx.created`（`ctx.created` 是**唯一**的删除白名单）。
+ */
+async function createProbe(ctx, title) {
+	const created = await ctx.dist.createIssue(ctx.cli, { projectId: ctx.projectId, title });
+	ctx.created.add(created.id);
+	return { id: created.id, number: created.number, title, deleted: false };
+}
+
+/** 删一张**自己建的**探针票：只按 id，回读 404 才认为删掉（幂等，可重复调用）。 */
+async function removeProbe(ctx, probe) {
+	if (probe === null || probe.deleted) return { ok: true, detail: "已删除（幂等跳过）" };
+	await ctx.cli.del(`/issues/${probe.id}`);
+	probe.deleted = true;
+	let gone = false;
 	try {
-		const title = `${PROBE_PREFIX}smoke-live-${Date.now().toString(36)}-${process.pid}`;
-		const created = await dist.createIssue(cli, { projectId: ctx.projectId, title });
-		probe = { id: created.id, number: created.number, title };
-		await axis(report, "probe: 建票回读（title 逐字往返）", async (record) => {
-			const wire = await cli.get(`/issues/${probe.id}`);
-			record(wire.title === title && Number.isInteger(wire.number) && wire.number > 0, {
-				id: probe.id,
+		await ctx.cli.get(`/issues/${probe.id}`);
+	} catch (err) {
+		gone = err?.status === 404 || /404/.test(errorText(err));
+	}
+	return { ok: gone, detail: gone ? { id: probe.id } : { id: probe.id, 问题: "删除后仍可读到" } };
+}
+
+/**
+ * 探针轴块：`foreign`（**模拟并行会话**的票，整轮都在场）+ `own`（本轮探针）。
+ * 顺序刻意如此：先删 `own`、再断言 `foreign` **仍在**（负控：无广播删除），最后删 `foreign`。
+ */
+async function probeAxes(ctx) {
+	const { dist, cli, report, project, stateConfig, counter, runToken } = ctx;
+	const closedStates = stateConfig.closedStates;
+	const counted = async (fn) => {
+		counter.calls = 0;
+		const out = await fn();
+		return { out, calls: counter.calls };
+	};
+	let foreign = null;
+	let own = null;
+	try {
+		// 本轮 token 只出现在 own 标题里；foreign 用独立 rand 后缀，两者互不匹配。
+		foreign = await createProbe(
+			ctx,
+			`PROBE-FOREIGN-guard-${process.pid.toString(36)}${Date.now().toString(36).slice(-4)}`
+		);
+		await axis(report, "foreign: 建票回读（模拟并行会话的票，全程在场）", async (record) => {
+			const wire = await cli.get(`/issues/${foreign.id}`);
+			foreign.state0 = wire.state;
+			record(wire.title === foreign.title && Number.isInteger(wire.number) && wire.number > 0, {
+				id: foreign.id,
+				number: wire.number,
+				title: wire.title,
+				state: wire.state,
+			});
+		});
+		own = await createProbe(ctx, `PROBE-${runToken}-main`);
+		await axis(report, "probe: 建票回读（title 逐字往返，含本轮 token）", async (record) => {
+			const wire = await cli.get(`/issues/${own.id}`);
+			record(wire.title === own.title && Number.isInteger(wire.number) && wire.number > 0, {
+				id: own.id,
 				number: wire.number,
 				title: wire.title,
 			});
 		});
-		await axis(report, "ready: titlePrefix 恒 1 次请求且恰好命中探针", async (record) => {
-			const { out, calls } = await counted(() =>
-				dist.readyIssues(cli, { project, titlePrefix: PROBE_PREFIX, limit: 50, closedStates })
-			);
-			record(
-				calls === 1 &&
-					out.readyCount === 1 &&
-					out.issues[0]?.urlHint === `${project}#${probe.number}`,
-				{
-					httpCalls: calls,
-					readyCount: out.readyCount,
-					hit: out.issues.map((i) => i.urlHint),
-					expected: `${project}#${probe.number}`,
-				}
-			);
+		await axis(
+			report,
+			"ready: titlePrefix(本轮 token) 恒 1 次请求且只命中本轮探针",
+			async (record) => {
+				const { out, calls } = await counted(() =>
+					dist.readyIssues(cli, {
+						project,
+						titlePrefix: `PROBE-${runToken}-`,
+						limit: 50,
+						closedStates,
+					})
+				);
+				record(
+					calls === 1 &&
+						out.readyCount === 1 &&
+						out.issues[0]?.urlHint === `${project}#${own.number}`,
+					{
+						httpCalls: calls,
+						readyCount: out.readyCount,
+						hit: out.issues.map((i) => i.urlHint),
+						expected: `${project}#${own.number}`,
+						note: "foreign 探针同时在场：token 前缀不得把它算进来",
+					}
+				);
+			}
+		);
+		// 能力轴在**两张探针都在场**时跑：证明它们不因外来票而假红。
+		await capabilityAxes(ctx);
+		await axis(report, "probe: 本轮探针删除生效（回读 404）", async (record) => {
+			const r = await removeProbe(ctx, own);
+			record(r.ok, r.detail);
+		});
+		await axis(report, "foreign: 整轮运行后外来探针仍在（无广播删除）", async (record) => {
+			const wire = await cli.get(`/issues/${foreign.id}`);
+			record(wire.title === foreign.title && wire.state === foreign.state0, {
+				id: foreign.id,
+				number: wire.number,
+				title: wire.title,
+				state: wire.state,
+			});
+		});
+		await axis(report, "foreign: 外来探针删除生效（按 id，回读 404）", async (record) => {
+			const r = await removeProbe(ctx, foreign);
+			record(r.ok, r.detail);
 		});
 	} catch (err) {
-		report.record("probe: 建票回读（title 逐字往返）", false, `异常：${errorText(err)}`);
+		report.record("probe: 生命周期", false, `异常：${errorText(err)}`);
 	} finally {
-		if (probe !== null) {
-			let deleted = false;
-			let detail = "";
+		// fail-closed 兜底：断言炸了也必须清掉**自己建的**这两张票（仍然只按 id）。
+		for (const probe of [own, foreign]) {
+			if (probe === null || probe.deleted) continue;
 			try {
-				await cli.del(`/issues/${probe.id}`);
-				try {
-					await cli.get(`/issues/${probe.id}`);
-					detail = `删除后仍可读到 id=${probe.id}`;
-				} catch (err) {
-					deleted = err?.status === 404 || /404/.test(errorText(err));
-					if (!deleted) detail = `删除后回读异常：${errorText(err)}`;
-				}
+				const r = await removeProbe(ctx, probe);
+				if (!r.ok) report.record(`probe: finally 兜底清理（id=${probe.id}）`, false, r.detail);
 			} catch (err) {
-				detail = `DELETE 失败：${errorText(err)}`;
+				report.record(`probe: finally 兜底清理（id=${probe.id}）`, false, errorText(err));
 			}
-			report.record("probe: 删除生效（回读 404）", deleted, detail || { id: probe.id });
 		}
 	}
+}
 
-	// P3 收尾零残留：探针必须**一条不剩**（这是「可重放」的最低条件）。
-	const post = await probeResidue(dist, cli, project, qv);
-	report.record("probe: 收尾 PROBE- 零残留", post.returned === 0 && post.truncated === false, {
-		returned: post.returned,
-		numbers: post.issues.map((i) => i.number),
-		nextOffset: post.nextOffset,
+/**
+ * 全程入口：探针块 → 收尾三轴。
+ *   - 残留轴**只统计本轮 token**（别人的 `PROBE-` 票不参与判红）；
+ *   - 结构性不变量：删除集 ⊆ 创建集（把「按前缀删」这件事从结构上禁掉）；
+ *   - 项目级 `PROBE-` 清单**只报告**（`SMOKE NOTE`），不判红、不触发删除。
+ */
+export async function runAxes(ctx) {
+	const { dist, cli, report, project, runToken } = ctx;
+	const qv = dist.qv;
+
+	await probeAxes(ctx);
+
+	const own = await probeResidue(dist, cli, project, runToken, qv);
+	report.record("probe: 收尾本轮 token 零残留", own.returned === 0 && own.truncated === false, {
+		token: runToken,
+		returned: own.returned,
+		numbers: own.issues.map((i) => i.number),
+		nextOffset: own.nextOffset,
 	});
+
+	const orphan = [...ctx.deleted].filter((id) => !ctx.created.has(id));
+	report.record(
+		"probe: 删除集 ⊆ 创建集（结构上禁止按前缀删）",
+		ctx.created.size > 0 && orphan.length === 0,
+		{
+			created: [...ctx.created],
+			deleted: [...ctx.deleted],
+			orphan,
+		}
+	);
+
+	// 仅报告：项目里属于**别人**的 PROBE- 票。不是我们的失败，也绝不由我们处置。
+	const all = await probeResidue(dist, cli, project, PROBE_PREFIX, qv);
+	if (all.returned > 0)
+		console.log(
+			`SMOKE NOTE 项目内仍有 ${all.returned} 张 PROBE- 票（非本轮 token，**未触碰**）：${JSON.stringify(all.issues.map((i) => i.number))}`
+		);
 }

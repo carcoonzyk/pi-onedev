@@ -17,8 +17,10 @@
  *    用旧 build 验新代码是最隐蔽的假绿。
  * ③ **禁止接进 `gate.sh`**（`#111` 轴④同理）：它要真服务端 + vault，CI 里必然 flaky，
  *    且凭据面不该出现在自动门禁腿里。故本脚本**不进任何门禁腿**，只在人工/评审时手跑。
- * ④ **写操作只有「建探针票 + 立即删除」**，且 `try/finally` 保证失败也清理；结束时断言
- *    `PROBE-` 零残留。
+ * ④ **写操作只有「建探针票 + 立即删除」**，且 `try/finally` 保证失败也清理；删除**只认自己建的 id**
+ *    （`ctx.created` 白名单 + `deleted ⊆ created` 不得式）。探针标题带本轮 **run token**
+ *    （`PROBE-<token>-<purpose>`），残留轴也只统计这个 token —— 别人的 `PROBE-` 票既不让我们
+ *    红，也绝不被我们碰（按前缀广播删除的事故见 `scripts/lib/smoke-live-axes.mjs` 末尾记录）。
  * ⑤ **不硬编码外盘数据**（`#44` 的教训）：没有「评论 id == 5973」「descLen == 11547」
  *    这类值。一切期望值要么从**已取回的数据集**推导（首条 id == 全量列表最大 id；
  *    子票数 == 同票 `sub_issues_summary.total`），要么是**代码常量**
@@ -55,7 +57,13 @@ import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { preflight } from "./gen-tool-surface-golden.mjs";
 import { runAxes } from "./lib/smoke-live-axes.mjs";
-import { PROBE_PREFIX, createReport, errorText, pickMap } from "./lib/smoke-live-support.mjs";
+import {
+	PROBE_PREFIX,
+	createReport,
+	errorText,
+	makeRunToken,
+	pickMap,
+} from "./lib/smoke-live-support.mjs";
 
 export { PROBE_PREFIX };
 
@@ -179,6 +187,10 @@ async function main(argv) {
 
 	const dist = await loadDist();
 
+	// 本轮 run token（进程内唯一）：探针标题 = `PROBE-<token>-<purpose>`。
+	// 打印出来是为了**可复现**：看到残留票号就能反推是哪一轮留下的。
+	const runToken = makeRunToken();
+
 	// ② 凭据 / 连通性 / 项目：全是零断言的拒绝面（绝不打印 secret）。
 	let account;
 	try {
@@ -208,7 +220,7 @@ async function main(argv) {
 		);
 	}
 	console.log(
-		`SMOKE: target server=${account.server} account=${account.name} project=${project.path}`
+		`SMOKE: target server=${account.server} account=${account.name} project=${project.path} run-id=${runToken}`
 	);
 
 	const stateConfig = dist.readStateConfig(dist.loadConfig().config);
@@ -227,6 +239,18 @@ async function main(argv) {
 		return originalGet(...args);
 	};
 
+	// 写面审计：`created` 是删除的**唯一**白名单，`deleted` 是本进程实际删过的 id 集。
+	// 两者在 `runAxes` 末尾断言不得式 `deleted ⊆ created` —— 把「按标题前缀删」
+	// 从结构上禁掉（而不是靠“写代码时小心一点”）。
+	const created = new Set();
+	const deleted = new Set();
+	const originalDel = cli.del.bind(cli);
+	cli.del = (path, ...rest) => {
+		const m = /^\/issues\/(\d+)$/.exec(String(path));
+		if (m) deleted.add(Number(m[1]));
+		return originalDel(path, ...rest);
+	};
+
 	const report = createReport();
 	const ctx = {
 		dist,
@@ -237,6 +261,9 @@ async function main(argv) {
 		map,
 		stateConfig,
 		counter,
+		runToken,
+		created,
+		deleted,
 	};
 	try {
 		await runAxes(ctx);

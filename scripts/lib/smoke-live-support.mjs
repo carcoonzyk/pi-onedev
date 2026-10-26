@@ -7,8 +7,24 @@
  * 都吃这里的同一份实现。
  */
 
-/** 探针票标题前缀：既是「这是探针」的标记，也是收尾零残留断言的唯一检索键。 */
+/**
+ * 探针票标题前缀。
+ *
+ * 🔴 **只做标记，永不做删除键**（2026-10-26 事故）：首版拿它做项目级扫描后删掉扫到的票，
+ * 从而删除了一个并行验收会话的证据 `pi-onedev#117`。它现在只有两个合法用途：
+ * ① 人读得懂「这是探针」；② 收尾时**报告**项目里还有哪些 `PROBE-` 票（`SMOKE NOTE`，
+ * 不判红、不处置）。删除白名单只有 `ctx.created` 里的 id。
+ */
 export const PROBE_PREFIX = "PROBE-";
+
+/**
+ * 本轮 run token：**进程内唯一且可复现打印**，形如 `mvov2x4z-1a2b3c`（time36 + pid36）。
+ * 探针标题写成 `PROBE-<token>-<purpose>`，于是「本轮残留」可以被精确检索，
+ * 而别人的 `PROBE-` 票与外来探针都不会落入这个 token 的域。
+ */
+export function makeRunToken(now = Date.now(), pid = process.pid) {
+	return `${now.toString(36)}-${pid.toString(36)}`;
+}
 
 /** 详情字段的安全渲染：对象走 JSON，其余走 String；**渲染失败不得吞掉断言**。 */
 function detailOf(detail) {
@@ -62,13 +78,14 @@ export async function axis(report, name, fn) {
 	}
 }
 
-/** `PROBE-` 残留检索（唯一检索键 = 探针标题前缀；域 = 被测项目的全量标题扫描）。 */
-export async function probeResidue(dist, cli, project, qv) {
-	return dist.listIssuesDetailed(cli, {
-		project,
-		query: `"Title" contains ${qv(PROBE_PREFIX)}`,
-		limit: 100,
-	});
+/**
+ * 残留检索：`needle` 由调用方给定。
+ *   - 传**本轮 token** ⇒ 判据用（只统计自己的）；
+ *   - 传 {@link PROBE_PREFIX} ⇒ **仅供报告**（别人的票绝不能让我们红，更不能被我们删）。
+ */
+export async function probeResidue(dist, cli, project, needle, qv) {
+	const query = `"Title" contains ${qv(needle)}`;
+	return dist.listIssuesDetailed(cli, { project, query, limit: 100 });
 }
 
 /** 由 DSL 推一个**含该类 link 边**的主体票（`why` 进报错文案，便于判断是前提失效还是缺陷）。 */
