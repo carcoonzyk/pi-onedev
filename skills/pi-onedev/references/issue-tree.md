@@ -61,9 +61,9 @@
    - **blocker 恒置 source，blocked 恒置 target**；
    - 只有当目标工单处于 target 侧，且其 source 侧的邻居未关闭时，目标工单才被视作“被阻塞”。
 2. **前沿探针（onedev_ready）**：
-   - `mapRef` 把前沿锚定到**某一张地图**（`onedev_ready({mapRef:"pi-onedev#84", blockingSpecIds:[3]})`）；省略则按整项目扫描；
+   - `mapRef` 把前沿锚定到**某一张地图**（`onedev_ready({mapRef:"pi-onedev#84"})`）；省略则按整项目扫描；
    - 自动排除已关闭工单、已被认领工单（服务端 query 判定）；
-   - 自动排除所有被 open source 阻塞的工单（需给 `blockingSpecIds`；方向性本地判定）；
+   - 自动排除所有被 open 入边邻居阻塞的工单（服务端谓词 `not (any "Blocked By" matching ("State" is not "Closed"))`；恒开，无需传参）；
    - 自动排除 Wayfinder Map 主工单与有未完成 Sub Issues 的父工单；
    - 仅返回无阻塞依赖、可立即动手开工的**叶子工单（Frontier Leaf Issues）**；
-   - 除阻塞过滤外全部下推为一条 query：未给 `blockingSpecIds` 时**恒 1 次 HTTP**。
+   - **全部判据下推为一条 query：恒 1 次 HTTP**（per-candidate `/links`、`/issues/{id}`、`/fields` 三趟跟单均已删除）。
