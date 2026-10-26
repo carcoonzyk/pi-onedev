@@ -29,3 +29,4 @@ OneDev 施工闭环与工程记忆中枢。支持工单全生命周期、子母�
 - `references/protocols.md` — 《OneDev 施工闭环宪法》全文、留痕与独立审阅标准
 - `references/issue-tree.md` — 子母工单（Spec 1）与 Blocks（Spec 3）DAG 拓扑建模指南
 - `references/codemode-recipes.md` — Codemode 沙箱批量拆单与流转的代码配方
+- `../../docs/agents/instance-bootstrap.md` — **新实例 bootstrap**：`Tags` 多值 ChoiceField + `Blocks` 的 `Blocked By` 人工清单（走 Admin UI，不写 REST）+ 只读校验器 `node scripts/verify-instance-bootstrap.mjs <snap.json>`

@@ -50,7 +50,7 @@ Wayfinder Blocks spec: N:N link spec named "Blocks" (multiple:true), provisioned
 | **cloneUrl from project create** | `onedev_act({action:"projects", name})` returns `{id, project:{path, ...}, cloneUrl}` (HTTP clone root + path) | Do not construct URL manually — use returned `cloneUrl`/`httpCloneUrl` | `onedev_act({action:"projects", name:"my-proj"})` → use `project.cloneUrl` for `git clone` |
 | **Issue refs** | `projectPath#number` or `#number` with scope | Number is per-project, REST uses internal `id` | `infra#42`, `pi-ultra-compact#7` |
 | **Batch usage** | Single object vs array both accepted by OneDev fields endpoint where relevant | `Assignees` expects array; single string is coerced | Single: `{"Assignees":["alice"]}`  Array: `{"Assignees":["alice","bob"]}` — always send array for assignees |
-| **Links: parent vs blocks vs related** | `specId 1 = Sub Issues / Parent Issue` (hierarchical: source=parent, target=child), `specId 2 = Related` (symmetric non-blocking), `specId 3 = Blocks` (directional incoming-only blocking for wayfinder: source=blocker, target=blocked) | Stock instance only has 1 & 2 — Blocks is provisioned by `scripts/setup-blocks.mjs` | Parent: `onedev_act({action:"link", linkAction:"add", source:"map#1", target:"ticket#2", specId:1})`（或建票时直接 `parentRef`）  Blocking: `onedev_act({action:"link", linkAction:"add", source:blockerRef, target:blockedRef, specId:3})`  Related: `specId:2` |
+| **Links: parent vs blocks vs related** | `specId 1 = Sub Issues / Parent Issue` (hierarchical: source=parent, target=child), `specId 2 = Related` (symmetric non-blocking), `specId 3 = Blocks` (directional incoming-only blocking for wayfinder: source=blocker, target=blocked) | Stock instance only has 1 & 2 — Blocks（含 opposite 名 `Blocked By`）按 [实例 bootstrap 清单](instance-bootstrap.md) 在 Admin UI provision | Parent: `onedev_act({action:"link", linkAction:"add", source:"map#1", target:"ticket#2", specId:1})`（或建票时直接 `parentRef`）  Blocking: `onedev_act({action:"link", linkAction:"add", source:blockerRef, target:blockedRef, specId:3})`  Related: `specId:2` |
 
 ### Project flat path — detail
 
@@ -171,7 +171,13 @@ Used by `/wayfinder`. The **map** is an issue whose title carries `[wayfinder:ma
 
 ## Setup / verification
 
-Provision Blocks spec (idempotent): `node scripts/setup-blocks.mjs` — POSTs `/issue-link-specs {name:"Blocks", multiple:true}` and falls back to DB (`o_linkspec`) on 404; writes the spec-id mapping note back to this file (it does **not** write a readiness config key any more — since `pi-onedev#72` the filter is a link **name**). Verify: `onedev_act({action:"link", linkAction:"list", ref:"infra#84"})` 里应出现 `specId: 3` 的边——**无 link spec 枚举端点**，只能用真实边自验；不要手拼 REST。
+**实例 bootstrap 走 Admin UI，不写脚本**：[instance-bootstrap.md](instance-bootstrap.md) —— `Tags` 多值 ChoiceField（`#89`）+ `Blocks` 的 `Asymmetric` / `Blocked By`（`#97`）逐步清单，附只读校验器 `node scripts/verify-instance-bootstrap.mjs <snap.json>`（`BOOTSTRAP: PASS (14/14)`）与真实回读片段。
+
+为什么没有 provision 脚本：`POST /~api/settings/issue` **无条件**置 `reconciled=false`，复原通道只有 UI（`#85` 实测）⇒ 走 REST 的脚本反而多一步人工。
+
+⚠️ `scripts/setup-blocks.mjs` 是 `#97` 之前的遗留物（REST 404 → DB 直写 `o_linkspec`，且 `o_opposite=NULL` 即对称 Blocks）——**不要跑**，跑它等于把 `Blocked By` 打回去、方向被 DSL 抹平。
+
+Verify（只读，三条 GET，见清单 §4）：`get-valid-issue-links` 恰好 5 项（含 `Blocked By`）；`get-valid-issue-fields` 含 `Tags`；`/~api/settings/issue` 的 `reconciled` 仍为 `true`。
 
 ## Handling multiple specs
 
