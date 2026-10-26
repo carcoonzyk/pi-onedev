@@ -17,6 +17,13 @@
  *   - 提取不到字段名时**不编造**：明确说"服务端未给出字段名"，并指路 `fields` 参数。
  *
  * 这套判据是 fail-open 的：识别不出就原样上抛，绝不把别的错误改写成 promptFields 提示。
+ *
+ * ## 与 `fields` 的其他两条写通道的区别（pi-onedev#151）
+ * `fields` 参数名在三个 action 上复用，但语义不同：`update` 是 `POST /issues/{id}/fields`
+ * 的**整替字段写入**，`create` 是随 `POST /issues` 建单同批写入，而这里（close/reopen）是
+ * 工作流的 **promptFields** —— 只对本次流转生效、要求什么字段由实例工作流决定。
+ * 三段路标的唯一渲染来源在 `./known-fields.ts`（`promptFieldsDescription`），
+ * 本模块只管「缺字段怎么识别、怎么提示」，两者不共用同一段文案。
  */
 
 /** 命中即认为"这是必填字段/流转提示字段"类拒绝。 */

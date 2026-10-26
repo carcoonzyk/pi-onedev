@@ -27,7 +27,11 @@ export interface CreateIssueFlowInput {
 	title: string;
 	description?: string;
 	confidential?: boolean;
-	/** #61: 自定义字段（键 = display name，多值用数组）；形状校验在建单之前完成。 */
+	/**
+	 * #61: 工单字段（键 = display name，多值用数组）；形状校验在建单之前完成。
+	 * create 侧的用户可读口径由 `issues/known-fields.ts` 的 `fieldsCreateDescription` 渲染
+	 * （pi-onedev#151：清单只有一份，这里不写第二份字段名）。
+	 */
 	fields?: FieldValues;
 	parentRef?: string;
 	subIssues?: { title: string; description?: string }[];
@@ -62,7 +66,7 @@ export async function createIssueFlow(
 		title: input.title,
 		description: auto.description,
 		confidential: input.confidential,
-		// #61: 自定义字段写在建单本身（非法值 ⇒ 服务端不建票，错误信封点名字段）。
+		// #61: 字段写在建单本身（非法值 ⇒ 服务端不建票，错误信封点名字段）。
 		fields: input.fields,
 	});
 	const currentRef = `${proj.path}#${created.number}`;

@@ -13,7 +13,7 @@
  *   - `get_comments`  评论窗口（复用 `comments.ts` 的既有窗口实现，**同一份代码**）
  *   - `get_sub_issues` 子票树（`depth` 默认 1；`"all"` 真递归 + 熔断）
  *   - `get_parent`    父票（根票回 `has_parent:false` + `parent:null`）
- *   - `get_fields`    自定义字段值
+ *   - `get_fields`    字段值（本实例字段池全集）
  *
  * 拓扑通道与熔断语义在 ./topology.ts；评论窗口在 ../comments.ts。这里只做编队，
  * 不重复实现任何一条读取通道。

@@ -46,7 +46,7 @@ export async function createIssue(
 		title: string;
 		description?: string;
 		confidential?: boolean;
-		/** #61: 自定义字段（键 = display name，多值用数组）—— 透传 `POST /issues` 的 `fields` 键。 */
+		/** #61: 工单字段（键 = display name，多值用数组）—— 透传 `POST /issues` 的 `fields` 键。 */
 		fields?: FieldValues;
 	}
 ): Promise<CreateIssueResult> {

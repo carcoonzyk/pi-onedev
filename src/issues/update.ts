@@ -2,7 +2,7 @@
  * Issue **改档** 面：单条 update + 批量 batch update（pi-onedev#45 从 `src/issues.ts` 拆出）。
  *
  * REST：POST /issues/{id}/title | /description（raw scalar body）；
- * POST /issues/{id}/fields（自定义字段，**整体替换**，见 ./fields.ts）；
+ * POST /issues/{id}/fields（工单字段，**整体替换**，见 ./fields.ts）；
  * POST /issues/{id}/state-transitions 在 ./transition.ts。
  */
 
@@ -170,7 +170,7 @@ export interface UpdateIssueInput {
 	 */
 	descriptionEdits?: DescriptionEdit[];
 	/**
-	 * #61: 自定义字段写入（`POST /issues/{id}/fields`，**整体替换**给定字段的值）。
+	 * #61: 工单字段写入（`POST /issues/{id}/fields`，**整体替换**给定字段的值）。
 	 * 与 title/description 走**不同端点**，写后回读逐字段校验。
 	 */
 	fields?: FieldValues;

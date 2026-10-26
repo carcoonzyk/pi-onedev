@@ -91,7 +91,7 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
 ### `onedev_issue` — 工单生命周期与子母工单
 
 - `get`: `ref`（`proj#12`；裸 `#12` 需配 `project`）+ `method`（`get`(默认) | `get_comments` | `get_sub_issues` | `get_parent` | `get_fields`）+ 输出裁剪 `include` / `exclude`
-  - 字段族：`description`（正文）/ `fields`（自定义字段）/ `counts`（12 个数字计数）/ `comments` / `links` / `tree`（`sub_issues_tree`，带 `truncated`）/ `hygiene`（正文卫生提示），以及 `all`。
+  - 字段族：`description`（正文）/ `fields`（字段值：本实例字段池全集）/ `counts`（12 个数字计数）/ `comments` / `links` / `tree`（`sub_issues_tree`，带 `truncated`）/ `hygiene`（正文卫生提示），以及 `all`。
   - **默认集 = `fields` + `counts`**；`include:[...]` 是白名单（`include:[]` = 只回最小集 `MINIMAL_KEYS`），`exclude:[...]` 在默认集上减。未知名 ⇒ VALIDATION 并**列出合法值**。
   - `include` / `exclude` / `verbose` **三者互斥**（`include:[]` 与"没传"语义相反，静默择一就是猜意图）⇒ 同传一律 VALIDATION 且零 HTTP。
   - `verbose:true` = `include:["all"]` 的**语法糖**（同一份投影代码，不是第二套实现）。
@@ -101,7 +101,7 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
   - `method:"get_sub_issues"` 配 `depth`：数字=层数（默认 `1`，只取直接子票）；`"all"`=真递归。节点预算 `MAX_SUB_ISSUE_NODES=100`，超限**必回** `truncated:true`（禁止静默截断）。节点计数键是 `returned`（pi-onedev#112 从 `total` 改名：它本来就是「返回节点数」）；这是**节点预算型**截断而非 offset 分页，故**不给** `nextOffset`。
   - `tree:true` 是 **已废弃的等价别名**，等价于 `method:"get_sub_issues"` + `depth:"all"`（同一份实现，不是第二套）；与不等价的 `method` 同传 ⇒ VALIDATION 且零 HTTP。
   - 父/子通道是 **DSL 下推**：子票 `any "Parent Issue" matching (…)`、父票 `any "Sub Issues" matching (…)` —— 一次请求取整层（含 state/title/number），不是逐票 `GET /links`。
-- `create`: `project` + `title`，可选 `description`、`parentRef`（直挂父单，自动建 spec 1 边）、`subIssues:[{title,description}]`（批量派生并挂载）、`confidential`（#66 密级；建票后立刻走已验证的置密端点并回读，非布尔 ⇒ 一张票都不建）、`templateKind`+`templateVars`（#81 模板回填：不传 `description` 时由内置骨架渲染正文；与 `description` 互斥，`templateVars` 无 `templateKind` 也报错，两者都在**建单之前**判、零工单零请求）、`fields`（#61 自定义字段写入，见下节）
+- `create`: `project` + `title`，可选 `description`、`parentRef`（直挂父单，自动建 spec 1 边）、`subIssues:[{title,description}]`（批量派生并挂载）、`confidential`（#66 密级；建票后立刻走已验证的置密端点并回读，非布尔 ⇒ 一张票都不建）、`templateKind`+`templateVars`（#81 模板回填：不传 `description` 时由内置骨架渲染正文；与 `description` 互斥，`templateVars` 无 `templateKind` 也报错，两者都在**建单之前**判、零工单零请求）、`fields`（#61 工单字段写入，见下节）
 - `update`: `ref` + `title` / `description` / `descriptionEdits` / `confidential` / `fields`（任一即可），可选 `descriptionMode:"replace"`(默认，整段覆盖) | `"append"`（先读当前正文再追加，用空行分隔；GET-modify-write，**非原子**）。不传 `descriptionMode` 时行为与旧版完全一致；`append` 不带 `description`、或 `description` 与 `descriptionEdits` 同传 ⇒ VALIDATION（均在任何 REST 调用之前报错）。`descriptionEdits:[{oldText,newText}]` 是锚点外科编辑：每个 `oldText` 必须恰好命中一次（否则 VALIDATION + 命中次数 + 锚点候选，**零写入**），所有 edits 对同一份原始正文匹配（重叠即拒），原子一次 GET → 一次 POST，返回 `descriptionDeltas`（每条锚点/行号/长度变化）；与 `description`、`descriptionMode` 均互斥。`confidential` 走 `POST /issues/{id}/confidential`（实体体即布尔值），**写后回读**校验：回读不匹配 ⇒ `UPSTREAM`，绝不假报成功。`fields` 走 **`POST /issues/{id}/fields`**（**整体替换**，不碰 title/description），写后回读逐字段校验，`updated` 里出现 `"fields"` 并带回回读值
 - `close`: `ref` 或 `refs:[...]`（批量、部分失败不中断 → `{total,succeeded,failed,results}`，成功项=op brief、失败项=`{ref,code,message}`）+ 可选 `comment` + 可选 `fields`（状态流转字段写入：工作流 **promptFields** 强约束靠它过关；批量时同一份字段应用到每个 ref，形状在发请求前校验）；内置 **Map Guard**：命中 `wayfinder:map` 标题的根单不会被连带关闭（真要关须显式 `closeMap:true`）
 - `reopen`: `ref`（单个）+ 可选 `comment` + 可选 `fields`（同 `close`）
@@ -114,7 +114,9 @@ await onedev_issue({action:"create", project:"infra", title:"[wayfinder:map] Map
 
 **promptFields 缺字段（#69）**：若实例给流转配了 `promptFields`（如强制 `Resolution`），不带 `fields` 会被服务端拒绝。拒绝文案命中必填语义时，错误信封升格为 `code:"STATE_TRANSITION"` 并在 **message + hint** 里点名缺的字段（服务端未给字段名时明说"未给出字段名"，不臆造），照提示在 `fields` 里补齐即可过关。
 
-**自定义字段（#61）**：`create` 的 `fields` 进 `POST /issues` 的 `fields` 键（服务端**先校验再建单** ⇒ 非法值不会留下半张票）；`update` 的 `fields` 走 `POST /issues/{id}/fields`（**整体替换**该字段值，不是 PATCH，也不混进 title/description 通道）。形状：`{ "<display name>": <标量或 string[]> }`，多值字段用数组（如 `{"Tags":["wayfinder:map","wayfinder:task"]}`）；键是字段 **display name**，不是 id。
+**工单字段（#61 / #151）**：`Type / Priority / Build / Assignees / Tags` 全是 `GlobalIssueSetting.fieldSpecs`（Issue 实体本身没有 type/priority 属性），所以它们和 `Tags` 走**同一条**写通道 —— 不存在「只能写自定义字段」的限制；字段清单的唯一来源是 `src/issues/known-fields.ts` 的 `KNOWN_ISSUE_FIELDS`，工具文案由它渲染。
+
+三个 action 的 `fields` 语义**各不相同**，别混：`create` 进 `POST /issues` 的 `fields` 键（服务端**先校验再建单** ⇒ 非法值不会留下半张票）；`update` 走 `POST /issues/{id}/fields`（**整体替换**该字段值，不是 PATCH，也不混进 title/description 通道）；`close`/`reopen` 的 `fields` 是状态流转的 **promptFields**（工作流必填字段，随 `state-transitions` 发送、只对本次流转生效）。形状：`{ "<display name>": <标量或 string[]> }`，多值字段用数组（如 `{"Tags":["wayfinder:map","wayfinder:task"]}`、单值如 `{"Type":"Bug","Priority":"Major"}`）；键是字段 **display name**，不是 id。
 
 - **写后回读**：两条路径都回读 `GET /issues/{id}/fields` 逐字段比较（集合相等，故服务端把标量收成数组不算失败）；`update` 回读不一致 ⇒ `VALIDATION` **响亮失败**（服务端 `200` ≠ 值已落地），`create` 因票已建出只给 `fieldsWarning`。
 - **拒绝信封**：三种实测形态都归成 `code:"VALIDATION"` 并**点名字段 + 列可选值**（可选值来自 `onedev_act({action:"schema", schemaAction:"fields"})` 同源自省）：`Invalid choice values: [x]`（400，原文**不含字段名**）→ 插件自己认领；`Invalid fields: X (value must not be empty…)`（400）→ 点名 `X`；`Undefined field: X`（**406**，按状态码会被误映射成 `STATE_TRANSITION`，故信封显式盖 `VALIDATION`）。

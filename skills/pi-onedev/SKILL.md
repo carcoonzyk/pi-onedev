@@ -12,6 +12,7 @@ OneDev 施工闭环与工程记忆中枢。支持工单全生命周期、子母�
 | 想要 | 优先使用 |
 |---|---|
 | 查看/创建/更新/关闭工单（含子母工单直挂与树状回读） | `onedev_issue`（Tier-1 核心） |
+| 改工单字段（`Type` / `Priority` / `Build` / `Assignees` / `Tags`，与实例字段池同名） | `onedev_issue{action:"update", fields:{…}}`（create 随建单写入；close/reopen 的 `fields` 是工作流 promptFields，语义不同） |
 | 重大架构决策（ADR）、排障反转铁证、门禁测试留痕 | `onedev_comment`（Tier-1 记忆） |
 | 扫描 Wayfinder 就绪前沿（无阻塞可认领叶子工单） | `onedev_ready`（Tier-1 探针） |
 | 认领 / 连线 / PR / CI日志 / 迭代 / 项目查询 | `onedev_act{action}`（Tier-2 聚合） |

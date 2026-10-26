@@ -1,5 +1,5 @@
 /**
- * 工单**自定义字段**（fields）写通道（pi-onedev#61）。
+ * 工单**字段**（fields）写通道（pi-onedev#61；字段清单的唯一来源见 ./known-fields.ts）。
  *
  * 拒绝信封在 `./field-errors.ts`（判据来源不同，见该文件头注）。
  *
