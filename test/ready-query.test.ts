@@ -152,7 +152,8 @@ describe("readyIssues wire encoding of titlePrefix/query (vNext E)", () => {
 		const cli = new DirectOneDevClient({
 			name: "test",
 			server: "https://onedev.example.test",
-			token: "0123456789abcdef",
+			// 假凭证：低熵占位符（gitleaks generic-api-key 不误报；pi-onedev#172 轮 4 / W-6）。
+			token: "test-token",
 		});
 		const r = await readyIssues(cli, {
 			project: "demo/proj",

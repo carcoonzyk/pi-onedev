@@ -9,8 +9,15 @@
  *     收到就释放；因此**第二个**同 id 的晚到帧必须被记成协议违规（不再属于保留窗口）。
  *  2. **有界淘汰**：对端永不回原 id 时（真正的长命连接形态），保留窗口不得超过上限。
  *
+ * 轮 4（评委 P2-2）追加的第三件事：**淘汰窗口也必须是一次性的**。淘汰后同一 id 的
+ * 「第二次」晚到帧、以及**已被正常应答** id 的重复帧，都必须回到 `onViolation`——否
+ * 则早期 id 可被无限重放而永不记违规。同理，被淘汰的 `<id>-cancel` ack 仍属合法晚到
+ * （取消风暴下的 ack 不该被算成协议违规）。
+ *
  * 🔴 变异自证：把 `this.voided.delete(response.id)` 改回 `has`（不删）⇒ 第 1 个用例红在
- * `protocolViolations === 0`；把有界淘汰删掉 ⇒ 第 2 个用例红在 300 > 上限。
+ * `protocolViolations === 0`；把有界淘汰删掉 ⇒ 第 2 个用例红在 300 > 上限；
+ * 把 `this.evicted.delete(...)` 改回 `has` ⇒ 第 3 个用例红在「第二个淘汰帧」的违规计数；
+ * 让淘汰只登记原 id、丢掉 `-cancel` 分支 ⇒ 第 4 个用例红在 cancel ack 被记成违规。
  */
 import * as net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
@@ -30,7 +37,13 @@ type Frame = Record<string, unknown>;
 interface Peer {
 	socketPath: string;
 	requestIds: string[];
+	/** hello 帧的 id：**已被正常应答**的 id（它的重复帧必须计违规，轮 4 / P2-2 机理①）。 */
+	helloId: string;
+	/** 收到过的 cancel 帧 id（`<requestId>-cancel`）。 */
+	cancelIds: string[];
 	cancelAcks: number;
+	/** 是否回 cancel 的 ack（false 可制造"被淘汰的 cancelId"，轮 4 / P2-2 机理②）。 */
+	ackCancels: boolean;
 	/** 补发某 id 的晚到响应（模拟"取消后上游才回来"）。 */
 	sendLate: (id: string) => void;
 }
@@ -41,7 +54,10 @@ async function startPeer(prefix: string): Promise<Peer> {
 	const peer: Peer = {
 		socketPath: tmp.socketPath,
 		requestIds: [],
+		helloId: "",
+		cancelIds: [],
 		cancelAcks: 0,
+		ackCancels: true,
 		sendLate: () => undefined,
 	};
 	const server = net.createServer((socket) => {
@@ -53,6 +69,7 @@ async function startPeer(prefix: string): Promise<Peer> {
 			for (const line of decoder.push(chunk)) {
 				const frame = JSON.parse(line) as Frame;
 				if (frame.op === "hello") {
+					peer.helloId = String(frame.id);
 					send({
 						id: frame.id,
 						ok: true,
@@ -66,6 +83,8 @@ async function startPeer(prefix: string): Promise<Peer> {
 					continue;
 				}
 				if (frame.op === "cancel") {
+					peer.cancelIds.push(String(frame.id));
+					if (!peer.ackCancels) continue;
 					peer.cancelAcks += 1;
 					send({ id: frame.id, ok: true, result: { cancelled: true } });
 					continue;
@@ -109,6 +128,10 @@ describe("guard: 已作废 id 的保留窗口（pi-onedev#172 / P2-3）", () => 
 				err instanceof Error && (err as { cause?: { code?: string } }).cause?.code === "CANCELLED"
 		);
 		await waitFor(() => peer.cancelAcks === 1);
+		// `cancelAcks` 只证明**对端写了** ack；客户端 `handleLine` 可能还没消费它——并行门禁
+		// 负载下这是真实的竞态（轮 4 实测：gate run1 在 27ms 处读到 2 而不是 1）。所以等的是
+		// **客户端侧**的消费结果，再断言。判据本身（cancelId 被释放、原 id 仍在等）不变。
+		await waitFor(() => conn.voidedCount === 1);
 		// cancelId 的 ack 已经到达 ⇒ 它被释放；原 id 仍在保留窗口里等它的晚到响应。
 		expect(conn.voidedCount).toBe(1);
 
@@ -175,10 +198,72 @@ describe("guard: 已作废 id 的保留窗口（pi-onedev#172 / P2-3）", () => 
 				[]
 			);
 
+			// 🔴 机理①（轮 4 / P2-2）：同一个被淘汰 id 的**第二帧**不再属于任何保留窗口 ⇒ 必须
+			// 回到协议违规。轮 3 的 `seq <= evictedThrough` 只回答"这个序号发过"，回答不了
+			// "这是第一次晚到"，于是重复帧永远落在 lateAfter 分账里 ⇒ 早期 id 可无限重放。
+			peer.sendLate(oldest);
+			// 两个候选结果都算"已记账"，于是红点落在**断言行**上（而不是 waitFor 超时）：
+			// 缺陷态是 evictedLate 涨、violations 不动。
+			await waitFor(() => violations.length > 0 || conn.evictedLateCount > 1);
+			expect(conn.evictedLateCount, "重复的淘汰帧不得再记进 lateAfter 分账").toBe(1);
+			expect(violations, "同一个被淘汰 id 的第二帧必须计协议违规").toHaveLength(1);
+
+			// 机理①另一半：**已被正常应答**的 id（握手 hello，序号最小、且从未作废）的重复帧
+			// 同样必须计违规——序号水位会让它永久落进"合法晚到"。
+			peer.sendLate(peer.helloId);
+			await waitFor(() => violations.length > 1 || conn.evictedLateCount > 2);
+			expect(conn.evictedLateCount, "已被正常应答 id 的重复帧不得进 lateAfter 分账").toBe(1);
+
 			// 域外同形反证：真不认识的 id 依旧计协议违规（"分账"不是"不再记账"）。
 			peer.sendLate("stranger-id");
-			await waitFor(() => violations.length === 1);
+			await waitFor(() => violations.length === 3);
 			expect(conn.evictedLateCount).toBe(1);
+		}
+	);
+
+	// 分账的另一半（轮 4 / P2-2 机理②）：**被淘汰的 `<id>-cancel` ack** 仍是一次性合法晚到帧。
+	// 轮 3 里这条分支只活在 `seqOf` 的正则 `(?:-cancel)?` 里，删掉它本文件 3/3 全绿
+	// ⇒ 无用例钉住（评审 M-2 实测逃逸）。这里用"对端不回第一次取消的 ack"的真实形态把它钉住。
+	it(
+		"被淘汰的 `<id>-cancel` ack：算淘汰窗口晚到、不记违规（轮 4 / P2-2 机理②）",
+		{ timeout: 60_000 },
+		async () => {
+			const peer = await startPeer("pi-onedev-w2-vd-evict-cancel-");
+			const violations: string[] = [];
+			const conn = await openConn(peer, (reason) => violations.push(reason));
+
+			// 第 1 次取消的 ack 被对端丢弃（长命连接里"上游还没回来"的真实形态）⇒ 它的
+			// cancelId 留在保留窗口里，随后被后面的取消挤出窗口。
+			peer.ackCancels = false;
+			const first = new AbortController();
+			const firstInflight = conn.call("request", requestPayload(), { signal: first.signal });
+			await waitFor(() => peer.requestIds.length === 1);
+			first.abort();
+			await firstInflight.catch(() => cancelledError());
+			await waitFor(() => peer.cancelIds.length === 1);
+			peer.ackCancels = true;
+
+			const cycles = VOIDED_ID_LIMIT + 16;
+			for (let i = 0; i < cycles; i += 1) {
+				const ac = new AbortController();
+				const inflight = conn.call("request", requestPayload(), { signal: ac.signal });
+				await waitFor(() => peer.requestIds.length === i + 2);
+				ac.abort();
+				await inflight.catch(() => cancelledError());
+				await waitFor(() => peer.cancelAcks === i + 1);
+			}
+			expect(conn.voidedCount).toBeLessThanOrEqual(VOIDED_ID_LIMIT);
+
+			// 那个早被挤出保留窗口的 cancelId 的 ack 现在才回来：合法晚到 ⇒ 进独立计数，
+			// violations 一动不动（缺陷态是 violations 涨、evictedLate 不动）。
+			const staleCancelId = peer.cancelIds[0] as string;
+			peer.sendLate(staleCancelId);
+			await waitFor(() => conn.evictedLateCount > 0 || violations.length > 0);
+			expect(
+				violations,
+				`淘汰窗口内的 cancel ack 被算成协议违规：${JSON.stringify(violations)}`
+			).toEqual([]);
+			expect(conn.evictedLateCount, "淘汰窗口内的 cancel ack 必须进独立计数").toBe(1);
 		}
 	);
 });

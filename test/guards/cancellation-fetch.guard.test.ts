@@ -77,9 +77,13 @@ afterEach(async () => {
 	hits.length = 0;
 });
 
-/** 每个用例一个新客户端（me 缓存与计量桶都按账号隔离，不走进程级共享）。 */
+/**
+ * 每个用例一个新客户端（me 缓存与计量桶都按账号隔离，不走进程级共享）。
+ * 假凭证用**低熵**占位符：`token: "<高熵值>"` 会命中 gitleaks generic-api-key 的
+ * 关键字+熵(≥3.7)判据，真告警会被这类噪声淹没（pi-onedev#172 轮 4 / W-6）。
+ */
 function directClient(accountName: string): DirectOneDevClient {
-	const cli = new DirectOneDevClient({ name: accountName, server: base, token: "tok-0123456789" });
+	const cli = new DirectOneDevClient({ name: accountName, server: base, token: "test-token" });
 	disposers.push(() => cli.dispose());
 	return cli;
 }

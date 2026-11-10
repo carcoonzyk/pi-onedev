@@ -3,8 +3,8 @@
  *
  * 职责边界（"薄"就薄在这里）：
  *  - **只做传输**：不解释业务、不缓存结果、不重试、不重放；
- *  - **id 关联**：响应顺序任意，凭 id 匹配；未知 id 的响应丢弃并计一次协议违规
- *    （合法取消留下的晚到响应走 voided 集合，不算违规）；
+ *  - **id 关联**：响应顺序任意，凭 id 匹配；未知 id 的响应丢弃并计一次协议违规；合法取消
+ *    留下的晚到响应走 voided 集合，被保留窗口挤掉的走 evicted 集合，两者都是一次性的；
  *  - **断连**：所有 pending 以 DAEMON_DISCONNECTED 结束，绝不自动重放（写请求尤其）；
  *  - **取消**：AbortSignal -> cancel{requestId} 帧 + 本地立即 CANCELLED。
  */
@@ -45,11 +45,9 @@ export interface ConnectionOptions {
 }
 
 /**
- * 「已作废 id」保留窗口的上限（pi-onedev#172 轮 2 / P2-3）。
- *
- * 作废 id 是**一次性**的：原 id 的晚到响应、cancelId 的 ack 各只会来一次，所以正常情况下
- * 收到就释放。但对端可能永不回原 id（长命连接的常态），于是必须有硬上界——每账号连接是
- * 进程级的，取消次数单调累加，无上界就是设计性泄漏。超出即 FIFO 淘汰最老的。
+ * 「已作废 id」保留窗口的上限（pi-onedev#172 轮 2 / P2-3）。两个窗口（`voided` / `evicted`）
+ * 共用它：作废 id 是一次性的，但对端可能永不回原 id（长命连接的常态），而每账号连接是
+ * 进程级的、取消次数单调累加 ⇒ 无上界就是设计性泄漏。超出即 FIFO 淘汰最老的。
  */
 export const VOIDED_ID_LIMIT = 256;
 
@@ -67,8 +65,12 @@ export class ProtocolConnection {
 	private readonly pending = new Map<string, PendingEntry>();
 	/** 已作废的 id（取消/超时）：它们的晚到响应必须静默丢弃，不算协议违规。 */
 	private readonly voided = new Set<string>();
-	/** 已被 FIFO 淘汰的最老 id 的序号水位（判定见 `handleLine` 的晚到帧分支）。 */
-	private evictedThrough = 0;
+	/**
+	 * 被保留窗口挤掉的 id（`voided` 溢出时的 FIFO 落点），**一次性**：命中即删。轮 3 的「序号
+	 * 水位」只回答"这个序号发过"、回答不了"这是不是第一次晚到" ⇒ 淘汰后的重复帧、已正常应答
+	 * id 的重复帧都永久落进 `lateAfterEviction`；轮 4 / P2-2 换成精确 id 身份 + 命中即删。
+	 */
+	private readonly evicted = new Set<string>();
 	/** 淘汰窗口外晚到的合法帧数（不混进 `onViolation`）。 */
 	private lateAfterEviction = 0;
 	private readonly prefix = idPrefix();
@@ -233,12 +235,11 @@ export class ProtocolConnection {
 			// 取消给长命连接留下两条永不回收的短串；这里顺带让"第二个同 id 晚到帧"重新变成
 			// 可观测的协议违规（保留窗口是有语义的，不是黑名单）。
 			if (this.voided.delete(response.id)) return;
-			// 🔴 淘汰水位（pi-onedev#172 轮 3 / P2-2）：FIFO 淘汰掉的最老 id 仍可能**合法**晚到。
-			// 把它算成协议违规会让取消风暴下的 `protocolViolations` 虚高——W6 doctor 会因此
-			// 读到本来就存在的"协议违规"。故按 id 的单调序号判定"落在已淘汰窗口"，进独立计数：
-			// `protocolViolations` 恒只表示"真的不认识这个 id"。
-			const seq = this.seqOf(response.id);
-			if (seq !== undefined && seq <= this.evictedThrough) {
+			// 🔴 淘汰窗口（pi-onedev#172 轮 3 → 轮 4 / P2-2）：被挤出 `voided` 的 id 仍可能**合法**
+			// 晚到（取消风暴里的 ack / 晚到响应），算成违规会让 `protocolViolations` 虚高（W6 doctor
+			// 会因此读到本来就存在的违规）。判据是**精确 id + 命中即删**：同一个被淘汰 id 的第二帧
+			// 不再属于任何窗口 ⇒ 回到违规；`protocolViolations` 恒只表示"不认识"。
+			if (this.evicted.delete(response.id)) {
 				this.lateAfterEviction += 1;
 				return;
 			}
@@ -258,21 +259,23 @@ export class ProtocolConnection {
 			const oldest = this.voided.values().next();
 			if (oldest.done === true) break;
 			this.voided.delete(oldest.value);
-			// 淘汰即抬水位：水位以下的 id 后续晚到时指的是"保留窗口太小"，不是"陌生 id"。
-			const seq = this.seqOf(oldest.value);
-			if (seq !== undefined && seq > this.evictedThrough) this.evictedThrough = seq;
+			// 淘汰不是"忘掉"：这些 id 的晚到帧仍合法（保留窗口太小 ≠ 陌生 id），交给 evicted。
+			this.markEvicted(oldest.value);
 		}
 	}
 
 	/**
-	 * 本连接 id 的单调序号（`<prefix>-<n>` 与 `<prefix>-<n>-cancel` 同属一个序列）。
-	 * 非本连接的 id ⇒ `undefined`（那是真正的"陌生 id"，必须计违规）。
+	 * 登记"被保留窗口挤掉的 id"，同样有界且 FIFO。保留的是 **id 身份本身**（含 `<id>-cancel`
+	 * 形态）而非序号水位：ack 与晚到响应是各自独立的帧，只有身份能区分"同一次作废的第二帧"
+	 * 与"另一个 id"；两层窗口都用尽后才退回违规（内存有限时窗口太小与陌生 id 的边界）。
 	 */
-	private seqOf(id: string): number | undefined {
-		const head = `${this.prefix}-`;
-		if (!id.startsWith(head)) return undefined;
-		const matched = /^(\d+)(?:-cancel)?$/.exec(id.slice(head.length))?.[1];
-		return matched === undefined ? undefined : Number(matched);
+	private markEvicted(id: string): void {
+		this.evicted.add(id);
+		while (this.evicted.size > VOIDED_ID_LIMIT) {
+			const oldest = this.evicted.values().next();
+			if (oldest.done === true) break;
+			this.evicted.delete(oldest.value);
+		}
 	}
 
 	private violation(err: unknown): void {
