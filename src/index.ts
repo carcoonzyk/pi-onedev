@@ -1,12 +1,12 @@
 /**
  * pi-onedev — OneDev integration for the Pi coding agent (v2 现代化分层架构).
  *
- * Tool surface (精炼 4 工具面):
- *   Tier-1 常驻中枢 (Direct):
+ * Tool surface (精炼 4 工具面；传输默认 = UDS/daemon，pi-onedev#175):
+ *   Tier-1 常驻中枢:
  *     - onedev_issue   : 工单生命周期与子母工单（Sub-issues）树状全景中枢
  *     - onedev_comment : 工程留痕与施工事实唯一锚点
  *     - onedev_ready   : Wayfinder 就绪前沿探针（无阻塞待认领叶子工单）
- *   Tier-2 平台聚合 (Direct):
+ *   Tier-2 平台聚合:
  *     - onedev_act     : 统一次要运维操作（claim/link/pulls/builds/iterations/projects/search）
  *   Tier-3 沙箱编排 (Codemode):
  *     - 导出 decompose / getTree / closeBatch 高阶批处理方法

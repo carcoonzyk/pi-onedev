@@ -4,6 +4,8 @@
 		"dist/index.js",
 		"src/daemon/main.ts",
 		"test/**/*.test.ts",
+		"test/setup.ts",
+		"vitest.config.ts",
 		"scripts/smoke.mjs",
 		"scripts/verify-pagination-e2e.mjs"
 	],

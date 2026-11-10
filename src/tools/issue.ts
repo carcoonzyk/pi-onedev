@@ -171,7 +171,7 @@ export function registerIssueTool(api: ExtensionAPI): void {
 				})
 			),
 		}),
-		async execute(_id, params) {
+		async execute(_id, params, signal) {
 			return run(async () => {
 				// 参数只在其作用动作上有意义：静默忽略会让调用方以为生效了（零 HTTP 即报错）。
 				if (params.action !== "update" && params.descriptionEdits !== undefined)
@@ -195,7 +195,7 @@ export function registerIssueTool(api: ExtensionAPI): void {
 						2
 					);
 				}
-				const cli = await makeClient(params.account);
+				const cli = await makeClient(params.account, signal);
 				switch (params.action) {
 					case "create": {
 						if (!params.project || !params.title) {

@@ -71,7 +71,7 @@ export function registerActTool(api: ExtensionAPI): void {
 		promptSnippet:
 			"OneDev secondary action aggregator (claim/link/pulls/builds/iterations/projects/search/context/attachment/audit/worklog/schema)",
 		parameters: ACT_PARAMETERS,
-		async execute(_id, rawParams) {
+		async execute(_id, rawParams, signal) {
 			return run(async () => {
 				const params = asActParams(rawParams);
 				// #156：参数只在其作用动作上有意义——静默忽略会让调用方以为生效了（零 HTTP 即报错）。
@@ -85,7 +85,7 @@ export function registerActTool(api: ExtensionAPI): void {
 							hint: '要把票切到进行中请用 onedev_act({action:"claim", ref, start:true})',
 						}
 					);
-				const cli = await makeClient(params.account);
+				const cli = await makeClient(params.account, signal);
 				switch (params.action) {
 					case "claim": {
 						if (!params.ref) return "error: action=claim requires ref";

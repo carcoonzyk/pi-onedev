@@ -156,10 +156,12 @@ describe("guard: 工具注册面 golden 全等（pi-onedev#54）", () => {
 		);
 	});
 
-	it("🔴 反证 · M11 execute 加第三个形参必须判红", () => {
+	// 🔴 pi-onedev#175：真实 arity 自本轮起是 **3**（execute(_id, params, signal)）。变异体必须
+	// 跳到 4 —— 仍拿 3 当变异会与真实值相同，这条反证就退化成 no-op（假绿）。
+	it("🔴 反证 · M11 execute 加第四个形参必须判红", () => {
 		expectCaught(
 			mutated((s) => {
-				s.tools[IDX.act].executeArity = 3;
+				s.tools[IDX.act].executeArity = 4;
 			}),
 			`tools[${IDX.act}].executeArity`
 		);

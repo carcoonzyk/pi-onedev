@@ -11,6 +11,7 @@ import { getIssue, issueOpBrief } from "./issues/read.js";
 import { closeIssue, stateCandidateNames } from "./issues/transition.js";
 import { addLink, listLinks } from "./links.js";
 import * as projectsOps from "./projects.js";
+import { withCallSignal } from "./runtime/call-scope.js";
 import { stateConfig } from "./tool-runtime.js";
 import type { Issue } from "./types.js";
 
@@ -39,25 +40,28 @@ export async function decompose(
 	cli: OneDevClient,
 	parentRef: string,
 	subTasks: DecomposeTask[],
-	defaultProject?: string
+	defaultProject?: string,
+	signal?: AbortSignal
 ): Promise<DecomposeResult> {
-	await resolveIssue(cli, parentRef, defaultProject);
-	const parentWire = await getIssue(cli, parentRef, defaultProject);
+	// pi-onedev#175：Codemode 高阶导出也接取消——内部每一次调用都拿到同一个 signal。
+	const scoped = withCallSignal(cli, signal);
+	await resolveIssue(scoped, parentRef, defaultProject);
+	const parentWire = await getIssue(scoped, parentRef, defaultProject);
 	if (parentWire.projectId === undefined) {
 		throw new Error(`Issue ${parentRef} missing projectId`);
 	}
-	const proj = await projectsOps.resolveProject(cli, parentWire.projectId);
-	const op = await issueOpBrief(cli, parentWire, { projectPath: proj.path });
+	const proj = await projectsOps.resolveProject(scoped, parentWire.projectId);
+	const op = await issueOpBrief(scoped, parentWire, { projectPath: proj.path });
 
 	const generated: Array<{ ref: string; title: string }> = [];
 	for (const task of subTasks) {
-		const created = await createIssue(cli, {
+		const created = await createIssue(scoped, {
 			projectId: proj.id,
 			title: task.title,
 			description: task.description,
 		});
 		const subRef = `${proj.path}#${created.number}`;
-		await addLink(cli, {
+		await addLink(scoped, {
 			source: op.ref,
 			target: subRef,
 			specId: 1,
@@ -78,18 +82,20 @@ export async function decompose(
 export async function getTree(
 	cli: OneDevClient,
 	parentRef: string,
-	defaultProject?: string
+	defaultProject?: string,
+	signal?: AbortSignal
 ): Promise<IssueTreeNode> {
-	const full = await getIssue(cli, parentRef, defaultProject);
-	const op = await issueOpBrief(cli, full, { projectPath: defaultProject });
-	const links = await listLinks(cli, { ref: parentRef, defaultProject });
+	const scoped = withCallSignal(cli, signal);
+	const full = await getIssue(scoped, parentRef, defaultProject);
+	const op = await issueOpBrief(scoped, full, { projectPath: defaultProject });
+	const links = await listLinks(scoped, { ref: parentRef, defaultProject });
 
 	const childLinks = links.filter((l) => l.specId === 1 && l.sourceId === full.id);
 	const children: Array<{ ref: string; number: number; state: string; title: string }> = [];
 
 	for (const l of childLinks) {
 		try {
-			const childWire = await cli.get<Issue>(`/issues/${l.targetId}`);
+			const childWire = await scoped.get<Issue>(`/issues/${l.targetId}`);
 			const b = briefIssue(childWire);
 			children.push({
 				ref: b.urlHint,
@@ -117,11 +123,12 @@ export async function getTree(
 export function closeBatch(
 	cli: OneDevClient,
 	refs: string[],
-	options: { comment?: string; defaultProject?: string; closeMap?: boolean } = {}
+	options: { comment?: string; defaultProject?: string; closeMap?: boolean } = {},
+	signal?: AbortSignal
 ) {
 	const cfg = stateConfig();
 	const candidates = stateCandidateNames([...cfg.closedStates, cfg.reopenState]);
-	return closeIssue(cli, refs, {
+	return closeIssue(withCallSignal(cli, signal), refs, {
 		comment: options.comment,
 		defaultProject: options.defaultProject,
 		closedStates: cfg.closedStates,

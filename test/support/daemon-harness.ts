@@ -80,6 +80,13 @@ interface RecordedRequest {
 	authorization: string;
 	body: string;
 	at: number;
+	/**
+	 * 上游在**写完响应头之前**就观测到连接关闭（pi-onedev#175 取消判据）。
+	 *
+	 * 只有真正的 socket 中止才会命中：客户端本地 reject、daemon 本地 reject 都不会。
+	 * 正常收尾（`res.end()` 之后 close）恒为 false。
+	 */
+	closedEarly: boolean;
 }
 
 export type FakeHandler = (
@@ -108,11 +115,17 @@ export async function startFakeOneDev(handler: FakeHandler): Promise<FakeOneDev>
 				authorization: String(req.headers.authorization ?? ""),
 				body,
 				at: Date.now(),
+				closedEarly: false,
 			};
 			requests.push(recorded);
+			res.on("close", () => {
+				if (!res.writableEnded) recorded.closedEarly = true;
+			});
 			void Promise.resolve(handler(recorded))
 				.then((out) => {
 					const send = () => {
+						// 已被取消的上游连接不能再写（否则 writeHead 会在已销毁的 socket 上抛错）。
+						if (res.writableEnded || res.destroyed) return;
 						res.writeHead(out.status, { "content-type": "application/json" });
 						res.end(typeof out.body === "string" ? out.body : JSON.stringify(out.body));
 					};

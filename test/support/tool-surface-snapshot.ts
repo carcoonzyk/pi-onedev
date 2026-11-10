@@ -154,6 +154,36 @@ export async function collectToolSurface(entryUrl: string): Promise<ToolSurfaceS
 }
 
 /**
+ * 注册面里 **execute 的可调用视图**（pi-onedev#175）：传输矩阵/取消/零-op 守卫要跑
+ * "真实注册面 -> 真实 execute" 这条链，而不是自己另造一个调用壳。
+ *
+ * 与 `collectToolSurface` 同一个采集方式（真 import `dist/index.js`、真调默认导出、
+ * 真收 `registerTool`），只保留 name + execute（快照字段对执行没有意义）。
+ */
+export type ToolExecutor = (
+	id: string,
+	params: Record<string, unknown>,
+	signal?: AbortSignal
+) => Promise<{ content: Array<{ type: string; text: string }>; details: unknown }>;
+
+export async function collectToolExecutors(entryUrl: string): Promise<Map<string, ToolExecutor>> {
+	const mod = (await import(entryUrl)) as { default?: unknown };
+	if (typeof mod.default !== "function") {
+		throw new Error(`入口 ${entryUrl} 的默认导出不是函数（实际 ${typeof mod.default}）`);
+	}
+	const defs: RawToolDef[] = [];
+	const fakeApi = { registerTool: (def: RawToolDef) => void defs.push(def) };
+	(mod.default as (api: unknown) => void)(fakeApi);
+	const out = new Map<string, ToolExecutor>();
+	for (const def of defs) {
+		if (typeof def.name !== "string" || typeof def.execute !== "function")
+			throw new Error("注册面里有工具缺少 name/execute，无法构造可调用视图");
+		out.set(def.name, def.execute as unknown as ToolExecutor);
+	}
+	return out;
+}
+
+/**
  * 快照自身的合法性（防空集恒真 / 防 schema 归一成空壳）。
  * 返回问题清单，空 = 合法。**同时**施加于实际快照与 golden 快照。
  */

@@ -128,7 +128,13 @@ export async function listIssuesDetailed(
 		const paged = await cli.getPagedResult<Issue>("/issues", { query }, opts.limit);
 		return { issues: paged.items, ...paged.completeness };
 	} catch (err) {
-		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
+		// 🔴 pi-onedev#175：翻译层不得丢掉结构化病因。取消（CANCELLED）在这里被重新包装成
+		// 人类可读文案后，若 cause 一起消失，工具层就只能看到一个无分类的 OneDevError
+		//（Codemode 的 decompose/getTree 也走这条读路径）。文案照旧，只把病因带过去。
+		const cause = err instanceof OneDevError ? err.cause : undefined;
+		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true, {
+			...(cause === undefined ? {} : { cause }),
+		});
 	}
 }
 

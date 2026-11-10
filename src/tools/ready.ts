@@ -59,9 +59,9 @@ export function registerReadyTool(api: ExtensionAPI): void {
 			verbose: verboseParam(),
 			account: accountParam(),
 		}),
-		async execute(_id, params) {
+		async execute(_id, params, signal) {
 			return run(async () => {
-				const cli = await makeClient(params.account);
+				const cli = await makeClient(params.account, signal);
 				const r = await readyOps.readyIssues(cli, {
 					...(params.project ? { project: params.project } : {}),
 					...(params.mapRef ? { mapRef: params.mapRef } : {}),

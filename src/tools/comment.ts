@@ -71,9 +71,9 @@ export function registerCommentTool(api: ExtensionAPI): void {
 			),
 			account: accountParam(),
 		}),
-		async execute(_id, params) {
+		async execute(_id, params, signal) {
 			return run(async () => {
-				const cli = await makeClient(params.account);
+				const cli = await makeClient(params.account, signal);
 				if (params.action === "add") {
 					if (!params.content) return "error: action=add requires content";
 					const r = await commentsOps.addComment(cli, {
