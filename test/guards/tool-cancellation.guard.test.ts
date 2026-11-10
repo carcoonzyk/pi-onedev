@@ -7,19 +7,27 @@
  * 取消只能靠"进程退出"。
  *
  * 判据打在**上游 HTTP 的 socket 事实**上（不是"本地 promise reject 了"）：
- *   1. 工具：`execute(_id, params, signal)` 取到 signal ⇒ 真 daemon ⇒ 假上游在写完响应头
+ *   1. 四个工具：`execute(_id, params, signal)` 取到 signal ⇒ 真 daemon ⇒ 假上游在写完响应头
  *      之前观测到连接关闭 ⇒ 工具返回结构化取消信封（message 是 CANCELLED 文案，
- *      **不是** `fetch failed` 那种未分类裸错）。
+ *      **不是** `fetch failed` 那种未分类裸错）。**逐个工具**断言：只钉 `onedev_issue`
+ *      时，另外三个丢 signal 只会红在 golden 的 `executeDigest`，而标准修复流
+ *      `npm run gen:golden` 会把那条回归洗白（reviewer R1 / W-2）。
  *   2. 客户端：`makeClient(account, signal)` 绑定的信号对**之后每一个** request 生效。
- *   3. Codemode：`getTree(cli, ref, project, signal)` 的第 4 个形参自己是通路（这里的 cli
- *      **没有**绑定信号），内部调用（getIssue/listLinks）必须拿到它。
+ *   3. Codemode 三个高阶导出（`decompose` / `getTree` / `closeBatch`）的第 4 个形参自己是
+ *      通路：传给它们的 cli **没有**绑定信号，内部调用（resolveIssue/getIssue/listLinks/
+ *      transitionIssue…）必须拿到它。只钉 getTree 时，decompose/closeBatch 的接线删掉后
+ *      全套用例仍绿（reviewer R1 / P1-1 实测：M-2 变异 ⇒ 3/3 + 4/4 全绿）。
  *
- * 🔴 变异自证：把任一工具的 `makeClient(params.account, signal)` 改回
- * `makeClient(params.account)`（可编译）⇒ 该用例红在"上游没有提前关闭 + 工具返回了业务成功"。
+ * 🔴 变异自证（每条都做过可编译破坏 → 精确红 → 原子还原，见证据目录）：
+ *   - 任一工具的 `makeClient(params.account, signal)` 改回 `makeClient(params.account)`；
+ *   - `decompose` / `closeBatch` 去掉 `withCallSignal(cli, signal)`；
+ *   - 上述两种破坏都会让对应用例红在「上游没有提前关闭」或「返回的不是取消」。
  */
+import { readFileSync } from "node:fs";
+import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { getTree } from "../../src/codemode.js";
+import { closeBatch, decompose, getTree } from "../../src/codemode.js";
 import { OneDevError } from "../../src/runtime/error.js";
 import { makeClient } from "../../src/tool-runtime.js";
 import {
@@ -33,8 +41,9 @@ import {
 import { collectToolExecutors } from "../support/tool-surface-snapshot.js";
 
 const ENTRY = new URL("../../dist/index.js", import.meta.url).href;
+const SRC = path.resolve(import.meta.dirname, "../../src");
 /** 上游在响应头之前挂多久：足够长，让"取消没贯通"的一方在 hold 之后**成功返回**（行为判据）。 */
-const HOLD_MS = 900;
+const HOLD_MS = 800;
 
 const boxes: Sandbox[] = [];
 const closers: Array<() => void> = [];
@@ -64,7 +73,16 @@ async function startWorld(prefix: string): Promise<World> {
 	vi.stubEnv("PI_ONEDEV_SOCKET_PATH", sandbox.socketPath);
 	vi.stubEnv("PI_ONEDEV_TOKEN", "");
 	vi.stubEnv("PI_ONEDEV_TRANSPORT", "");
-	return { sandbox, requests: fake.requests, close: () => fake.close() };
+	return {
+		sandbox,
+		requests: fake.requests,
+		// 🔴 先收 daemon 再收假上游：daemon 的出站连接池会一直握着到上游的 keep-alive 连接，
+		// 反过来先关 server 就要白等它（实测每条用例 +4s，纯 teardown 开销）。
+		close: async () => {
+			cleanupSandbox(sandbox);
+			await fake.close();
+		},
+	};
 }
 
 function causeCode(err: unknown): string | undefined {
@@ -75,34 +93,47 @@ async function waitForUpstream(world: World): Promise<void> {
 	await waitFor(() => world.requests.length >= 1, 10_000, "upstream saw a request");
 }
 
+/** 端点判据：上游 socket 真的在响应头之前被关掉（本地 reject 不会命中）。 */
+async function waitForUpstreamClose(world: World): Promise<void> {
+	await waitFor(() => world.requests.some((r) => r.closedEarly), 5_000, "upstream observed abort");
+}
+
+type Envelope = { status?: string; code?: string; message?: string };
+
+function envelopeOf(result: { content: Array<{ text: string }> } | undefined): Envelope {
+	return JSON.parse(result?.content[0]?.text ?? "{}") as Envelope;
+}
+
+/**
+ * 四个工具各取一个"进来就发一条上游请求"的业务动作。取消必须在这**一条**请求上生效，
+ * 因而四个工具共用同一套判据（不是只钉 onedev_issue）。
+ */
+const TOOL_CASES: Array<[name: string, params: Record<string, unknown>]> = [
+	["onedev_issue", { action: "get", ref: "demo/proj#2" }],
+	["onedev_comment", { action: "list", ref: "demo/proj#2" }],
+	["onedev_ready", { project: "demo/proj" }],
+	["onedev_act", { action: "link", linkAction: "list", ref: "demo/proj#1" }],
+];
+
 describe("guard: 工具 execute 的取消贯通（UDS 全链）", () => {
-	it(
-		"onedev_issue 的第三形参 abort ⇒ 上游提前关闭 + 工具返回结构化 CANCELLED（不是 fetch failed）",
+	it.each(TOOL_CASES)(
+		"%s 的第三形参 abort ⇒ 上游提前关闭 + 工具返回结构化取消（不是 fetch failed）",
 		{ timeout: 40_000 },
-		async () => {
-			const world = await startWorld("w5-cx-tool-");
+		async (name, params) => {
+			const world = await startWorld(`w5-cx-${name}-`);
 			const tools = await collectToolExecutors(ENTRY);
-			const runTool = tools.get("onedev_issue");
-			expect(runTool).toBeDefined();
+			const runTool = tools.get(name);
+			expect(runTool, `注册面缺少工具 ${name}`).toBeDefined();
 			const ac = new AbortController();
-			const pending = runTool?.("cancel-tool", { action: "get", ref: "demo/proj#2" }, ac.signal);
+			const pending = runTool?.(`cancel-${name}`, params, ac.signal);
+			if (pending === undefined) throw new Error(`工具 ${name} 没有返回 promise`);
 			await waitForUpstream(world);
 			ac.abort();
-			const result = await pending;
-			const envelope = JSON.parse(result?.content[0]?.text ?? "{}") as {
-				status?: string;
-				code?: string;
-				message?: string;
-			};
+			const envelope = envelopeOf(await pending);
 			expect(envelope.status).toBe("error");
 			expect(envelope.message ?? "").not.toContain("fetch failed");
 			expect((envelope.message ?? "").toLowerCase()).toContain("cancel");
-			// 终点判据：上游 socket 真的在响应头之前被关掉（本地 reject 不会命中）。
-			await waitFor(
-				() => world.requests.some((r) => r.closedEarly),
-				5_000,
-				"upstream observed the abort"
-			);
+			await waitForUpstreamClose(world);
 			await world.close();
 		}
 	);
@@ -122,17 +153,15 @@ describe("guard: 工具 execute 的取消贯通（UDS 全链）", () => {
 			expect(err).toBeInstanceOf(OneDevError);
 			expect(causeCode(err)).toBe("CANCELLED");
 			expect((err as OneDevError).cause?.phase).toBe("request");
-			await waitFor(
-				() => world.requests.some((r) => r.closedEarly),
-				5_000,
-				"upstream observed the abort"
-			);
+			await waitForUpstreamClose(world);
 			await world.close();
 		}
 	);
+});
 
+describe("guard: Codemode 三个高阶导出的取消通路（cli 自身未绑定信号）", () => {
 	it(
-		"Codemode getTree 的第 4 形参是通路：cli 未绑定信号时也能取消内部调用",
+		"getTree：第 4 形参是通路，内部调用（getIssue/listLinks）拿到它",
 		{ timeout: 40_000 },
 		async () => {
 			const world = await startWorld("w5-cx-codemode-");
@@ -145,12 +174,63 @@ describe("guard: 工具 execute 的取消贯通（UDS 全链）", () => {
 			const err = await inflight.catch((e: unknown) => e);
 			expect(err).toBeInstanceOf(OneDevError);
 			expect(causeCode(err)).toBe("CANCELLED");
-			await waitFor(
-				() => world.requests.some((r) => r.closedEarly),
-				5_000,
-				"upstream observed the abort"
-			);
+			await waitForUpstreamClose(world);
 			await world.close();
 		}
 	);
+
+	it("decompose：第 5 形参是通路（resolveIssue 这一步就取消）", { timeout: 40_000 }, async () => {
+		const world = await startWorld("w5-cx-decompose-");
+		const cli = await makeClient(undefined);
+		closers.push(() => (cli as unknown as { close(): void }).close());
+		const ac = new AbortController();
+		const inflight = decompose(cli, "demo/proj#2", [{ title: "child" }], undefined, ac.signal);
+		await waitForUpstream(world);
+		ac.abort();
+		const err = await inflight.catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(OneDevError);
+		expect(causeCode(err)).toBe("CANCELLED");
+		await waitForUpstreamClose(world);
+		await world.close();
+	});
+
+	it(
+		"closeBatch：第 4 形参是通路（批内条目以取消文案失败，不是「成功关单」）",
+		{ timeout: 40_000 },
+		async () => {
+			const world = await startWorld("w5-cx-closebatch-");
+			const cli = await makeClient(undefined);
+			closers.push(() => (cli as unknown as { close(): void }).close());
+			const ac = new AbortController();
+			const inflight = closeBatch(cli, ["demo/proj#2"], { defaultProject: "demo/proj" }, ac.signal);
+			await waitForUpstream(world);
+			ac.abort();
+			const result = await inflight;
+			expect(result.failed, `取消被吞成了成功：${JSON.stringify(result)}`).toBe(1);
+			const item = result.results[0];
+			expect("message" in item ? item.message : "").toMatch(/cancel/i);
+			await waitForUpstreamClose(world);
+			await world.close();
+		}
+	);
+
+	it("census：三个导出各自的函数体内都有 withCallSignal(cli, signal)（删一处即红）", () => {
+		const source = readFileSync(path.join(SRC, "codemode.ts"), "utf8");
+		const slingCount = source.match(/withCallSignal\(/g)?.length ?? 0;
+		expect(slingCount, "src/codemode.ts 的 withCallSignal 调用点数变了").toBe(3);
+		for (const fn of ["decompose", "getTree", "closeBatch"]) {
+			expect(exportedBody(source, fn), `${fn} 内没有接 withCallSignal`).toContain(
+				"withCallSignal(cli, signal)"
+			);
+		}
+	});
 });
+
+/** 取某个 `export [async] function <name>(` 到下一个导出函数之间的源码（census 的定位手段）。 */
+function exportedBody(source: string, name: string): string {
+	const start = source.search(new RegExp(`export (?:async )?function ${name}\\(`));
+	if (start < 0) throw new Error(`找不导出函数 ${name}`);
+	const rest = source.slice(start);
+	const next = rest.slice(1).search(/\nexport (?:async )?function /);
+	return next < 0 ? rest : rest.slice(0, next + 1);
+}

@@ -6,12 +6,20 @@
  *     `PI_ONEDEV_TRANSPORT=direct` 是**显式**开发/回退开关，未知取值响亮报错（不静默当 uds）。
  *  2. **无静默回退**：daemon 不可用（这里是运行时目录是 symlink ⇒ DAEMON_SOCKET_INSECURE）
  *     必须原样抛出 `DAEMON_*`；假上游必须收到 **0** 个请求 —— 证明没有任何 `catch → Direct`。
- *     另加**census**：Pi 侧客户端构造只允许 `client-factory.ts` 一处，且必须位于
- *     `transportKind(...) === "direct"` 分支内、前面不得有 catch 兜底。
+ *     另加**census**：Pi 侧客户端构造只允许 `client-factory.ts` 一处；daemon 侧唯一合法的
+ *     Direct 构造点是 `sessions/store.ts`，且它的全部导入者都在 `src/daemon/` 内。
  *  3. **零-op 预检仍是零 daemon**：`onedev_issue(action:"template")` 与 `descriptionEdits`
  *     用在非 update 上，都必须在 `makeClient()` **之前**返回。判据不是"返回值对"——而是
  *     把运行时目录换成一个**一碰就炸**的 symlink：只要代码走到 daemon 路径，调用就会
  *     以 DAEMON_SOCKET_INSECURE 失败；同时 socket / 锁 / 启动门文件都不得出现。
+ *     账号用 **vaultKey**（不是明文 token）且 `PI_VAULT_BIN` 是记账假件：于是"零 vault"
+ *     也能被断言（reviewer R1 / W-3：明文 token 的 fixture 永远走不到 vault，等于没断言）。
+ *
+ * 🔴 census 的两处逃逸面（reviewer R1 / P2-1）已在轮 2 收口：
+ *   - 目录豁免（`daemon/` + `sessions/` 直接跳过）改成**全域扫描 + 精确消费点清单**，
+ *     且把"`sessions/` 只被 daemon 导入"这个豁免前提本身钉成断言；
+ *   - 导入者判据改走 `moduleSpecifiers`（单引号 / 双引号 / 反引号 / `import()` / `require`），
+ *     不再只认双引号的静态 `from "…"`。
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
 import * as path from "node:path";
@@ -25,11 +33,13 @@ import { UdsOneDevClient } from "../../src/uds/client.js";
 import {
 	type Sandbox,
 	cleanupSandbox,
+	fakeVault,
 	makeSandbox,
 	socketExists,
 	startFakeOneDev,
 	writeConfig,
 } from "../support/daemon-harness.js";
+import { moduleSpecifiers } from "../support/module-specifiers.js";
 import { collectToolExecutors } from "../support/tool-surface-snapshot.js";
 
 const ENTRY = new URL("../../dist/index.js", import.meta.url).href;
@@ -62,23 +72,53 @@ function causeCode(err: unknown): string | undefined {
 	return err instanceof OneDevError ? err.cause?.code : undefined;
 }
 
-/**
- * Pi 侧源码（census 域）：**排除 daemon 进程内的会话/上游装配**。
- *
- * `src/sessions/store.ts` 合法地构造 `DirectOneDevClient`——那是 daemon 自己握凭证、
- * 对着 OneDev 发请求的那条腿（决议 #165：daemon 管传输与凭证）。禁回退的判据只针对
- * **Pi 进程侧**：工具拿到 UDS 之后不得再有一个"直连兜底"的构造点。
- */
-function piSideSrcFiles(dir: string): string[] {
+// ---------------------------------------------------------------------------
+// census 基座：**全 src**（无目录豁免）
+// ---------------------------------------------------------------------------
+function srcTsFiles(dir: string = SRC): string[] {
 	return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
 		const full = path.join(dir, entry.name);
-		if (entry.isDirectory()) {
-			if (entry.name === "node_modules" || entry.name === "daemon" || entry.name === "sessions")
-				return [];
-			return piSideSrcFiles(full);
-		}
+		if (entry.isDirectory()) return entry.name === "node_modules" ? [] : srcTsFiles(full);
 		return entry.name.endsWith(".ts") ? [full] : [];
 	});
+}
+
+const relOf = (file: string): string => path.relative(SRC, file).split(path.sep).join("/");
+
+/** 该文件里全部**相对**说明符解析后的绝对路径（覆盖 import / import() / require / export-from）。 */
+function resolvedImports(file: string): string[] {
+	return [...moduleSpecifiers(readFileSync(file, "utf8"))]
+		.filter((specifier) => specifier.startsWith("."))
+		.map((specifier) => path.resolve(path.dirname(file), specifier));
+}
+
+/**
+ * `src/<relTarget>` 的导入者（`relTarget` 可以是文件 stem 或目录名）。
+ * 同目录内部的互引不算"导入者"（被导入目录自己的文件不是消费者）。
+ */
+function importersOfModule(relTarget: string): string[] {
+	const target = path.join(SRC, relTarget);
+	return srcTsFiles()
+		.filter((file) => file !== target && !file.startsWith(target + path.sep))
+		.filter((file) =>
+			resolvedImports(file).some(
+				(resolved) =>
+					resolved === target ||
+					resolved === `${target}.js` ||
+					resolved === `${target}.ts` ||
+					resolved.startsWith(target + path.sep)
+			)
+		)
+		.map(relOf)
+		.sort();
+}
+
+/** 哪些文件里出现 `new X(`（一次调用一键 → 文件名清单，重复出现会被折叠成一条）。 */
+function constructorSites(prefix: string): string[] {
+	return srcTsFiles()
+		.filter((file) => readFileSync(file, "utf8").includes(prefix))
+		.map(relOf)
+		.sort();
 }
 
 describe("guard: 传输默认值 = UDS，direct 只允许显式（pi-onedev#175）", () => {
@@ -146,45 +186,54 @@ describe("guard: daemon 不可用 ⇒ DAEMON_* 向上抛，禁止 catch→Direct
 		await fake.close();
 	});
 
-	it("census：Pi 侧只有工厂能构造客户端，且工厂只有一个导入者", () => {
-		const sites = piSideSrcFiles(SRC).flatMap((file) =>
-			[...readFileSync(file, "utf8").matchAll(/new DirectOneDevClient\(/g)].map(() => file)
-		);
-		expect(sites.map((f) => path.relative(SRC, f))).toEqual(["client-factory.ts"]);
+	it("census：客户端构造点全域精确，且「sessions/ 只属于 daemon」这一豁免前提本身被钉住", () => {
+		// ① Pi 侧唯一构造点。daemon 侧唯一合法构造点是会话仓库（daemon 自己握凭证打上游）。
+		//    这两条**不再靠目录豁免**：豁免本身就是逃逸面（reviewer R1 / P2-1）。
+		expect(constructorSites("new DirectOneDevClient(")).toEqual([
+			"client-factory.ts",
+			"sessions/store.ts",
+		]);
+		expect(constructorSites("new UdsOneDevClient(")).toEqual(["client-factory.ts"]);
 
-		// 另一种 "绕过工厂" 的形态：工具层自己 new 一个 UDS 客户端。同样必须零处。
-		const udsSites = piSideSrcFiles(SRC)
-			.filter((file) => readFileSync(file, "utf8").includes("new UdsOneDevClient("))
-			.map((file) => path.relative(SRC, file));
-		expect(udsSites, "Pi 侧 UDS 客户端只允许工厂构造").toEqual(["client-factory.ts"]);
-		// 工厂的导入者只有一个（tool-runtime 的 makeClient）：工具不能绕过 makeClient 直接 createClient。
-		const importers = piSideSrcFiles(SRC)
-			.filter((file) => /from "\.{1,2}\/client-factory\.js"/.test(readFileSync(file, "utf8")))
-			.map((file) => path.relative(SRC, file));
-		expect(importers, "createClient 的消费者只有 makeClient").toEqual(["tool-runtime.ts"]);
+		// ② 工厂的导入者只有一个（tool-runtime 的 makeClient）：工具不能绕过 makeClient 直接 createClient。
+		//    判据走 moduleSpecifiers（单/双/反引号 + import() + require），不是只认双引号静态 import。
+		expect(importersOfModule("client-factory"), "createClient 的消费者只有 makeClient").toEqual([
+			"tool-runtime.ts",
+		]);
 
+		// ③ "sessions/ 只在 daemon 进程里用"是上面那条豁免的**前提**：它现在也是断言。
+		//    数据双向对账：任何新增导入者（尤其 Pi 侧）⇒ 红；删掉现有的 ⇒ 也红。
+		const sessionImporters = importersOfModule("sessions");
+		expect(sessionImporters).toEqual(["daemon/diagnostics.ts", "daemon/runtime.ts"]);
+		expect(sessionImporters.every((f) => f.startsWith("daemon/"))).toBe(true);
+
+		// ④ 工厂里唯一的直连入口就是显式开关那一行（不是"某个分支里恰好也 new 了一个"）。
 		const source = readFileSync(path.join(SRC, "client-factory.ts"), "utf8");
-		// ① 工厂里唯一的直连入口就是显式开关那一行（不是"某个分支里恰好也 new 了一个"）。
 		expect(source).toContain('if (transportKind() === "direct") return directClient(account);');
-		// ② 构造发生在 directClient 函数体内。
 		const start = source.indexOf("async function directClient");
 		expect(start).toBeGreaterThan(0);
 		const end = source.indexOf("\n}", start);
 		expect(source.slice(start, end)).toContain("new DirectOneDevClient(");
-		// ③ Pi 侧任何文件都不得把 Direct 构造写进 catch（静默回退的形态）。
-		for (const file of piSideSrcFiles(SRC)) {
-			expect(
-				readFileSync(file, "utf8"),
-				`${path.relative(SRC, file)} 出现 catch → Direct 兜底`
-			).not.toMatch(/catch[\s\S]{0,240}new DirectOneDevClient\(/);
+
+		// ⑤ 全 src（含 daemon/sessions）任何文件都不得把 Direct 构造写进 catch（静默回退的形态）。
+		//    两种缩写都要抓：直接 `new DirectOneDevClient(` 与经 `directClient(...)` 转发
+		//    （后者正是 R1 变异实测逃过纯 new 正则的形态）。
+		for (const file of srcTsFiles()) {
+			expect(readFileSync(file, "utf8"), `${relOf(file)} 出现 catch → Direct 兜底`).not.toMatch(
+				/catch[\s\S]{0,240}(new DirectOneDevClient\(|\bdirectClient\()/
+			);
 		}
 	});
 });
 
 describe("guard: 零-op 预检不启动 daemon（零 HTTP / 零 vault / 零 spawn）", () => {
-	/** 一碰就炸的运行时目录（symlink）+ 可达假上游：走到 daemon 路径就会响亮失败。 */
-	function explodingEnv(box: Sandbox, server: string): void {
-		writeConfig(box.configPath, { work: { server, token: "tok-zero" } }, "work");
+	/**
+	 * 一碰就炸的运行时目录（symlink）+ 可达假上游 + **会记账的 vault**：
+	 * 走到 daemon 路径 ⇒ DAEMON_SOCKET_INSECURE；走到 vault ⇒ 记账数变 1。
+	 */
+	function explodingEnv(box: Sandbox, server: string): { calls: () => number } {
+		const vault = fakeVault(box, ["secret-from-vault"]);
+		writeConfig(box.configPath, { work: { server, vaultKey: "zero-op/key" } }, "work");
 		const real = path.join(box.dir, "real-runtime");
 		mkdirSync(real, { mode: 0o700 });
 		const link = path.join(box.dir, "linked-runtime");
@@ -193,6 +242,8 @@ describe("guard: 零-op 预检不启动 daemon（零 HTTP / 零 vault / 零 spaw
 		vi.stubEnv("PI_ONEDEV_TOKEN", "");
 		vi.stubEnv("PI_ONEDEV_SOCKET_PATH", path.join(link, "daemon.sock"));
 		vi.stubEnv("PI_ONEDEV_TRANSPORT", "");
+		vi.stubEnv("PI_VAULT_BIN", vault.bin);
+		return vault;
 	}
 
 	function noDaemonArtifacts(box: Sandbox): void {
@@ -206,10 +257,10 @@ describe("guard: 零-op 预检不启动 daemon（零 HTTP / 零 vault / 零 spaw
 		}
 	}
 
-	it("action=template：返回模板目录/渲染结果，且不启动 daemon", async () => {
+	it("action=template：返回模板目录/渲染结果，且不启动 daemon、不碰 vault", async () => {
 		const box = sandbox("w5-td-zero-template-");
 		const fake = await startFakeOneDev(() => ({ status: 200, body: [] }));
-		explodingEnv(box, fake.base);
+		const vault = explodingEnv(box, fake.base);
 		const tools = await collectToolExecutors(ENTRY);
 		const runTool = tools.get("onedev_issue");
 		expect(runTool).toBeDefined();
@@ -224,14 +275,15 @@ describe("guard: 零-op 预检不启动 daemon（零 HTTP / 零 vault / 零 spaw
 		expect(rendered?.content[0]?.text).toContain("零-op 预检");
 
 		expect(fake.requests).toHaveLength(0);
+		expect(vault.calls(), "零-op 预检不该碰 vault").toBe(0);
 		noDaemonArtifacts(box);
 		await fake.close();
 	});
 
-	it("descriptionEdits 用在非 update 上：VALIDATION 信封，且不启动 daemon", async () => {
+	it("descriptionEdits 用在非 update 上：VALIDATION 信封，且不启动 daemon、不碰 vault", async () => {
 		const box = sandbox("w5-td-zero-edits-");
 		const fake = await startFakeOneDev(() => ({ status: 200, body: [] }));
-		explodingEnv(box, fake.base);
+		const vault = explodingEnv(box, fake.base);
 		const tools = await collectToolExecutors(ENTRY);
 		const result = await tools.get("onedev_issue")?.("zero-3", {
 			action: "get",
@@ -244,6 +296,7 @@ describe("guard: 零-op 预检不启动 daemon（零 HTTP / 零 vault / 零 spaw
 		};
 		expect(envelope).toMatchObject({ status: "error", code: "VALIDATION" });
 		expect(fake.requests).toHaveLength(0);
+		expect(vault.calls(), "前置校验不该碰 vault").toBe(0);
 		noDaemonArtifacts(box);
 		await fake.close();
 	});
