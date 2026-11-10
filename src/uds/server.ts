@@ -1,22 +1,17 @@
 /**
  * 协议服务端骨架（pi-onedev#172）。
  *
- * 🔴 W3 边界契约（本文件存在的唯一理由）：
- * 本文件只负责 **framing / 握手 / id 关联 / 取消分发 / 错误序列化 / 限额**。
- * `session.describe` 是纯协议信息（版本 + 会话键 + 能力表），由骨架直接回答；
- * `me` / `request` / `status` / `invalidate` 四类语义**全部委托**注入的 handlers。
- * W3 只需实现 handler + daemon 生命周期（socket 权限、所有权锁、闲置退出、代际隔离），
- * **不得**重写 framing / id 关联 / 取消分发——否则必然分裂成两套协议实现。
+ * 🔴 W3 边界契约：本文件只负责 **framing / 握手 / id 关联 / 取消分发 / 错误序列化 / 限额**；
+ * `session.describe` 由骨架直接回答，`me` / `request` / `status` / `invalidate` 四类语义
+ * **全部委托**注入的 handlers。W3 只实现 handler + daemon 生命周期（socket 权限、所有权锁、
+ * 闲置退出、代际隔离），**不得**重写 framing / id 关联 / 取消分发（否则必然分裂成两套协议）。
  *
- * 取消链（决议 #168）：客户端 cancel{requestId} -> 本骨架里该请求**自己的** AbortController
- * -> handler 把它接到下游 fetch。共享 me 的引用计数属于 handler（W3）：骨架保证"取消 A
- * 只 abort A 的 controller"，因此一个订阅者离开不会误伤其他订阅者。
+ * 取消链（决议 #168）：cancel{requestId} -> 该请求**自己的** AbortController -> handler 接到
+ * 下游 fetch。骨架只保证「取消 A 只 abort A 的 controller」；共享 me 的引用计数属于 handler（W3）。
  *
- * 边界语义：
- *  - 首帧必须是 hello；未知 major 直接 DAEMON_INCOMPATIBLE 并断开（不静默降级）。
- *  - 帧层损坏（非法 JSON / 超限）⇒ 一条 id-less fatal 帧后断开（无法关联 id 时的唯一出口）。
- *  - 校验失败但有 id ⇒ 关联错误帧，连接可继续用（可恢复的协议错误）。
- *  - 客户端断开 ⇒ 该连接所有在途 controller abort（handler 自己决定如何收尾）。
+ * 边界语义：首帧必须 hello（未知 major ⇒ DAEMON_INCOMPATIBLE，不降级）；帧层损坏 ⇒ 一条
+ * id-less fatal 帧后断开；校验失败但有 id ⇒ 关联错误帧、连接可续用；客户端断开 ⇒ 该连接
+ * 所有在途 controller abort。重复在途 id 为何是 fatal，见 `dispatch` 现场注释与 #172 评论。
  */
 import { unlinkSync } from "node:fs";
 import * as net from "node:net";
@@ -38,6 +33,7 @@ import type {
 	ServerFacts,
 	ValidatedCall,
 } from "../protocol/messages.js";
+import { SERVER_CAPABILITIES } from "../protocol/messages.js";
 import { validateRequestFrame } from "../protocol/validate.js";
 import { OneDevError } from "../runtime/error.js";
 import { type ConnectionState, createWire } from "./wire.js";
@@ -87,16 +83,6 @@ export interface ProtocolServer {
 	close(): Promise<void>;
 }
 
-/** 能力表（minor 兼容扩展的载体：客户端按能力名判断，不按版本号猜）。 */
-const CAPABILITIES: readonly string[] = [
-	"cancel",
-	"account.descriptor",
-	"request.binary.base64",
-	"session.describe",
-	"session.invalidate",
-	"runtime.status",
-];
-
 /** 一次 op 的结果（JSON 可序列化；二进制已在 HandlerResult -> RequestResult 里编码）。 */
 type OpResult = Record<string, unknown> | RequestResult | RuntimeStatus;
 
@@ -128,7 +114,7 @@ async function runCall(
 				account: call.account,
 				protocolMajor: PROTOCOL_MAJOR,
 				protocolMinor: PROTOCOL_MINOR,
-				capabilities: [...CAPABILITIES],
+				capabilities: [...SERVER_CAPABILITIES],
 			};
 		case "me":
 			return handlers.me(call.account, signal) as Promise<OpResult>;
@@ -181,15 +167,10 @@ export async function createProtocolServer(
 			wire.send(state, { id: call.id, ok: true, result: { cancelled: target !== undefined } });
 			return;
 		}
-		// 🔴 在途 id 重复 ⇒ 连接级 PROTOCOL_VIOLATION，**绝不覆盖**原 pending
-		// （pi-onedev#172 轮 2 / P2-2）。覆盖的后果是取消隔离被破坏：`cancel{requestId}` 只会
-		// 打到后写入的 controller，而先完成者 finally 再 delete 掉同一个 id，后续取消就落空。
-		//
-		// 为什么是 fatal 而不是"可恢复错误帧"：同 id 在途时，一条 `{id, ok:false}` 的错误帧
-		// 本身就会被客户端当成**原请求**的响应（pending 按 id 关联），也就是用它来修
-		// "劫持原请求"这件事的手段本身就是劫持。id 冲突在一条连接内不可消歧 ⇒ 按连接级
-		// 协议错误处理：id-less fatal 帧 + 断开（客户端所有 pending 以 PROTOCOL_VIOLATION 收尾），
-		// 服务端进程状态不受影响（新连接照常可用）。
+		// 🔴 在途 id 重复 ⇒ 连接级 PROTOCOL_VIOLATION，**绝不覆盖**原 pending（#172 轮 2 / P2-2）：
+		// 覆盖会破坏取消隔离（cancel 打到后写入的 controller，先完成者再 delete 使后续取消落空）；
+		// 而用 `{id, ok:false}` 错误帧「可恢复地」回答也不行——它按 id 会被当成**原请求**的响应，
+		// 即修劫持的手段本身就是劫持。完整理由（为何只能 fatal）在 pi-onedev#172 评论。
 		if (state.pending.has(call.id)) {
 			wire.respondError(
 				state,

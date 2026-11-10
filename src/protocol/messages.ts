@@ -103,6 +103,21 @@ export interface SessionDescription {
 	capabilities: string[];
 }
 
+/**
+ * 能力表（minor 兼容扩展的载体：客户端按能力名判断，不按版本号猜）。
+ *
+ * 住在 wire 类型旁边而不是 `uds/server.ts`：它是 `SessionDescription.capabilities` 的
+ * **唯一生产者**，属于“线上宣告的形状”。（pi-onedev#172 轮 3 / W-2：抽出后 server.ts 回到 300 行健康基准内。）
+ */
+export const SERVER_CAPABILITIES: readonly string[] = [
+	"cancel",
+	"account.descriptor",
+	"request.binary.base64",
+	"session.describe",
+	"session.invalidate",
+	"runtime.status",
+];
+
 /** 校验后的请求（按 op 收窄，server 侧据此分派；不做业务处理）。 */
 export type ValidatedCall =
 	| { op: "hello"; id: string; clientVersion?: string }
