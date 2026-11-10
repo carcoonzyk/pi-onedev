@@ -16,7 +16,13 @@
 import { type Stats, chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import { currentUid, errnoCode, errorMessage, insecureError } from "./fs-errors.js";
+import {
+	currentUid,
+	describeFileType,
+	errnoCode,
+	errorMessage,
+	insecureError,
+} from "./fs-errors.js";
 
 const DIR_NAME = "pi-onedev";
 const SOCKET_NAME = "daemon.sock";
@@ -69,14 +75,6 @@ export function resolveDaemonPaths(opts: PathOptions = {}): DaemonPaths {
 	};
 }
 
-function describeType(st: Stats): string {
-	if (st.isSymbolicLink()) return "a symbolic link";
-	if (st.isDirectory()) return "a directory";
-	if (st.isFile()) return "a regular file";
-	if (st.isSocket()) return "a socket";
-	return "an unsupported file type";
-}
-
 /**
  * 建立/校验运行时目录。返回真实 mode（0600/0700 语义的唯一事实来源）。
  * 已存在但过宽 ⇒ 收紧；symlink / 非目录 / 非自己 owner ⇒ 结构化失败且**不改动**它。
@@ -99,7 +97,7 @@ export function ensureRuntimeDir(
 	if (existing !== null) {
 		if (!existing.isDirectory())
 			throw insecureError(
-				`refusing to use daemon runtime directory ${dir}: expected a directory owned by this user, found ${describeType(existing)}`
+				`refusing to use daemon runtime directory ${dir}: expected a directory owned by this user, found ${describeFileType(existing)}`
 			);
 		if (existing.uid !== uid)
 			throw insecureError(
@@ -122,7 +120,7 @@ export function ensureRuntimeDir(
 		const after = lstatSync(dir);
 		if (!after.isDirectory() || after.isSymbolicLink())
 			throw insecureError(
-				`refusing to use daemon runtime directory ${dir}: after mkdir it is ${describeType(after)}`
+				`refusing to use daemon runtime directory ${dir}: after mkdir it is ${describeFileType(after)}`
 			);
 		if (after.uid !== uid)
 			throw insecureError(

@@ -48,6 +48,8 @@ const PHASE_OF: Record<FailureCauseCode, FailurePhase> = {
 	RUNTIME_BUSY: "request",
 	// 本地安全前置（权限/owner/路径类型）：行动是"修本地环境"，不是"重试网络"。
 	DAEMON_SOCKET_INSECURE: "config",
+	// env 会话与 daemon 启动环境不同源：请求根本没发出去（零上游），行动是换 daemon / 换账号。
+	DAEMON_ENV_MISMATCH: "config",
 	UNKNOWN: "connect",
 };
 
@@ -62,6 +64,7 @@ const ZERO_ATTEMPT: ReadonlySet<FailureCauseCode> = new Set<FailureCauseCode>([
 	"CREDENTIAL_LOCKED",
 	"CREDENTIAL_UNAVAILABLE",
 	"DAEMON_INCOMPATIBLE",
+	"DAEMON_ENV_MISMATCH",
 ]);
 
 /** 病因码 → 工具层信封 ErrorCode（两套面，别混：信封是给调用方分支的稳定面）。 */

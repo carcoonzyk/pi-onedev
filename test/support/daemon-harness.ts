@@ -134,6 +134,56 @@ export async function startFakeOneDev(handler: FakeHandler): Promise<FakeOneDev>
 	};
 }
 
+/**
+ * 假 pi-vault-rust：按调用顺序吐出 `secrets[i]`（用尽后吐最后一个，避免"越界即崩"混淆判据）。
+ * counter 文件记录**真实调用次数**——"刷新了几次 / 换代取了几次密钥"的唯一硬证据。
+ *
+ * `delayMs` 让凭证解析**慢下来**：并发接入用例需要两次准入真的在窗口里重叠，靠 setTimeout
+ * 之外的猜测（比如希望调度恰好交错）都不算判据。
+ */
+export function fakeVault(
+	sandbox: Sandbox,
+	secrets: string[],
+	opts: { delayMs?: number } = {}
+): { bin: string; calls: () => number } {
+	const counterPath = path.join(
+		sandbox.dir,
+		`vault-calls-${String(Math.random()).slice(2, 8)}.txt`
+	);
+	writeFileSync(counterPath, "0", { mode: 0o600 });
+	const bin = path.join(sandbox.dir, `fake-vault-${String(Math.random()).slice(2, 8)}.mjs`);
+	const script = [
+		"#!/usr/bin/env node",
+		'import { readFileSync, writeFileSync } from "node:fs";',
+		`const counter = ${JSON.stringify(counterPath)};`,
+		`const secrets = ${JSON.stringify(secrets)};`,
+		`const delayMs = ${String(opts.delayMs ?? 0)};`,
+		"const n = Number(readFileSync(counter, 'utf8')) || 0;",
+		"writeFileSync(counter, String(n + 1));",
+		"const emit = () => process.stdout.write(secrets[Math.min(n, secrets.length - 1)] + '\\n');",
+		"if (delayMs > 0) setTimeout(emit, delayMs); else emit();",
+	].join("\n");
+	writeFileSync(bin, script, { mode: 0o755 });
+	chmodSync(bin, 0o755);
+	return { bin, calls: () => Number(readFileSync(counterPath, "utf8")) };
+}
+
+/** 假 vault：直接以 locked 失败（stderr 是真实形态之一）。 */
+export function lockedVault(sandbox: Sandbox): string {
+	const bin = path.join(sandbox.dir, `fake-vault-locked-${String(Math.random()).slice(2, 8)}.mjs`);
+	writeFileSync(
+		bin,
+		[
+			"#!/usr/bin/env node",
+			'process.stderr.write("pi-vault-rust: vault is locked\\n");',
+			"process.exit(1);",
+		].join("\n"),
+		{ mode: 0o755 }
+	);
+	chmodSync(bin, 0o755);
+	return bin;
+}
+
 /** Basic 头里的 token（上游视角：换没换代，只看这一个字段）。 */
 export function basicToken(authorization: string): string {
 	const encoded = authorization.replace(/^Basic\s+/i, "");

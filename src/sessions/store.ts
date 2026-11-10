@@ -18,52 +18,29 @@
  *     等待；刷新 = 重新解析凭证 + 新一代；每条请求最多重试**一次**（重试路径不再刷新）。
  */
 import { DirectOneDevClient } from "../client.js";
+import { type SecretSink, createSecretSink } from "../daemon/secrets.js";
 import { accountScopeKey, accountSessionKey } from "../protocol/account.js";
 import type { AccountDescriptor } from "../protocol/messages.js";
 import type { ResolvedAccount } from "../types.js";
 import { type VaultFetcher, resolveCredential } from "../vault.js";
 import { credentialMaterialFingerprint, identityFingerprint } from "./identity.js";
+import {
+	type Admission,
+	type GenerationState,
+	type ScopeState,
+	type SessionStoreOptions,
+	createMutex,
+	exclusive,
+} from "./model.js";
 import { resolveDescriptor } from "./resolve.js";
 import type { InvalidateResult, SessionSnapshot } from "./views.js";
 
-export interface GenerationState {
-	generation: number;
-	sessionKey: string;
-	fingerprint: string;
-	descriptor: AccountDescriptor;
-	client: DirectOneDevClient;
-	inFlight: number;
-	retired: boolean;
-}
-
-interface ScopeState {
-	scopeKey: string;
-	counter: number;
-	current: GenerationState;
-	generations: Map<number, GenerationState>;
-	refreshing: Promise<void> | null;
-	lastAuth: { ok: boolean; at: number; code?: string } | null;
-}
-
-export interface Admission {
-	scopeKey: string;
-	sessionKey: string;
-	generation: number;
-	descriptor: AccountDescriptor;
-	client: DirectOneDevClient;
-	release(): void;
-}
-
-export interface SessionStoreOptions {
-	env?: NodeJS.ProcessEnv;
-	fetcher?: VaultFetcher;
-	now?: () => number;
-}
-
 export class SessionStore {
 	private readonly scopes = new Map<string, ScopeState>();
-	/** 已解析的凭证（只驻留内存）：daemon 返回任何错误/状态前用它们做客端脱敏。 */
-	private readonly secrets = new Set<string>();
+	/** 首建单飞的在飞表（scopeKey → 正在建的那个 scope）。 */
+	private readonly creating = new Map<string, Promise<ScopeState>>();
+	/** 已解析的凭证（只驻留内存）：daemon 返回错误/写日志前用它们脱敏。唯一登记处是 SecretSink。 */
+	private readonly secrets: SecretSink;
 	private readonly env: NodeJS.ProcessEnv;
 	private readonly fetcher: VaultFetcher | undefined;
 	private readonly now: () => number;
@@ -72,6 +49,7 @@ export class SessionStore {
 		this.env = opts.env ?? process.env;
 		this.fetcher = opts.fetcher;
 		this.now = opts.now ?? Date.now;
+		this.secrets = opts.secrets ?? createSecretSink();
 	}
 
 	/** 每次 RPC 的准入：重读配置 → 判定代际 → 借出该代的 client（并在 finally 归还）。 */
@@ -79,17 +57,9 @@ export class SessionStore {
 		const scopeKey = accountScopeKey(requested);
 		let scope = this.scopes.get(scopeKey);
 		if (scope === undefined) {
-			const resolved = resolveDescriptor(requested, this.env);
-			const first = await this.buildGeneration(resolved, 1);
-			scope = {
-				scopeKey,
-				counter: 1,
-				current: first,
-				generations: new Map([[first.generation, first]]),
-				refreshing: null,
-				lastAuth: null,
-			};
-			this.scopes.set(scopeKey, scope);
+			// 首建也必须**单飞**（轮 2 / P2-4）：否则两个并发首次准入各建一代，后写的覆盖先写的，
+			// 前一个 client 直接泄漏（它的凭证解析也白花一次）。
+			scope = await this.createScope(scopeKey, requested);
 		} else if (scope.refreshing !== null) {
 			// 决议 #167 §3：刷新期间**暂停该会话的新认证请求**（只暂停，不取消）。
 			await scope.refreshing;
@@ -98,7 +68,11 @@ export class SessionStore {
 		const material = credentialMaterialFingerprint(resolved.account);
 		const fingerprint = identityFingerprint(resolved.descriptor, material);
 		if (fingerprint !== scope.current.fingerprint) {
-			await this.rotate(scope, resolved, fingerprint);
+			// 换代的**唯一**入口：拿到互斥量后重新判定（别人可能刚换好同一代 ⇒ 直接复用）。
+			await exclusive(scope.mutex, async () => {
+				if (fingerprint === scope.current.fingerprint) return;
+				await this.rotate(scope, resolved, fingerprint);
+			});
 		}
 		const gen = scope.current;
 		gen.inFlight += 1;
@@ -133,7 +107,9 @@ export class SessionStore {
 			await scope.refreshing;
 			return retry(scope.current.client);
 		}
-		const gate = this.rotateAfterUnauthorized(scope, admission.descriptor);
+		const gate = exclusive(scope.mutex, () =>
+			this.rotateAfterUnauthorized(scope, admission.descriptor)
+		);
 		scope.refreshing = gate.then(
 			() => undefined,
 			() => undefined
@@ -161,7 +137,8 @@ export class SessionStore {
 		const material = credentialMaterialFingerprint(resolved.account);
 		// 显式失效 = **无条件换代**：删凭证（重新解析）+ 清 me 缓存（新 client）+ 重置代际状态。
 		// 进行中的请求不强取消：它们还持有旧 client 的引用，release 时才 dispose。
-		await this.rotate(scope, resolved, identityFingerprint(resolved.descriptor, material), true);
+		const fingerprint = identityFingerprint(resolved.descriptor, material);
+		await exclusive(scope.mutex, () => this.rotate(scope, resolved, fingerprint, true));
 		return {
 			invalidated: true,
 			sessionKey: scope.current.sessionKey,
@@ -198,8 +175,8 @@ export class SessionStore {
 	}
 
 	/** 已解析的凭证清单（唯一用途：daemon 侧脱敏；永不进入 wire / 日志 / 状态快照）。 */
-	knownSecrets(): string[] {
-		return [...this.secrets];
+	knownSecrets(): readonly string[] {
+		return this.secrets.all();
 	}
 
 	/** 进程收尾：释放全部 client 的计量订阅（引用计数归零才会真的退订 diagnostics）。 */
@@ -209,6 +186,34 @@ export class SessionStore {
 			scope.generations.clear();
 		}
 		this.scopes.clear();
+	}
+
+	/** 作用域首建的单飞（并发首次准入共用同一次凭证解析与同一个 client）。 */
+	private async createScope(scopeKey: string, requested: AccountDescriptor): Promise<ScopeState> {
+		const pending = this.creating.get(scopeKey);
+		if (pending !== undefined) return pending;
+		const created = (async (): Promise<ScopeState> => {
+			const resolved = resolveDescriptor(requested, this.env);
+			const first = await this.buildGeneration(resolved, 1);
+			const scope: ScopeState = {
+				scopeKey,
+				counter: 1,
+				current: first,
+				generations: new Map([[first.generation, first]]),
+				refreshing: null,
+				mutex: createMutex(),
+				lastAuth: null,
+			};
+			this.scopes.set(scopeKey, scope);
+			return scope;
+		})();
+		this.creating.set(scopeKey, created);
+		try {
+			return await created;
+		} finally {
+			// 失败（例如 vault locked）不得把后续准入永久钉死在这个 rejected promise 上。
+			this.creating.delete(scopeKey);
+		}
 	}
 
 	private retiredCount(scope: ScopeState): number {

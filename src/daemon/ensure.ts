@@ -43,6 +43,8 @@ export interface EnsureDaemonOptions {
 	/** 仅在**证明空闲**时替换不兼容的 daemon（默认 false = 只报错）。 */
 	replaceIncompatible?: boolean;
 	spawnFn?: typeof nodeSpawn;
+	/** 入口解析（默认 resolveDaemonEntry；测试可注入以驱动"解析抛错"路径）。 */
+	resolveEntry?: (moduleUrl: string) => string;
 	probeFn?: (socketPath: string, timeoutMs: number) => Promise<ProbeOutcome>;
 	sleepFn?: (ms: number) => Promise<void>;
 	killedFn?: (pid: number, signal: NodeJS.Signals) => void;
@@ -88,13 +90,37 @@ function peerOf(
 	};
 }
 
+/**
+ * 进程内 single-flight 的键：**所有**决定"要起哪个 daemon"的输入都必须进键。
+ *
+ * 🔴 病史（轮 2 / W-2）：键只有 `socketPath|replaceIncompatible` 时，两个调用方要不同的
+ * `daemonEnv`（PI_ONEDEV_IDLE_MS / PI_VAULT_BIN / PI_ONEDEV_TOKEN…）或不同入口，却共用一个
+ * promise ⇒ 后者的环境被前者静默决定。这是"去重"变成"串味"的经典形态。
+ * 键里的 daemonEnv 按键名排序，避免同一组环境因书写顺序不同被当成两次启动。
+ */
+function inflightKey(socketPath: string, opts: EnsureDaemonOptions): string {
+	const env = opts.daemonEnv;
+	const envKey =
+		env === undefined
+			? null
+			: Object.keys(env)
+					.sort()
+					.map((k) => [k, env[k]] as const);
+	return JSON.stringify([
+		socketPath,
+		opts.replaceIncompatible === true,
+		opts.entryPath ?? null,
+		envKey ?? null,
+	]);
+}
+
 export async function ensureDaemon(opts: EnsureDaemonOptions = {}): Promise<EnsureDaemonResult> {
 	const paths = resolveDaemonPaths({
 		...(opts.env === undefined ? {} : { env: opts.env }),
 		...(opts.socketPath === undefined ? {} : { socketPath: opts.socketPath }),
 		...(opts.runtimeDir === undefined ? {} : { runtimeDir: opts.runtimeDir }),
 	});
-	const key = `${paths.socketPath}|${String(opts.replaceIncompatible === true)}`;
+	const key = inflightKey(paths.socketPath, opts);
 	const existing = inflight.get(key);
 	if (existing !== undefined) return existing;
 	const started = runEnsure(paths, opts);
@@ -148,8 +174,11 @@ async function runEnsure(
 	}
 	if (!gateHeld) throw spawnTimeout(paths, timeoutMs, "spawn gate stayed busy");
 
-	const child = spawnDaemon(paths, opts);
+	// 🔴 spawnDaemon 必须在 try 内（轮 2 / W-2）：入口解析抛错时若跳过 finally，启动门会留在
+	// 盘上，之后 timeoutMs 内所有调用都得到误导性的「another spawner held the gate」——门是
+	// **一次性信号**，谁建的谁清，任何出口都必须清。
 	try {
+		const child = spawnDaemon(paths, opts);
 		const ready = await waitReady(probe, paths, timeoutMs, pollIntervalMs, nap);
 		if (ready === null)
 			throw spawnTimeout(paths, timeoutMs, `daemon child exit=${String(child.exitCode)}`);
@@ -179,7 +208,8 @@ function spawnTimeout(paths: DaemonPaths, timeoutMs: number, detail: string) {
 
 function spawnDaemon(paths: DaemonPaths, opts: EnsureDaemonOptions): ChildProcess {
 	// 🔴 传**本模块**的 import.meta.url：同源推导的起点必须是"当前已加载扩展"，不是 entry.ts 自己。
-	const entry = opts.entryPath ?? resolveDaemonEntry(import.meta.url);
+	const resolveEntry = opts.resolveEntry ?? resolveDaemonEntry;
+	const entry = opts.entryPath ?? resolveEntry(import.meta.url);
 	const env: NodeJS.ProcessEnv = {
 		...(opts.env ?? process.env),
 		...(opts.daemonEnv ?? {}),

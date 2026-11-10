@@ -8,7 +8,13 @@
  *     绝不删除（这是"防误删继任者"的机械判据，不靠时间窗口猜）。
  */
 import { type Stats, chmodSync, lstatSync, unlinkSync } from "node:fs";
-import { currentUid, errnoCode, errorMessage, insecureError } from "./fs-errors.js";
+import {
+	currentUid,
+	describeFileType,
+	errnoCode,
+	errorMessage,
+	insecureError,
+} from "./fs-errors.js";
 
 export interface SocketIdentity {
 	dev: number;
@@ -19,14 +25,6 @@ export interface SocketSecurity {
 	mode: number;
 	uid: number;
 	identity: SocketIdentity;
-}
-
-function describeType(st: Stats): string {
-	if (st.isSymbolicLink()) return "a symbolic link";
-	if (st.isDirectory()) return "a directory";
-	if (st.isFile()) return "a regular file";
-	if (st.isSocket()) return "a socket";
-	return "an unsupported file type";
 }
 
 /** 回收陈旧 socket（仅持锁 daemon）：返回是否真的替换了一个遗留 socket。 */
@@ -46,7 +44,7 @@ export function prepareSocketFile(socketPath: string): { replaced: boolean } {
 		);
 	if (!existing.isSocket())
 		throw insecureError(
-			`refusing to use ${socketPath}: expected a unix socket left by a previous daemon, found ${describeType(existing)}`
+			`refusing to use ${socketPath}: expected a unix socket left by a previous daemon, found ${describeFileType(existing)}`
 		);
 	try {
 		unlinkSync(socketPath);
@@ -70,7 +68,7 @@ export function enforceSocketFileSecurity(socketPath: string, expectUid?: number
 	}
 	if (st.isSymbolicLink() || !st.isSocket())
 		throw insecureError(
-			`refusing to serve on ${socketPath}: it is ${describeType(st)}, not a socket`
+			`refusing to serve on ${socketPath}: it is ${describeFileType(st)}, not a socket`
 		);
 	if (st.uid !== uid)
 		throw insecureError(

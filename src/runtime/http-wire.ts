@@ -106,7 +106,7 @@ export function buildApiUrl(server: string, path: string, query?: Query): string
 }
 
 /** Replace every occurrence of each secret with ***. */
-export function sanitize(text: string, secrets: string[]): string {
+export function sanitize(text: string, secrets: readonly string[]): string {
 	let out = text;
 	for (const s of secrets) {
 		if (s.length >= 8) out = out.split(s).join("***");

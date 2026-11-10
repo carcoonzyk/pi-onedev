@@ -36,18 +36,48 @@ function causeCode(err: unknown): string | undefined {
 	return err instanceof OneDevError ? err.cause?.code : undefined;
 }
 
-/** 一次 me 调用 + 它自己的记账事实（缓存命中 vs 真的打上游，两本不同的账）。 */
-async function attemptMe(
-	client: DirectOneDevClient,
-	signal: AbortSignal
-): Promise<{ user: unknown; facts: MeCallFacts }> {
-	const before = client.metricsSnapshot().me;
-	const user: unknown = await client.me(signal);
-	const after = client.metricsSnapshot().me;
+/** 一次 me 调用的**净事实**（缓存命中 vs 真的打上游，两本不同的账）。 */
+function meDelta(before: MeFacts, after: MeFacts): MeCallFacts {
 	const attempts = after.upstreamAttempts - before.upstreamAttempts;
 	const ok = after.upstreamOk - before.upstreamOk;
 	const cacheHits = after.cacheHits - before.cacheHits;
-	return { user, facts: { cached: cacheHits > 0 && attempts === 0, attempts, ok, cacheHits } };
+	return { cached: cacheHits > 0 && attempts === 0, attempts, ok, cacheHits };
+}
+
+interface MeFacts {
+	upstreamAttempts: number;
+	upstreamOk: number;
+	cacheHits: number;
+}
+
+/**
+ * 一次 me 调用 + 它自己的记账事实。
+ *
+ * 🔴 失败也要留下事实（pi-onedev#173 轮 2 / P1-2）：401 分支要在**新代 client** 上重试，
+ * 而新代 client 的基线是 0——若只在成功时取增量，被 401 打掉的那次上游尝试就凭空消失，
+ * 客户端账与 daemon 账从此互相矛盾。所以这里把"结果"和"记账"分开返回。
+ */
+type MeAttempt =
+	| { ok: true; user: unknown; facts: MeCallFacts }
+	| { ok: false; error: unknown; facts: MeCallFacts };
+
+async function attemptMe(client: DirectOneDevClient, signal: AbortSignal): Promise<MeAttempt> {
+	const before = client.metricsSnapshot().me;
+	try {
+		const user: unknown = await client.me(signal);
+		return { ok: true, user, facts: meDelta(before, client.metricsSnapshot().me) };
+	} catch (error) {
+		// 失败的那一次 attempts 同样要记账（401 重试在新代 client 上重新起算基线）。
+		return { ok: false, error, facts: meDelta(before, client.metricsSnapshot().me) };
+	}
+}
+
+/** 同一次 RPC 跨"首发 + 401 单刷重试"的合计事实（这是发给客户端的那本账）。 */
+function addFacts(a: MeCallFacts, b: MeCallFacts): MeCallFacts {
+	const attempts = a.attempts + b.attempts;
+	const ok = a.ok + b.ok;
+	const cacheHits = a.cacheHits + b.cacheHits;
+	return { cached: cacheHits > 0 && attempts === 0, attempts, ok, cacheHits };
 }
 
 export function createSessionHandlers(
@@ -58,19 +88,24 @@ export function createSessionHandlers(
 		async me(account: AccountDescriptor, signal: AbortSignal): Promise<unknown> {
 			const admission = await store.admit(account);
 			try {
-				let result: { user: unknown; facts: MeCallFacts };
-				try {
-					result = await attemptMe(admission.client, signal);
-				} catch (err) {
-					if (!isUnauthorized(err)) {
-						store.noteAuth(admission, false, causeCode(err));
-						throw err;
-					}
-					// 🔴 401 ⇒ 该会话 single-flight 刷新一次，然后**只重试一次**。
-					result = await store.refresh(admission, (client) => attemptMe(client, signal));
+				const first = await attemptMe(admission.client, signal);
+				if (first.ok) {
+					store.noteAuth(admission, true);
+					return meEnvelope(first.user, first.facts);
+				}
+				if (!isUnauthorized(first.error)) {
+					store.noteAuth(admission, false, causeCode(first.error));
+					throw first.error;
+				}
+				// 🔴 401 ⇒ 该会话 single-flight 刷新一次，然后**只重试一次**（重试不再刷新）。
+				const retry = await store.refresh(admission, (client) => attemptMe(client, signal));
+				if (!retry.ok) {
+					store.noteAuth(admission, false, causeCode(retry.error));
+					throw retry.error;
 				}
 				store.noteAuth(admission, true);
-				return meEnvelope(result.user, result.facts);
+				// 两段的账必须合成一本（P1-2）：否则客户端只看到重试那一次。
+				return meEnvelope(retry.user, addFacts(first.facts, retry.facts));
 			} finally {
 				admission.release();
 			}
@@ -114,9 +149,8 @@ export function createSessionHandlers(
 			}
 		},
 
-		async invalidate(account: AccountDescriptor): Promise<unknown> {
-			return store.invalidate(account);
-		},
+		// 直通（不包 async）：语义就是 store 的那一次调用，多一层 async 只会掩盖 rejection 路径。
+		invalidate: (account: AccountDescriptor) => store.invalidate(account),
 
 		async status(facts: ServerFacts): Promise<RuntimeStatus> {
 			return {

@@ -24,6 +24,30 @@ export interface DescribeAccountContext {
 	selection: { kind: "explicit" | "env" | "default"; accountName?: string };
 }
 
+/**
+ * env 账号的环境材料指纹（pi-onedev#173 轮 2 / P1-1；决议 #167 §1）。
+ *
+ * 输入是 env 合成的账号身份三件套：token 原文、server、login。输出是单向摘要
+ * （`env_` + sha256 前 32 hex）：**不含 token 原文**、不可逆、不能当 bearer 凭证用。
+ *
+ * 🔴 为什么它必须是**唯一**生产者：Pi 侧与 daemon 侧必须算出逐字相同的值，判据才成立。
+ * 两侧都从 `resolveAccount("env", …)` 拿账号、再走本函数，于是归一化（去尾斜杠、
+ * login 缺省 = 账号名）只发生一次——不在这里复制一份归一化逻辑。
+ */
+export function envMaterialFingerprint(account: {
+	token?: string;
+	server: string;
+	login?: string;
+	name?: string;
+}): string {
+	const canonical = JSON.stringify([
+		account.token ?? "",
+		account.server,
+		account.login ?? account.name ?? "",
+	]);
+	return `env_${createHash("sha256").update(canonical, "utf8").digest("hex").slice(0, 32)}`;
+}
+
 export function describeAccount(
 	account: ResolvedAccount,
 	ctx: DescribeAccountContext
@@ -44,6 +68,9 @@ export function describeAccount(
 		server: account.server,
 		login: account.login ?? account.name,
 		credential,
+		// env 会话的身份**包含环境变量**（决议 #167 §1）：不带上它，daemon 就只能用
+		// 自己的启动环境去猜，而"猜"正是轮 1 的反例。
+		...(kind === "env" ? { envMaterial: envMaterialFingerprint(account) } : {}),
 	};
 }
 
@@ -72,6 +99,8 @@ export function accountSessionKey(descriptor: AccountDescriptor): string {
 		descriptor.login,
 		descriptor.credential.kind,
 		descriptor.credential.vaultKey ?? "",
+		// env 材料指纹参与会话键：两把不同的 env token 不能共用一个会话（决议 #167 §1）。
+		descriptor.envMaterial ?? "",
 	]);
 	return `acct_${createHash("sha256").update(canonical).digest("hex").slice(0, 16)}`;
 }

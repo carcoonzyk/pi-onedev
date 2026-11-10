@@ -47,7 +47,7 @@ const PAYLOAD_KEYS: Record<Op, readonly string[]> = {
 	"runtime.status": [],
 };
 
-const ACCOUNT_KEYS = ["configPath", "selection", "server", "login", "credential"];
+const ACCOUNT_KEYS = ["configPath", "selection", "server", "login", "credential", "envMaterial"];
 const CREDENTIAL_KEYS = ["kind", "vaultKey"];
 const SELECTION_KINDS = ["explicit", "env", "default"];
 /** 原型污染键：query 的键来自对端，直接赋值会改原型链。 */
@@ -106,6 +106,15 @@ function validateAccount(value: unknown): AccountDescriptor {
 	if (parsed.username.length > 0 || parsed.password.length > 0)
 		throw violation("account.server must not embed credentials");
 	const login = requireString(value.login, "account.login");
+	// env 材料指纹（pi-onedev#173 轮 2 / P1-1）：只允许出现在 env 选择上，且必须是
+	// `env_<sha256 前 32 hex>` 的形状——它是摘要，不是 token 旁路（token 仍不是 UDS 字段）。
+	const envMaterial = value.envMaterial;
+	if (envMaterial !== undefined) {
+		if (kind !== "env")
+			throw violation("account.envMaterial is only allowed with selection.kind=env");
+		if (typeof envMaterial !== "string" || !/^env_[0-9a-f]{32}$/.test(envMaterial))
+			throw violation("account.envMaterial must be env_<32 hex>");
+	}
 	if (!isRecord(value.credential)) throw violation("account.credential must be an object");
 	assertKeys(value.credential, CREDENTIAL_KEYS, "account.credential");
 	const credentialKind = value.credential.kind;
@@ -118,6 +127,7 @@ function validateAccount(value: unknown): AccountDescriptor {
 			server,
 			login,
 			credential: { kind: "token" },
+			...(envMaterial === undefined ? {} : { envMaterial }),
 		};
 	}
 	if (credentialKind === "vaultKey") {
@@ -128,6 +138,7 @@ function validateAccount(value: unknown): AccountDescriptor {
 			server,
 			login,
 			credential: { kind: "vaultKey", vaultKey },
+			...(envMaterial === undefined ? {} : { envMaterial }),
 		};
 	}
 	throw violation("account.credential.kind must be token|vaultKey");

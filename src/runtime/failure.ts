@@ -62,6 +62,9 @@ export type FailureCauseCode =
 	// pi-onedev#173（W3）：运行时目录/socket/锁文件的权限、owner 或路径类型不合法。
 	// 行动路线与其它码完全不同（改权限/换目录），且必须**零传输尝试**、绝不 unlink 别人。
 	| "DAEMON_SOCKET_INSECURE"
+	// pi-onedev#173 轮 2（P1-1）：env 账号的会话身份与 daemon 启动时的环境身份不一致。
+	// 行动路线是"让 daemon 用同一 env 重启，或改用配置里的具名账号"——不是重试、不是降级。
+	| "DAEMON_ENV_MISMATCH"
 	| "UNKNOWN";
 
 /**
@@ -224,6 +227,17 @@ export function configInvalidCause(message: string): FailureCause {
  */
 export function socketInsecureCause(message: string): FailureCause {
 	return { code: "DAEMON_SOCKET_INSECURE", phase: "config", message, attempts: 0 };
+}
+
+/**
+ * env 账号无法证明与 daemon 同源（pi-onedev#173 轮 2 / P1-1；决议 #167 §1）。
+ *
+ * 🔴 为什么必须生成**独立病因码**而不是复用 HTTP_STATUS/401：这里的请求**一次都没发出去**
+ * （attempts 0、零上游），行动是"换掉 daemon 或用具名账号"，与"密钥被服务端拒绝"完全不同。
+ * 归到 401 会让 doctor 指引用户去刷新一个根本没被拒绝的 token。
+ */
+export function daemonEnvMismatchCause(message: string): FailureCause {
+	return { code: "DAEMON_ENV_MISMATCH", phase: "config", message, attempts: 0 };
 }
 
 /**

@@ -17,6 +17,7 @@ import { acquireOwnershipLock } from "./lock.js";
 import { createDiagnosticLogger } from "./log.js";
 import { ensureRuntimeDir, resolveDaemonPaths } from "./paths.js";
 import { type ShutdownReport, startDaemon } from "./runtime.js";
+import { createSecretSink } from "./secrets.js";
 
 export const EXIT_LOST_OWNERSHIP = 17;
 export const EXIT_INSECURE = 18;
@@ -52,7 +53,14 @@ async function main(): Promise<number> {
 	const env = process.env;
 	const instanceId = randomUUID();
 	const paths = resolveDaemonPaths({ env, socketPath: socketArg(process.argv.slice(2)) });
-	const log = createDiagnosticLogger({ filePath: env.PI_ONEDEV_DAEMON_LOG });
+	// 凭证登记处（轮 2 / P2-2）：**在第一条日志之前**就用启动环境里的 token 打底，
+	// 于是连"启动失败"这种最早期的日志也不会把 env token 写进盘（见 daemon-log-redaction 守卫）。
+	// 之后 SessionStore 每解析出一把密钥都往同一处登记 ⇒ 日志脱敏与错误脱敏读同一份事实。
+	const secrets = createSecretSink(env.PI_ONEDEV_TOKEN === undefined ? [] : [env.PI_ONEDEV_TOKEN]);
+	const log = createDiagnosticLogger({
+		filePath: env.PI_ONEDEV_DAEMON_LOG,
+		secrets: () => secrets.all(),
+	});
 	log("daemon-boot", { instanceId, pid: process.pid, socketPath: paths.socketPath });
 	try {
 		ensureRuntimeDir(paths.runtimeDir);
@@ -70,6 +78,7 @@ async function main(): Promise<number> {
 			idleMs: idleMsFrom(env),
 			env,
 			log,
+			secrets,
 			protocolMajor: Number.isInteger(override) ? override : PROTOCOL_MAJOR,
 		});
 		const signals: NodeJS.Signals[] = ["SIGTERM", "SIGINT"];

@@ -19,6 +19,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -248,7 +249,7 @@ describe("跨进程所有权锁：O_EXCL 仲裁 + 死者接替（#166 §1）", (
 		const second = await acquireOwnershipLock({
 			lockPath,
 			instanceId: "inst-B",
-			isAlive: () => true,
+			isOwnerAlive: () => true,
 		});
 		expect(second).toBeNull();
 		expect(readFileSync(lockPath, "utf8")).toBe(before);
@@ -266,7 +267,7 @@ describe("跨进程所有权锁：O_EXCL 仲裁 + 死者接替（#166 §1）", (
 		const second = await acquireOwnershipLock({
 			lockPath,
 			instanceId: "inst-B",
-			isAlive: () => false,
+			isOwnerAlive: () => false,
 		});
 		expect(second).not.toBeNull();
 		expect(readLockOwner(lockPath)?.instanceId).toBe("inst-B");
@@ -306,8 +307,87 @@ describe("跨进程所有权锁：O_EXCL 仲裁 + 死者接替（#166 §1）", (
 		const lockPath = path.join(dir, "daemon.lock");
 		await acquireOwnershipLock({ lockPath, instanceId: "inst-A" });
 		await expect(
-			acquireOwnershipLock({ lockPath, instanceId: "inst-B", uid: 99999, isAlive: () => false })
+			acquireOwnershipLock({
+				lockPath,
+				instanceId: "inst-B",
+				uid: 99999,
+				isOwnerAlive: () => false,
+			})
 		).rejects.toMatchObject({ cause: { code: "DAEMON_SOCKET_INSECURE" } });
+	});
+});
+
+describe("PID 复用：存活判据不能只看 pid 存在（#173 轮 2 / W-1）", () => {
+	/** 起一个真实长寿子进程（它的 pid 就是"被别人复用的 pid"）。 */
+	async function longLivedChild(): Promise<{ pid: number; stop(): void }> {
+		const child = spawn(
+			process.execPath,
+			["--input-type=module", "-e", "setTimeout(() => {}, 60000)"],
+			{
+				stdio: "ignore",
+			}
+		);
+		const pid = child.pid;
+		if (pid === undefined) throw new Error("child failed to spawn");
+		// 等 /proc/<pid> 出现（spawn 返回后极短时间内可能还读不到）。
+		for (let i = 0; i < 200; i += 1) {
+			try {
+				statSync(`/proc/${String(pid)}`);
+				break;
+			} catch {
+				await new Promise((r) => setTimeout(r, 10));
+			}
+		}
+		return { pid, stop: () => child.kill("SIGKILL") };
+	}
+
+	function writeOwnerFile(
+		lockPath: string,
+		owner: { pid: number; instanceId: string; startedAt: string }
+	): void {
+		writeFileSync(lockPath, `${JSON.stringify(owner)}\n`, { mode: 0o600 });
+	}
+
+	it("pid 活着但启动时间对不上 ⇒ 判陈旧并接管（PID 复用不得让接替永久失败）", async () => {
+		const dir = uniqueDir();
+		mkdirSync(dir, { mode: 0o700 });
+		const lockPath = path.join(dir, "daemon.lock");
+		const ghost = await longLivedChild();
+		try {
+			const realStart = statSync(`/proc/${String(ghost.pid)}`).ctime.getTime();
+			// 模拟"上一任 daemon 的 pid 被这个无关进程复用"：pid 存在，但它是另一条生命。
+			writeOwnerFile(lockPath, {
+				pid: ghost.pid,
+				instanceId: "inst-ghost",
+				startedAt: new Date(realStart - 3_600_000).toISOString(),
+			});
+			const taken = await acquireOwnershipLock({ lockPath, instanceId: "inst-successor" });
+			expect(taken).not.toBeNull();
+			expect(readLockOwner(lockPath)?.instanceId).toBe("inst-successor");
+			taken?.release();
+		} finally {
+			ghost.stop();
+		}
+	});
+
+	it("pid 活着且启动时间吻合 ⇒ 仍拿不到（加了时间判据也不能抢活锁）", async () => {
+		const dir = uniqueDir();
+		mkdirSync(dir, { mode: 0o700 });
+		const lockPath = path.join(dir, "daemon.lock");
+		const live = await longLivedChild();
+		try {
+			const realStart = statSync(`/proc/${String(live.pid)}`).ctime.getTime();
+			writeOwnerFile(lockPath, {
+				pid: live.pid,
+				instanceId: "inst-live",
+				startedAt: new Date(realStart).toISOString(),
+			});
+			const taken = await acquireOwnershipLock({ lockPath, instanceId: "inst-other" });
+			expect(taken).toBeNull();
+			expect(readLockOwner(lockPath)?.instanceId).toBe("inst-live");
+		} finally {
+			live.stop();
+		}
 	});
 });
 

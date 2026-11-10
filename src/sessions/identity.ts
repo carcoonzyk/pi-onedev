@@ -46,6 +46,9 @@ export function identityFingerprint(
 		descriptor.login,
 		descriptor.credential.kind,
 		descriptor.credential.vaultKey ?? "",
+		// env 材料指纹（决议 #167 §1「env 会话指纹包含相关环境变量」）：两把不同的 env
+		// token 必须落在不同代际上，而不是"同一个账号换了个凭证却看不出来"。
+		descriptor.envMaterial ?? "",
 		credentialMaterial,
 	]);
 	return `id_${createHash("sha256").update(canonical).digest("hex").slice(0, 24)}`;

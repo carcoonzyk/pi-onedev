@@ -18,7 +18,7 @@ import type * as net from "node:net";
 import { decodeBase64Binary, encodeBase64Binary } from "../protocol/binary.js";
 import { cancelledError, protocolError } from "../protocol/errors.js";
 import { type ProtocolLimits, defaultLimits } from "../protocol/limits.js";
-import { readMeEnvelope } from "../protocol/me-result.js";
+import { type MeCallFacts, readMeEnvelope } from "../protocol/me-result.js";
 import type { AccountDescriptor, RequestResult, SessionDescription } from "../protocol/messages.js";
 import type {
 	ClientMetricsSnapshot,
@@ -188,15 +188,30 @@ export class UdsOneDevClient implements OneDevClientContract {
 			// 不带信封（W2 测试替身）则保持"客户端不记账"的旧行为。
 			const envelope = readMeEnvelope(result);
 			if (envelope === null) return result as User;
-			if (envelope.me.cached) this.metrics.recordMeCacheHit();
-			else {
-				this.metrics.recordMeAttempt();
-				if (envelope.me.ok > 0) this.metrics.recordMeOk();
-			}
+			this.recordMeFacts(envelope.me);
 			return envelope.user as User;
 		} finally {
 			this.metrics.recordRequest("GET", performance.now() - started);
 		}
+	}
+
+	/**
+	 * 把 daemon 的**本次**账原样折进客户端这三本账（pi-onedev#173 验收项 / 轮 2 P1-2）。
+	 *
+	 * 🔴 必须按 `attempts` / `ok` / `cacheHits` 的**真实次数**入账，不能按"这次调用成功了吗"
+	 * 入账：一次 me RPC 可能在 401 后重试一次 ⇒ attempts 2、ok 1。按 1/1 入账会让客户端与
+	 * daemon 的两本账互相矛盾（轮 1 的实测反例），而这三本账正是 doctor 在 UDS 路径上的仪器。
+	 *
+	 * 上界是防御性的：单次 me RPC 至多 2 次上游尝试（首发 + 单刷重试一次），这里给 8 的余量，
+	 * 保证对端返回 NaN/Infinity/溢出值时本进程不会进无界循环。
+	 */
+	private recordMeFacts(facts: MeCallFacts): void {
+		const cap = 8;
+		const count = (value: number): number =>
+			Number.isFinite(value) ? Math.max(0, Math.min(cap, Math.trunc(value))) : 0;
+		for (let i = 0; i < count(facts.cacheHits); i += 1) this.metrics.recordMeCacheHit();
+		for (let i = 0; i < count(facts.attempts); i += 1) this.metrics.recordMeAttempt();
+		for (let i = 0; i < count(facts.ok); i += 1) this.metrics.recordMeOk();
 	}
 
 	metricsSnapshot(): ClientMetricsSnapshot {

@@ -6,20 +6,33 @@
  * 因此：每条消息先过 mask（凭证永不入日志），写失败一律吞掉（日志坏了不能拖垮 daemon）。
  */
 import { appendFileSync } from "node:fs";
+import { sanitize } from "../runtime/http-wire.js";
 
 export type DiagnosticLogger = (event: string, data?: Record<string, unknown>) => void;
 
 export interface LoggerOptions {
 	filePath?: string;
 	mask?: (text: string) => string;
+	/**
+	 * 凭证提供者（`SecretSink.all`）：**每条日志**现取一次，命中的片段替换成 `***`。
+	 *
+	 * 🔴 为什么不是一次性注入字符串数组：daemon 在生命周期里会不断解析出新的密钥
+	 * （换代、401 刷新、多账号），注入式的快照必然落后于真实集合。轮 2 / P2-2 之前这里
+	 * 根本没有脱敏（默认 mask 是恒等函数），`main.ts` 的 err.message 原样落盘。
+	 */
+	secrets?: () => readonly string[];
 	now?: () => number;
 }
 
 export function createDiagnosticLogger(opts: LoggerOptions = {}): DiagnosticLogger {
 	const filePath = opts.filePath;
 	if (filePath === undefined || filePath.length === 0) return () => {};
-	const mask = opts.mask ?? ((text: string) => text);
 	const now = opts.now ?? Date.now;
+	const mask = (text: string): string => {
+		const masked = opts.mask === undefined ? text : opts.mask(text);
+		const secrets = opts.secrets?.() ?? [];
+		return secrets.length === 0 ? masked : sanitize(masked, [...secrets]);
+	};
 	return (event, data) => {
 		try {
 			let line: string;

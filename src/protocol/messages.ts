@@ -56,6 +56,18 @@ export interface AccountDescriptor {
 	server: string;
 	login: string;
 	credential: AccountCredential;
+	/**
+	 * **env 账号的环境材料指纹**（pi-onedev#173 轮 2 / P1-1；决议 #167 §1）。
+	 *
+	 * env 账号的凭证不在配置里，而在**进程环境**里——daemon 用自己启动时的
+	 * `PI_ONEDEV_TOKEN` 解析，就会静默把启动者的 token 交给后来任何一个 Pi 会话。
+	 * 所以 env 会话必须自带一个**不可逆**的材料指纹（sha256(token|server|login)）：
+	 * daemon 只在它与**自己** env 算出的值逐字相等时才继续，否则 DAEMON_ENV_MISMATCH。
+	 *
+	 * 它是单向摘要、不是 bearer 凭证，也不是 token 本身（token 仍然永不进入 UDS 字段）；
+	 * 缺失同样被视为"无法证明同源" ⇒ fail-closed。仅 `selection.kind === "env"` 允许携带。
+	 */
+	envMaterial?: string;
 }
 
 /** 受约束的认证请求：只允许方法 + OneDev 相对 API 路径 + query + body。 */

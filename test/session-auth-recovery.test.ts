@@ -7,8 +7,6 @@
  *  - 其他账号/服务端不受影响（A 的 401 不触发 B 的刷新）；
  *  - vault locked ⇒ cause.code CREDENTIAL_LOCKED + phase credential（零上游请求）。
  */
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
-import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AccountDescriptor } from "../src/protocol/messages.js";
 import { UdsOneDevClient } from "../src/uds/client.js";
@@ -17,6 +15,8 @@ import {
 	basicToken,
 	cleanupSandbox,
 	ensureDaemonInProcess,
+	fakeVault,
+	lockedVault,
 	makeSandbox,
 	startFakeOneDev,
 	writeConfig,
@@ -26,44 +26,6 @@ const BOXES: Sandbox[] = [];
 afterEach(() => {
 	for (const box of BOXES.splice(0)) cleanupSandbox(box);
 });
-
-/**
- * 假 pi-vault-rust：按调用顺序吐出 secrets[i]（用尽后吐最后一个，避免"越界即崩"混淆判据）。
- * counter 文件记录**真实调用次数**——这就是"刷新了几次"的唯一硬证据。
- */
-function fakeVault(sb: Sandbox, secrets: string[]): { bin: string; calls: () => number } {
-	const counterPath = path.join(sb.dir, "vault-calls.txt");
-	writeFileSync(counterPath, "0", { mode: 0o600 });
-	const bin = path.join(sb.dir, "fake-vault.mjs");
-	const script = [
-		"#!/usr/bin/env node",
-		'import { readFileSync, writeFileSync } from "node:fs";',
-		`const counter = ${JSON.stringify(counterPath)};`,
-		`const secrets = ${JSON.stringify(secrets)};`,
-		"const n = Number(readFileSync(counter, 'utf8')) || 0;",
-		"writeFileSync(counter, String(n + 1));",
-		"process.stdout.write(secrets[Math.min(n, secrets.length - 1)] + '\\n');",
-	].join("\n");
-	writeFileSync(bin, script, { mode: 0o755 });
-	chmodSync(bin, 0o755);
-	return { bin, calls: () => Number(readFileSync(counterPath, "utf8")) };
-}
-
-/** 假 vault：直接以 locked 失败（stderr 是真实形态之一）。 */
-function lockedVault(sb: Sandbox): string {
-	const bin = path.join(sb.dir, "fake-vault-locked.mjs");
-	writeFileSync(
-		bin,
-		[
-			"#!/usr/bin/env node",
-			'process.stderr.write("pi-vault-rust: vault is locked\\n");',
-			"process.exit(1);",
-		].join("\n"),
-		{ mode: 0o755 }
-	);
-	chmodSync(bin, 0o755);
-	return bin;
-}
 
 function vaultAccount(
 	sb: Sandbox,
@@ -180,6 +142,44 @@ describe("401 ⇒ 该会话 single-flight 刷新一次（#167 §3）", () => {
 		}
 		await fake.close();
 	});
+});
+
+describe("me 的 401 单刷：三本账不丢账（#173 验收项 / 轮 2 P1-2）", () => {
+	it(
+		"me 先 401 后 200 ⇒ 客户端与 daemon 快照均 { attempts:2, ok:1, cacheHits:0 }",
+		{ timeout: 40_000 },
+		async () => {
+			const sb = makeSandbox("w3-auth-me401-");
+			BOXES.push(sb);
+			const oldToken = `${"m".repeat(31)}a`;
+			const newToken = `${"m".repeat(31)}b`;
+			const fake = await startFakeOneDev((req) =>
+				basicToken(req.authorization) === oldToken
+					? { status: 401, body: { error: "unauthorized" } }
+					: { status: 200, body: { id: 7, name: "work" } }
+			);
+			writeConfig(sb.configPath, { work: { server: fake.base, vaultKey: "work-key" } }, "work");
+			const vault = fakeVault(sb, [oldToken, newToken]);
+			await ensureDaemonInProcess(sb, { extraEnv: { PI_VAULT_BIN: vault.bin } });
+			const cli = new UdsOneDevClient({
+				socketPath: sb.socketPath,
+				account: vaultAccount(sb, fake.base, "work-key"),
+			});
+			try {
+				await expect(cli.me()).resolves.toMatchObject({ id: 7 });
+				// 上游确实被打了两次（首发 401 + 单刷重试），两本账必须以同一个数收尾。
+				expect(fake.requests.filter((r) => r.path.endsWith("/users/me"))).toHaveLength(2);
+				const clientLedger = cli.metricsSnapshot().me;
+				expect(clientLedger).toEqual({ upstreamAttempts: 2, upstreamOk: 1, cacheHits: 0 });
+				const status = await cli.runtimeStatus();
+				const sessions = (status.detail as { sessions: Array<{ me: unknown }> }).sessions;
+				expect(sessions[0]?.me).toEqual(clientLedger);
+			} finally {
+				cli.close();
+			}
+			await fake.close();
+		}
+	);
 });
 
 describe("vault 故障：保留具体病因（#167 §3）", () => {

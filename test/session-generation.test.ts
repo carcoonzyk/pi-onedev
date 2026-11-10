@@ -18,6 +18,7 @@ import {
 	basicToken,
 	cleanupSandbox,
 	ensureDaemonInProcess,
+	fakeVault,
 	makeSandbox,
 	rewriteConfigSameStat,
 	startFakeOneDev,
@@ -121,6 +122,57 @@ describe("配置换代：内容变化即新代（不靠 mtime/尺寸）", () => 
 				writeConfig(sb.configPath, { work: { server: fake.base, token: TOKEN_A } }, "work");
 				await expect(cli.get("/issues")).resolves.toMatchObject({ id: 1 });
 				expect(fake.requests).toHaveLength(2);
+			} finally {
+				cli.close();
+			}
+			await fake.close();
+		}
+	);
+});
+
+describe("并发准入：同一次配置变化只换一代（#173 轮 2 / P2-4）", () => {
+	it(
+		"两个并发请求撞上同一次配置变化 ⇒ 凭证只多取一次、代际只 +1",
+		{ timeout: 40_000 },
+		async () => {
+			const sb = makeSandbox("w3-gen-race-");
+			BOXES.push(sb);
+			const fake = await startFakeOneDev(() => ({ status: 200, body: { id: 1 } }));
+			writeConfig(sb.configPath, { work: { server: fake.base, vaultKey: "key-a" } }, "work");
+			// 凭证解析故意慢 250ms：两次准入必须真的在窗口里重叠（不靠调度碰运气）。
+			const vault = fakeVault(sb, [TOKEN_A, TOKEN_B], { delayMs: 250 });
+			await ensureDaemonInProcess(sb, { extraEnv: { PI_VAULT_BIN: vault.bin } });
+			const cli = new UdsOneDevClient({
+				socketPath: sb.socketPath,
+				account: {
+					configPath: sb.configPath,
+					selection: { kind: "explicit", accountName: "work" },
+					server: fake.base,
+					login: "work",
+					credential: { kind: "vaultKey", vaultKey: "key-a" },
+				},
+			});
+			try {
+				await cli.get("/warm");
+				const callsAfterWarm = vault.calls();
+				expect(callsAfterWarm).toBe(1);
+				// 同尺寸同 mtime 只改内容（key-a → key-b）：换代不靠 mtime，且两次准入读到的是同一份新配置。
+				rewriteConfigSameStat(
+					sb.configPath,
+					JSON.stringify({
+						defaultAccount: "work",
+						accounts: { work: { server: fake.base, vaultKey: "key-b" } },
+					})
+				);
+				const [one, two] = await Promise.all([cli.get("/one"), cli.get("/two")]);
+				expect(one).toMatchObject({ id: 1 });
+				expect(two).toMatchObject({ id: 1 });
+				// 只多取一次密钥：并发准入不得各自建一代（否则 vault 会被多打一次）。
+				expect(vault.calls() - callsAfterWarm).toBe(1);
+				const status = await cli.runtimeStatus();
+				const sessions = (status.detail as { sessions: Array<Record<string, unknown>> }).sessions;
+				expect(sessions).toHaveLength(1);
+				expect(sessions[0]?.generation).toBe(2);
 			} finally {
 				cli.close();
 			}

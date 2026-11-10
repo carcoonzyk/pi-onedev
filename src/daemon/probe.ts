@@ -15,7 +15,7 @@ import { PROTOCOL_MAJOR, PROTOCOL_MINOR, defaultLimits } from "../protocol/limit
 import type { HelloAck } from "../protocol/messages.js";
 import { validateResponseFrame } from "../protocol/validate.js";
 import type { OneDevError } from "../runtime/error.js";
-import { insecureError } from "./fs-errors.js";
+import { errnoCode, insecureError } from "./fs-errors.js";
 
 export type ProbeOutcome =
 	| { status: "ready"; ack: HelloAck }
@@ -37,14 +37,6 @@ export interface DaemonStateFile {
 	connections: number;
 	activeRequests: number;
 	updatedAt: string;
-}
-
-function errnoCode(err: unknown): string {
-	if (typeof err === "object" && err !== null) {
-		const code = (err as { code?: unknown }).code;
-		if (typeof code === "string") return code;
-	}
-	return "";
 }
 
 function readFirstLine(socket: net.Socket, timeoutMs: number): Promise<string> {

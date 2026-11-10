@@ -1,0 +1,134 @@
+/**
+ * daemon 诊断日志**不得**写出凭证（pi-onedev#173 轮 2 / P2-2）。
+ *
+ * 病史：轮 1 的"日志 0 处泄漏"只是人工 grep —— `log.ts` 的默认 mask 是恒等函数，
+ * `main.ts` 的 `daemon-fatal` 又把 `err.message` 原样落盘。没有人看这条不变量，
+ * 于是"哪天有人把一个带凭证的错误消息塞进 log()"不会有任何测试变红。
+ *
+ * 判据分两层：
+ *  ① **强制泄漏形态**（行为红）：让 daemon 启动失败，且失败消息里**必然**含凭证
+ *     （把 token 放进 PI_ONEDEV_RUNTIME_DIR 路径）⇒ 盘上的 JSONL 必须是脱敏后的；
+ *  ② **正常会话**（回归守卫）：真实 daemon 跑完整生命周期后，日志里没有任何 token /
+ *     "Basic " / Authorization 片段。
+ */
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import * as path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { createDiagnosticLogger } from "../src/daemon/log.js";
+import { UdsOneDevClient } from "../src/uds/client.js";
+import {
+	DAEMON_ENTRY,
+	type Sandbox,
+	cleanupSandbox,
+	daemonPid,
+	ensureDaemonInProcess,
+	makeSandbox,
+	socketExists,
+	startFakeOneDev,
+	waitFor,
+	waitForExit,
+	writeConfig,
+} from "./support/daemon-harness.js";
+
+const BOXES: Sandbox[] = [];
+const EXTRA: string[] = [];
+afterEach(() => {
+	for (const box of BOXES.splice(0)) cleanupSandbox(box);
+	for (const dir of EXTRA.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+/** 只可能来自凭证的形态：token 原文、Basic 头、Authorization 字段名。 */
+function leaks(text: string, token: string): string[] {
+	const found: string[] = [];
+	if (text.includes(token)) found.push("token");
+	if (/basic\s/i.test(text)) found.push("basic");
+	if (/authorization/i.test(text)) found.push("authorization");
+	return found;
+}
+
+describe("logger 的凭证提供者是**现取**的（P2-2 机制层）", () => {
+	it("生命周期中新解析出的密钥立即生效（不是启动时的一次性快照）", () => {
+		const dir = mkdtempSync("/mnt/tmp/w3-log-unit-");
+		EXTRA.push(dir);
+		const file = path.join(dir, "daemon.jsonl");
+		const live: string[] = [];
+		const log = createDiagnosticLogger({ filePath: file, secrets: () => live });
+		log("startup", { message: "nothing secret yet" });
+		live.push("late-resolved-token-0001");
+		log("later", { message: "boom late-resolved-token-0001 tail" });
+		const lines = readFileSync(file, "utf8").trim().split("\n");
+		expect(lines[1]).not.toContain("late-resolved-token-0001");
+		expect(lines[1]).toContain("***");
+		// 负控：还没有密钥时不得无端打码（否则"含 ***"就成了恒真断言）。
+		expect(lines[0]).not.toContain("***");
+	});
+});
+
+describe("daemon 日志脱敏（#173 轮 2 / P2-2）", () => {
+	it(
+		"启动失败且错误消息里带凭证 ⇒ 盘上日志必须脱敏（强制泄漏形态）",
+		{ timeout: 30_000 },
+		async () => {
+			const sb = makeSandbox("w3-log-leak-");
+			BOXES.push(sb);
+			const token = `${"z".repeat(24)}leak-token`;
+			// 让"运行时目录"本身就是一个普通文件，且**路径里带 token**：ensureRuntimeDir 的
+			// 结构化错误消息必然包含这个路径 ⇒ main.ts 的 daemon-fatal 必然把 token 交给 logger。
+			const blocked = path.join(sb.dir, token);
+			writeFileSync(blocked, "not a directory", { mode: 0o600 });
+
+			const child = spawn(process.execPath, [DAEMON_ENTRY], {
+				stdio: "ignore",
+				env: {
+					...process.env,
+					NODE_OPTIONS: "",
+					PI_ONEDEV_TOKEN: token,
+					PI_ONEDEV_RUNTIME_DIR: blocked,
+					PI_ONEDEV_DAEMON_LOG: sb.logPath,
+				},
+			});
+			expect(await waitForExit(child)).toBe(18);
+
+			const text = readFileSync(sb.logPath, "utf8");
+			expect(text).toContain("daemon-fatal");
+			expect(leaks(text, token)).toEqual([]);
+			expect(text).toContain("***");
+		}
+	);
+
+	it("正常会话全生命周期后，日志里没有任何凭证形态", { timeout: 40_000 }, async () => {
+		const sb = makeSandbox("w3-log-clean-");
+		BOXES.push(sb);
+		const token = `${"y".repeat(24)}quiet-token`;
+		const fake = await startFakeOneDev(() => ({ status: 200, body: { id: 1 } }));
+		writeConfig(sb.configPath, { work: { server: fake.base, token } }, "work");
+		await ensureDaemonInProcess(sb);
+		const cli = new UdsOneDevClient({
+			socketPath: sb.socketPath,
+			account: {
+				configPath: sb.configPath,
+				selection: { kind: "explicit", accountName: "work" },
+				server: fake.base,
+				login: "work",
+				credential: { kind: "token" },
+			},
+		});
+		try {
+			await cli.get("/issues");
+			await cli.me();
+		} finally {
+			cli.close();
+		}
+		const pid = daemonPid(sb);
+		expect(pid).not.toBeNull();
+		process.kill(pid as number, "SIGTERM");
+		await waitFor(() => !socketExists(sb), 10_000, "daemon exited after SIGTERM");
+
+		const text = readFileSync(sb.logPath, "utf8");
+		expect(text).toContain("daemon-started");
+		expect(text).toContain("daemon-stopped");
+		expect(leaks(text, token)).toEqual([]);
+		await fake.close();
+	});
+});

@@ -4,6 +4,7 @@
  * 为什么单独一层：paths / socket-file / lock 三个模块都要回答同一件事——"这个 errno 是什么，
  * 以及它该不该变成一个 DAEMON_SOCKET_INSECURE 结构化失败"。判据只有一份，不写三份 switch。
  */
+import type { Stats } from "node:fs";
 import { OneDevError } from "../runtime/error.js";
 import { socketInsecureCause } from "../runtime/failure.js";
 
@@ -14,6 +15,21 @@ export function errnoCode(err: unknown): string {
 		if (typeof code === "string") return code;
 	}
 	return "";
+}
+
+/**
+ * `lstat` 结果的人类可读类型（**唯一**判据）。
+ *
+ * 为什么单独一件而不是在两个模块里各写一份（轮 2 / P2-3）：`paths.ts` 与
+ * `socket-file.ts` 都要把"这里其实是个 symlink / 普通文件 / 目录"写进结构化错误，
+ * 文案必须一致——两副本一旦分叉，用户在两个阶段看到两种对同一种东西的称呼。
+ */
+export function describeFileType(st: Stats): string {
+	if (st.isSymbolicLink()) return "a symbolic link";
+	if (st.isDirectory()) return "a directory";
+	if (st.isFile()) return "a regular file";
+	if (st.isSocket()) return "a socket";
+	return "an unsupported file type";
 }
 
 export function errorMessage(err: unknown): string {

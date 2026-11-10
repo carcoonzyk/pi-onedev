@@ -19,6 +19,7 @@ import { IdleLease } from "./lease.js";
 import { readLockOwner } from "./lock.js";
 import type { DiagnosticLogger } from "./log.js";
 import type { DaemonPaths } from "./paths.js";
+import type { SecretSink } from "./secrets.js";
 import {
 	type SocketIdentity,
 	type SocketSecurity,
@@ -35,6 +36,8 @@ export interface StartDaemonOptions {
 	env?: NodeJS.ProcessEnv;
 	protocolMajor?: number;
 	log?: DiagnosticLogger;
+	/** 凭证登记处（`main.ts` 注入；缺省自建）。日志与错误脱敏读同一份。 */
+	secrets?: SecretSink;
 	/** 排空进行中请求的宽限（默认 2000ms；测试可压到 200ms）。 */
 	drainGraceMs?: number;
 	/** 租约/状态 tick（默认 idleMs/4 夹在 25..500ms）。 */
@@ -70,7 +73,10 @@ export async function startDaemon(opts: StartDaemonOptions): Promise<RunningDaem
 	const env = opts.env ?? process.env;
 	const log = opts.log ?? (() => {});
 	const replaced = prepareSocketFile(paths.socketPath);
-	const store = new SessionStore({ env });
+	const store = new SessionStore({
+		env,
+		...(opts.secrets === undefined ? {} : { secrets: opts.secrets }),
+	});
 	const lease = new IdleLease(opts.idleMs);
 	const startedAt = new Date().toISOString();
 	const protocolMajor = opts.protocolMajor ?? PROTOCOL_MAJOR;
