@@ -58,7 +58,7 @@ export interface ClientObservation {
 	protocolViolations: number;
 	/** 最近一条违规的结构化原因（未发生过为 null）。 */
 	lastViolation: ProtocolViolation | null;
-	/** 淘汰窗口内**合法晚到帧**的计数（与违规分账）。 */
+	/** **被挤出保留窗口后仍属合法**的晚到帧计数（与违规分账）。 */
 	evictedLateCount: number;
 	/** 淘汰窗口溢出的单向 latch。 */
 	evictedOverflowed: boolean;

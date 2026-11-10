@@ -111,7 +111,13 @@ export class ProtocolConnection {
 		return !this.closed;
 	}
 
-	/** 当前保留的已作废 id 数量（长命连接的内存上界；W6 doctor 观测位）。 */
+	/**
+	 * 当前保留的已作废 id 数量（长命连接的内存上界）。
+	 *
+	 * 唯一消费者是 `test/guards/voided-bounded.guard.test.ts`（断言两层窗口都不越界）；
+	 * **doctor 不消费它** —— 报告面的三项协议事实是 protocolViolations / evictedLateCount /
+	 * evictedOverflowed（#176 验收项 1–3），别给这个 getter 挂"W6 观测位"的名头。
+	 */
 	get voidedCount(): number {
 		return this.voided.size;
 	}

@@ -8,13 +8,16 @@
  * 数据源只有 `runtime.status` 的会话快照（daemon 侧真实账本）：doctor 不自己估。
  */
 import type { SessionView } from "../status-view.js";
-import type { ItemStatus, RawItem } from "../types.js";
+import type { ItemStatus, ProbeFact, RawItem } from "../types.js";
+import { failureCodesOf, provenanceText } from "./provenance.js";
 
 export interface RuntimeFacts {
 	sessions: SessionView[] | null;
 	statusError: { code: string | undefined; message: string } | null;
 	daemonConnections: number | null;
 	daemonActiveRequests: number | null;
+	/** 本次 doctor 的 me 探针（它自己会写 `lastAuth` ⇒ 最近错误必须标注取样来源）。 */
+	probe: ProbeFact;
 }
 
 function statusOf(facts: RuntimeFacts, item: RawItem): RawItem {
@@ -91,22 +94,23 @@ export function runtimeItems(facts: RuntimeFacts): RawItem[] {
 			closedFailures > 0 ? "WARN" : "PASS",
 			// 队列拒绝在容量项里已经报过；这里只关心"最近一次认证的阶段与 attempts"。
 		]),
-		detail:
+		detail: [
 			failures.length === 0 && closedFailures === 0
 				? "最近认证无失败记录"
-				: [
-						failures.length === 0
-							? "最近认证无失败记录"
-							: failures
-									.map(
-										(a) =>
-											`最近失败: code=${a.code ?? "?"} · phase=${a.phase ?? "?"} · attempts=${String(a.attempts ?? 0)} · at=${new Date(a.at).toISOString()}`
-									)
-									.join(" | "),
-						closedFailures > 0 ? `代际回收失败=${String(closedFailures)}` : "",
-					]
-						.filter((part) => part !== "")
-						.join(" · "),
+				: failures.length === 0
+					? "最近认证无失败记录"
+					: failures
+							.map(
+								(a) =>
+									`最近失败: code=${a.code ?? "?"} · phase=${a.phase ?? "?"} · attempts=${String(a.attempts ?? 0)} · at=${new Date(a.at).toISOString()}`
+							)
+							.join(" | "),
+			closedFailures > 0 ? `代际回收失败=${String(closedFailures)}` : "",
+			// 🔴 同一本账的第二个消费者：取样来源也必须在这里标注（W-2）。
+			failures.length === 0 ? "" : provenanceText(facts.probe, failureCodesOf(sessions)),
+		]
+			.filter((part) => part !== "")
+			.join(" · "),
 		hint:
 			closedFailures > 0
 				? "代际回收失败的自由文本只在 daemon 日志里（已脱敏）；快照只给计数"

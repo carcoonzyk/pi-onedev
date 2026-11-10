@@ -16,7 +16,7 @@ import { loadConfig, resolveAccount } from "./config.js";
 import { ENV_ACCOUNT_NAME } from "./config.js";
 import { describeAccount } from "./protocol/account.js";
 import type { AccountDescriptor, AccountSelectionKind } from "./protocol/messages.js";
-import type { ResolvedAccount } from "./types.js";
+import type { ConfigSummary, ResolvedAccount } from "./types.js";
 
 export interface ClientTarget {
 	account: ResolvedAccount;
@@ -26,10 +26,35 @@ export interface ClientTarget {
 	defaultAccount: string | null;
 }
 
-export function resolveClientTarget(accountParam: string | undefined): ClientTarget {
-	// loadConfig 只为拿**实际配置路径**；resolveAccount 会再读一次同一份文件做形状校验
-	// ——两次读都是 readFileSync，没有任何 mtime/尺寸缓存。
+/** loadConfig 的结果（= **文件层**事实：路径、账号清单、默认账号）。 */
+export interface ClientConfig {
+	summary: ConfigSummary;
+}
+
+/**
+ * 只跑**文件层**解析（loadConfig）。
+ *
+ * 拆出来的理由（#176 轮 2 / P2-1）：文件写坏了与账号名写错是**两条相反的行动路线**
+ * （改 JSON vs 改账号选择）。doctor 若把两者都塞进一个字段，用户就会被指去重写一份
+ * 完全正常的配置。消费者只有 doctor 与 `resolveClientTarget`，解析链仍只有一份。
+ */
+export function loadClientConfig(): ClientConfig {
 	const { summary } = loadConfig();
+	return { summary };
+}
+
+export function resolveClientTarget(accountParam: string | undefined): ClientTarget {
+	return resolveClientTargetFrom(loadClientConfig(), accountParam);
+}
+
+/** 在**已成功读取**的文件事实上做账号解析（`resolveAccount` + `describeAccount`）。 */
+export function resolveClientTargetFrom(
+	config: ClientConfig,
+	accountParam: string | undefined
+): ClientTarget {
+	// resolveAccount 会再读一次同一份文件做形状校验 —— 两次读都是 readFileSync，没有
+	// mtime/尺寸缓存；这里把路径显式传下去，保持"同一份文件"的语义。
+	const { summary } = config;
 	const account = resolveAccount(accountParam, { configPath: summary.configPath });
 	const descriptor = describeAccount(account, {
 		configPath: summary.configPath,

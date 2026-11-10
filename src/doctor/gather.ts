@@ -23,6 +23,7 @@ import type { RuntimeFacts } from "./layers/runtime.js";
 import type { ConfigFacts } from "./layers/setup.js";
 import type { UpstreamFacts } from "./layers/upstream.js";
 import type { LeaseView, SessionView } from "./status-view.js";
+import type { ProbeFact } from "./types.js";
 
 export interface Timeouts {
 	/** me 的 doctor 侧超时（默认 8000ms；底层上游另有自己的 headers/body 超时）。 */
@@ -106,6 +107,12 @@ export async function gather(opts: GatherOptions): Promise<DoctorFacts> {
 		uptimeMs: client.status === null ? null : client.status.uptimeMs,
 	};
 	const identity = intake.facts.resolved;
+	// 本次 me 探针会写 daemon 会话账本（lastAuth / me 缓存）⇒ 两个读账本的层都要标注来源。
+	const probe: ProbeFact = {
+		ran: client.attempted,
+		ok: client.attempted && client.upstream.error === null,
+		...(client.upstream.error?.code === undefined ? {} : { code: client.upstream.error.code }),
+	};
 	const account: AccountFacts = {
 		identity:
 			identity === null
@@ -119,6 +126,7 @@ export async function gather(opts: GatherOptions): Promise<DoctorFacts> {
 					},
 		sessions: client.sessions,
 		statusError: client.statusError,
+		probe,
 		meError: client.upstream.error,
 		now: opts.now(),
 	};
@@ -127,6 +135,7 @@ export async function gather(opts: GatherOptions): Promise<DoctorFacts> {
 		statusError: client.statusError,
 		daemonConnections: client.status === null ? null : client.status.connections,
 		daemonActiveRequests: client.status === null ? null : client.status.activeRequests,
+		probe,
 	};
 
 	return {

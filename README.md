@@ -69,7 +69,7 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 
 - 分层检查：扩展与四工具注册面 → 配置（路径/0600/解析/账号/server）→ UDS 与 daemon（目录 0700、socket 0600、hello 的协议版本/instanceId/uptime）→ 账号会话与凭证来源 → 并发与网络（活动/等待、连接池、队列、me single-flight、最近错误阶段）→ 上游只读 `me`；
 - 每项 PASS / WARN / FAIL / NOT_RUN，总分 HEALTHY / DEGRADED / UNHEALTHY（后者 = 默认账号无法完成基本认证读取）；单项有界，失败不阻断其余安全项；
-- 协议观测三件分开呈现：`protocolViolations`（违规）、`evictedLateCount`（淘汰窗口内的**合法晚到帧**）、`evictedOverflowed`（窗口溢出 latch）。窗口溢出后 `protocolViolations` **可能**含合法晚到帧，报告会写明这是可能性而非精确归因；
+- 协议观测三件分开呈现：`protocolViolations`（违规）、`evictedLateCount`（**被挤出保留窗口后仍属合法**的晚到帧）、`evictedOverflowed`（窗口溢出 latch）。窗口溢出后 `protocolViolations` **可能**含合法晚到帧，报告会写明这是可能性而非精确归因；
 - 生命周期边界：daemon 未运行时走标准 JIT 体检并**显著标注「由 doctor 启动」**；已在运行时只做只读握手与状态查询（**不续租**）；不删 socket、不改配置、不改权限、不 invalidate、不 reload、不调池参数；
 - 安全：不输出 token / Authorization / vault 返回内容 / 秘密哈希 / 完整请求正文。
 

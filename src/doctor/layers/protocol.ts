@@ -3,7 +3,7 @@
  *
  * 三件事实**分开**呈现，一项都不许合并（#176：「被合并或漏报任一项 ⇒ 验收不通过」）：
  *  - `protocol.violations`   —— 协议违规计数 + 最近一条违规的结构化原因；
- *  - `protocol.evicted-late` —— 淘汰窗口内**合法晚到帧**的分账（不是违规）；
+ *  - `protocol.evicted-late` —— **被挤出保留窗口后仍属合法**的晚到帧分账（不是违规）；
  *  - `protocol.evicted-overflowed` —— 窗口溢出状态（单向 latch）。
  *
  * 违规 > 0 且窗口已溢出 ⇒ WARN 而不是 FAIL：溢出后计数**可能**含合法晚到帧，把它判死
@@ -61,13 +61,15 @@ export function protocolItems(facts: ProtocolFacts): RawItem[] {
 			? {
 					id: "protocol.evicted-late",
 					status: "PASS",
-					detail: "淘汰窗口内的合法晚到帧：0（与违规分账）",
+					detail: "被挤出保留窗口后仍属合法的晚到帧：0 次（与违规分账）",
 					hint: "",
 				}
 			: {
 					id: "protocol.evicted-late",
 					status: "WARN",
-					detail: `淘汰窗口内的合法晚到帧：${String(observation.evictedLateCount)} 次（曾被窗口挤出、但仍属合法响应）`,
+					// 🔴 口径（轮 2 / P2-2）：计数发生在 id 已被挤出 `voided` 之后（`lateAfterEviction`），
+					// 说成"窗口内"与机制相反 —— 这些帧早已不在保留窗口里，只是仍然合法。
+					detail: `被挤出保留窗口后仍属合法的晚到帧：${String(observation.evictedLateCount)} 次（原 id 已不在保留窗口内，帧本身仍合法）`,
 					hint: "长命连接 + 取消风暴的常见形态；若同时频繁取消，可关注调用侧取消时机",
 				};
 	const overflowItem: RawItem = overflow

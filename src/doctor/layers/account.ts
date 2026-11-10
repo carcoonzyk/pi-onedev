@@ -9,7 +9,8 @@
  * DAEMON_ENV_MISMATCH），绝不从文案里判定"是不是 vault 被锁"。
  */
 import type { SessionView } from "../status-view.js";
-import type { RawItem } from "../types.js";
+import type { ProbeFact, RawItem } from "../types.js";
+import { failureCodesOf, provenanceText } from "./provenance.js";
 
 export interface AccountFacts {
 	/** 本期解析到的账号（配置层失败时为 null；只含非秘密字段）。 */
@@ -23,6 +24,10 @@ export interface AccountFacts {
 	/** daemon 侧会话快照（`runtime.status` 不可用时为 null）。 */
 	sessions: SessionView[] | null;
 	statusError: { code: string | undefined; message: string } | null;
+	/**
+	 * 本次 doctor 的 me 探针（它自己会写下面的会话账本 ⇒ 报告必须标注取样来源）。
+	 */
+	probe: ProbeFact;
 	/** 本次 me 调用的结构化失败（成功或未调用为 null）。 */
 	meError: {
 		code?: string;
@@ -104,15 +109,22 @@ export function accountItems(facts: AccountFacts): RawItem[] {
 		};
 	} else {
 		const worst = facts.sessions.some((s) => s.lastAuth !== null && !s.lastAuth.ok);
+		// 🔴 取样来源：这些字段是共享 daemon 会话账本，本次 me 探针会写它（W-2）。
+		const provenance = provenanceText(facts.probe, failureCodesOf(facts.sessions));
 		session = {
 			id: "account.session",
 			status: worst || facts.sessions.some((s) => s.closeFailures > 0) ? "WARN" : "PASS",
-			detail: facts.sessions
-				.map(
-					(s) =>
-						`generation=${String(s.generation)}（已回收 ${String(s.retiredGenerations)} 代）· ${ageText(facts.now, s.meCachedAt)} · ${authText(s)}${s.closeFailures > 0 ? ` · 代际回收失败=${String(s.closeFailures)}` : ""}`
-				)
-				.join(" | "),
+			detail: [
+				facts.sessions
+					.map(
+						(s) =>
+							`generation=${String(s.generation)}（已回收 ${String(s.retiredGenerations)} 代）· ${ageText(facts.now, s.meCachedAt)} · ${authText(s)}${s.closeFailures > 0 ? ` · 代际回收失败=${String(s.closeFailures)}` : ""}`
+					)
+					.join(" | "),
+				provenance,
+			]
+				.filter((part) => part !== "")
+				.join(" · "),
 			hint: worst ? "最近一次认证失败：先看 [账号凭证] 与 [上游] 的病因码" : "",
 		};
 	}

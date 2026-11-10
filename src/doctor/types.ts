@@ -44,6 +44,22 @@ export interface DoctorReport {
 	summary: DoctorSummary;
 }
 
+/**
+ * 本次 doctor 的 `me` 探针（pi-onedev#176 轮 2 / W-2）。
+ *
+ * 为什么必须结构化带上它：探针走的是**共享 daemon 会话**，因此它自己会写会话账本
+ * （`lastAuth` / me 缓存）。报告读那本账时若不标注取样来源，长跑 daemon 上会出现
+ * "doctor 报告最近认证失败，而那条失败正是本次 doctor 造成的"——自证其罪。
+ */
+export interface ProbeFact {
+	/** 探针是否真的发出（配置/daemon 前置失败时为 false）。 */
+	ran: boolean;
+	/** 探针是否成功（`ran && 无结构化错误`）。 */
+	ok: boolean;
+	/** 失败时的病因码（与 `err.cause.code` 同源；不解析文案）。 */
+	code?: string;
+}
+
 /** 采集阶段的原始项（未经脱敏、未计汇总）：只有 buildReport 能把它变成 DoctorReport。 */
 export interface RawItem {
 	id: string;

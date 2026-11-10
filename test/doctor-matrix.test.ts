@@ -294,6 +294,9 @@ describe("doctor 验收矩阵（pi-onedev#176）", () => {
 		expect(upstream.detail).toContain("401");
 		expect(itemOf(report, "account.credential").status).toBe("FAIL");
 		expect(itemOf(report, "account.credential").detail).toContain("401");
+		// W-2：会话账本（lastAuth/me 缓存）会被本次 me 探针写 ⇒ 取样来源必须标注，
+		// 否则长跑 daemon 上 doctor 会把自己的失败报成"历史状态"（自证其罪）。
+		expect(itemOf(report, "account.session").detail).toContain("本次 doctor 的 me 探针");
 		// 最近错误的**阶段与尝试次数**来自结构化病因（删掉 lastAuth.phase/attempts ⇒ 这里没有 code/phase）。
 		expect(itemOf(report, "runtime.recent-error").detail).toContain("code=HTTP_STATUS");
 		expect(itemOf(report, "runtime.recent-error").detail).toContain("phase=response");
@@ -351,6 +354,40 @@ describe("doctor 验收矩阵（pi-onedev#176）", () => {
 		expect(itemOf(report, "extension.tools").status).toBe("PASS");
 		expect(itemOf(report, "daemon.dir").status).toBe("PASS");
 		assertAllItemsPresent(report, { configFile: "FAIL" });
+	}, 60_000);
+
+	it("账号名写错：config.file 仍 PASS，config.parse FAIL 且指引指向账号选择（P2-1）", async () => {
+		const box = sandbox("w6-doctor-j-");
+		const srv = await startFakeOneDev(() => ({ status: 200, body: { id: 7, name: "alice" } }));
+		closers.push(() => srv.close());
+		writeConfig(
+			box.configPath,
+			{ work: { server: srv.base, token: TOKEN }, home: { server: srv.base, token: TOKEN } },
+			"work"
+		);
+		installEnv(box);
+		await ensureDaemonInProcess(box);
+
+		// 文件完全正常，只有账号名写错：这不是"配置写坏了"。
+		const report = await runDoctor({ account: "typoo", toolNames: TOOLS });
+		const file = itemOf(report, "config.file");
+		expect(file.status).toBe("PASS");
+		expect(file.detail).not.toContain("unknown account");
+		expect(file.hint).not.toContain("JSON 形状");
+
+		const parse = itemOf(report, "config.parse");
+		expect(parse.status).toBe("FAIL");
+		expect(parse.detail).toContain('unknown account "typoo"');
+		expect(parse.detail).toContain("CONFIG_INVALID");
+		expect(parse.hint).toContain("accounts[name]");
+		// 文件层的事实仍然在场：账号清单与默认账号照常读出来（用户据此改名字）。
+		expect(parse.detail).not.toContain("0 个账号");
+		// 没有解析出账号 ⇒ 不建客户端；基本认证读取没发生 ⇒ fail-closed UNHEALTHY。
+		expect(itemOf(report, "account.identity").status).toBe("NOT_RUN");
+		expect(itemOf(report, "upstream.me").status).toBe("NOT_RUN");
+		expect(report.summary.verdict).toBe("UNHEALTHY");
+		assertAllItemsPresent(report);
+		assertNoCanary(report);
 	}, 60_000);
 
 	it("RUNTIME_BUSY：daemon 背压拒绝，与协议违规/上游失败可区分", async () => {

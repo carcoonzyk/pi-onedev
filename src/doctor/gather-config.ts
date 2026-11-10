@@ -1,12 +1,16 @@
 /**
  * 配置与账号解析的采集（pi-onedev#176 第 1–2 层）。
  *
- * 唯一口径：**复用生产解析链**（`resolveClientTarget` = loadConfig + resolveAccount +
- * describeAccount），doctor 不另写一份。失败时保留 `cause.code`（CONFIG_INVALID 等），
- * 因为"改配置"与"查网络"是两条相反的行动路线，只有码能区分。
+ * 唯一口径：**复用生产解析链**（`loadClientConfig` + `resolveClientTargetFrom`
+ * = loadConfig + resolveAccount + describeAccount），doctor 不另写一份。失败时保留
+ * `cause.code`（CONFIG_INVALID 等），因为"改配置"与"查网络"是两条相反的行动路线，
+ * 只有码能区分。
+ *
+ * 🔴 且**文件层与账号层分开**落在两个字段（`loadError` / `resolveError`）：
+ * `/onedev-doctor typoo` 的文件是好的，把它报成"配置写坏了"会让人去重写 JSON。
  */
 import { existsSync } from "node:fs";
-import { resolveClientTarget } from "../account-target.js";
+import { type ClientConfig, loadClientConfig, resolveClientTargetFrom } from "../account-target.js";
 import { DEFAULT_CONFIG_PATH, ENV_ACCOUNT_NAME } from "../config.js";
 import type { ResolvedAccount } from "../types.js";
 import { type StructuredError, secretsOf, statOrNull, structured } from "./gather-util.js";
@@ -37,8 +41,20 @@ export function intakeConfig(
 		resolved: null,
 		resolveError: null,
 	};
+	// 两段**分开**的 try（#176 轮 2 / P2-1）：文件层与账号选择层的失败是两条相反的行动
+	// 路线。把 resolveAccount 的 "unknown account" 塞进 loadError，会让 config.file 报
+	// "配置写坏了"，而文件其实一个字节都没问题 —— 用户会去重写 JSON。
+	let config: ClientConfig;
 	try {
-		const target = resolveClientTarget(accountParam);
+		config = loadClientConfig();
+	} catch (err) {
+		const error: StructuredError = structured(err);
+		// 文件缺失/读不了/解析不了：病因码 CONFIG_INVALID 由 config.ts 的统一构造点给出。
+		facts.loadError = error;
+		return { facts, secrets: secretsOf(env, null), account: null };
+	}
+	try {
+		const target = resolveClientTargetFrom(config, accountParam);
 		facts.accounts = [...target.accounts];
 		facts.defaultAccount = target.defaultAccount;
 		facts.resolved = {
@@ -50,10 +66,9 @@ export function intakeConfig(
 		};
 		return { facts, secrets: secretsOf(env, target.account), account: target.account };
 	} catch (err) {
-		const error: StructuredError = structured(err);
-		// loadConfig 与 resolveAccount 共用 `configError` 构造点（病因码 CONFIG_INVALID）：
-		// 无论哪一步失败，`err.cause.code` 都是 doctor 读的那个字段。
-		facts.loadError = error;
+		// 账号选择/描述失败（未知账号名、无 defaultAccount）：文件本身正常 ⇒ 只落 resolveError，
+		// config.file 保持 PASS，指引指向 accounts[name]/defaultAccount/env 优先级。
+		facts.resolveError = structured(err);
 		return { facts, secrets: secretsOf(env, null), account: null };
 	}
 }
