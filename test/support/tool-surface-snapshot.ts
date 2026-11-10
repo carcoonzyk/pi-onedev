@@ -129,7 +129,12 @@ export async function collectToolSurface(entryUrl: string): Promise<ToolSurfaceS
 		throw new Error(`入口 ${entryUrl} 的默认导出不是函数（实际 ${typeof mod.default}）`);
 	}
 	const defs: RawToolDef[] = [];
-	const fakeApi = { registerTool: (def: RawToolDef) => void defs.push(def) };
+	// registerCommand 是宿主 API 的一部分（pi-onedev#176 的 /onedev-doctor）：假 api 必须
+	// 忠实到"扩展能加载"的程度，否则采集器会因为一个未 stub 的方法而崩（那不是判据，是夹具缺陷）。
+	const fakeApi = {
+		registerTool: (def: RawToolDef) => void defs.push(def),
+		registerCommand: () => undefined,
+	};
 	(mod.default as (api: unknown) => void)(fakeApi);
 
 	const tools = defs.map((def) => {
@@ -172,7 +177,10 @@ export async function collectToolExecutors(entryUrl: string): Promise<Map<string
 		throw new Error(`入口 ${entryUrl} 的默认导出不是函数（实际 ${typeof mod.default}）`);
 	}
 	const defs: RawToolDef[] = [];
-	const fakeApi = { registerTool: (def: RawToolDef) => void defs.push(def) };
+	const fakeApi = {
+		registerTool: (def: RawToolDef) => void defs.push(def),
+		registerCommand: () => undefined,
+	};
 	(mod.default as (api: unknown) => void)(fakeApi);
 	const out = new Map<string, ToolExecutor>();
 	for (const def of defs) {

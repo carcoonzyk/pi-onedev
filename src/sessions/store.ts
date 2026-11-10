@@ -22,6 +22,7 @@ import { type PoolOptions, createPool } from "../daemon/pool.js";
 import { type SecretSink, createSecretSink } from "../daemon/secrets.js";
 import { accountScopeKey, accountSessionKey } from "../protocol/account.js";
 import type { AccountDescriptor } from "../protocol/messages.js";
+import type { FailureCause } from "../runtime/failure.js";
 import type { HttpTransport } from "../runtime/transport.js";
 import type { ResolvedAccount } from "../types.js";
 import { type VaultFetcher, resolveCredential } from "../vault.js";
@@ -181,10 +182,25 @@ export class SessionStore {
 		};
 	}
 
-	noteAuth(admission: Admission, ok: boolean, code?: string): void {
+	/**
+	 * 记一次认证结果（含**结构化**病因：code / phase / attempts）。
+	 *
+	 * 只收病因对象而不是 code 字符串：doctor 要分开呈现"最近错误阶段与尝试次数"，
+	 * 而这两件事只在 `FailureCause` 里，字符串里没有（也不再被解析）。
+	 */
+	noteAuth(admission: Admission, ok: boolean, cause?: FailureCause): void {
 		const scope = this.scopes.get(admission.scopeKey);
 		if (scope === undefined) return;
-		scope.lastAuth = { ok, at: this.now(), ...(code === undefined ? {} : { code }) };
+		scope.lastAuth =
+			cause === undefined
+				? { ok, at: this.now() }
+				: {
+						ok,
+						at: this.now(),
+						code: cause.code,
+						phase: cause.phase,
+						attempts: cause.attempts,
+					};
 	}
 
 	snapshot(): SessionSnapshot[] {
@@ -205,6 +221,8 @@ export class SessionStore {
 				credentialResolutions: metrics.credentialResolutions,
 				queue: { ...metrics.queue },
 				...(metrics.pool === undefined ? {} : { pool: { ...metrics.pool } }),
+				// me 缓存年龄的唯一事实源：客户端自己的写入时刻（没写过 ⇒ null，不编造 TTL）。
+				meCachedAt: scope.current.client.meCacheStamp(),
 				lastAuth: scope.lastAuth,
 			};
 		});

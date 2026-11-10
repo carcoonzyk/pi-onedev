@@ -56,6 +56,23 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 
 查询语言注意：项目路径必须全路径加引号（`"Project" is "infra"`），裸名匹配不到。
 
+## 用户命令 `/onedev-doctor`
+
+用户主动触发的**只读全链体检**（不是 Agent 工具，也不把报告发给模型）：
+
+```sh
+/onedev-doctor              # 检查当前解析账号
+/onedev-doctor work         # 只检查具名账号（不遍历触发其它账号的凭证）
+/onedev-doctor --json       # 与文本同源的结构化报告
+/onedev-doctor --help       # 用法
+```
+
+- 分层检查：扩展与四工具注册面 → 配置（路径/0600/解析/账号/server）→ UDS 与 daemon（目录 0700、socket 0600、hello 的协议版本/instanceId/uptime）→ 账号会话与凭证来源 → 并发与网络（活动/等待、连接池、队列、me single-flight、最近错误阶段）→ 上游只读 `me`；
+- 每项 PASS / WARN / FAIL / NOT_RUN，总分 HEALTHY / DEGRADED / UNHEALTHY（后者 = 默认账号无法完成基本认证读取）；单项有界，失败不阻断其余安全项；
+- 协议观测三件分开呈现：`protocolViolations`（违规）、`evictedLateCount`（淘汰窗口内的**合法晚到帧**）、`evictedOverflowed`（窗口溢出 latch）。窗口溢出后 `protocolViolations` **可能**含合法晚到帧，报告会写明这是可能性而非精确归因；
+- 生命周期边界：daemon 未运行时走标准 JIT 体检并**显著标注「由 doctor 启动」**；已在运行时只做只读握手与状态查询（**不续租**）；不删 socket、不改配置、不改权限、不 invalidate、不 reload、不调池参数；
+- 安全：不输出 token / Authorization / vault 返回内容 / 秘密哈希 / 完整请求正文。
+
 ## 傻瓜化设计（面向 LLM）
 
 本扩展的返回消息以大语言模型为一等读者：能结构化的不靠散文，让 LLM 一读就知道「发生了什么、下一步做什么」。
@@ -111,6 +128,7 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 - **`no config file at … and no PI_ONEDEV_TOKEN set`**：按 Quick Start 二选一配凭据。
 - **查询匹配不到任何项目**：项目路径要用全路径且值加引号。
 - **claim 报 contention**：工单已被他人持有，返回值里带持有人和时间，勿重试循环。
+- **`/onedev-doctor` 某段 FAIL**：按该项的 `code`/`hint` 行动（credential ⇒ 修凭证；connect/response ⇒ 查网络或上游；config ⇒ 改配置）。报告只是诊断，不修任何东西。
 
 ## 升级与迁移
 

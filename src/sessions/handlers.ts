@@ -20,6 +20,7 @@ import type {
 	ServerFacts,
 } from "../protocol/messages.js";
 import { OneDevError } from "../runtime/error.js";
+import type { FailureCause } from "../runtime/failure.js";
 import { sanitizeCredential } from "../runtime/http-wire.js";
 import type { HandlerResult, ProtocolHandlers } from "../uds/server.js";
 import type { SessionStore } from "./store.js";
@@ -34,8 +35,14 @@ function isUnauthorized(err: unknown): boolean {
 	return err instanceof OneDevError && err.status === 401;
 }
 
-function causeCode(err: unknown): string | undefined {
-	return err instanceof OneDevError ? err.cause?.code : undefined;
+/**
+ * 结构化病因（code / phase / attempts 一次带走）。
+ *
+ * 🔴 收对象而不收 code 字符串：doctor 的验收项要求分开呈现"最近错误阶段与尝试次数"
+ * （pi-onedev#176），这两件事只存在于 `FailureCause` 里；只留 code 就只能再从文案里猜。
+ */
+function causeOf(err: unknown): FailureCause | undefined {
+	return err instanceof OneDevError ? err.cause : undefined;
 }
 
 /** 一次 me 调用的**净事实**（缓存命中 vs 真的打上游，两本不同的账）。 */
@@ -106,7 +113,7 @@ export function createSessionHandlers(
 					return meEnvelope(first.user, first.facts);
 				}
 				if (!isUnauthorized(first.error)) {
-					store.noteAuth(admission, false, causeCode(first.error));
+					store.noteAuth(admission, false, causeOf(first.error));
 					// 🔴 失败也交账（轮 3 / P2-1）：直接 throw 会把 attempts 一起丢掉 ⇒ 客户端账为 0
 					// 而 daemon 账为 1，与 Direct（失败也记一次尝试）不同口径。信封里带事实 + 四键错误。
 					return meFailureEnvelope(first.facts, serializeError(first.error, mask));
@@ -114,7 +121,7 @@ export function createSessionHandlers(
 				// 🔴 401 ⇒ 该会话 single-flight 刷新一次，然后**只重试一次**（重试不再刷新）。
 				const retry = await store.refresh(admission, (client) => attemptMe(client, signal));
 				if (!retry.ok) {
-					store.noteAuth(admission, false, causeCode(retry.error));
+					store.noteAuth(admission, false, causeOf(retry.error));
 					// 两段合计（首发 1 次 + 重试 1 次）才是这次 RPC 的真实账。
 					return meFailureEnvelope(
 						addFacts(first.facts, retry.facts),
@@ -155,7 +162,7 @@ export function createSessionHandlers(
 					return out;
 				} catch (err) {
 					if (!isUnauthorized(err)) {
-						store.noteAuth(admission, false, causeCode(err));
+						store.noteAuth(admission, false, causeOf(err));
 						throw err;
 					}
 					const out = await store.refresh(admission, run);

@@ -38,7 +38,7 @@ import {
 import { type ClientMetrics, acquireClientMetrics, normalizeServer } from "../runtime/metrics.js";
 import { PAGE_SIZE, pagedThrough } from "../runtime/paging.js";
 import type { User } from "../types.js";
-import { type ConnectFn, ProtocolConnection } from "./connection.js";
+import { type ConnectFn, ProtocolConnection, type ProtocolViolation } from "./connection.js";
 import type { RuntimeStatus } from "./server.js";
 
 export interface UdsClientOptions {
@@ -48,6 +48,20 @@ export interface UdsClientOptions {
 	/** 连接入口（默认 net.connect(socketPath)）；W3 的 ensureDaemon 从这里接管。 */
 	connect?: ConnectFn;
 	limits?: Partial<ProtocolLimits>;
+}
+
+/** 连接级只读观测（W6 doctor 的消费面；全部非秘密、全部幂等读）。 */
+export interface ClientObservation {
+	/** 当前是否有一条已握手的连接（false ⇒ 其余字段是"没发生过"的真实零）。 */
+	connected: boolean;
+	/** 客户端侧协议违规计数（未知 id 响应 / 畸形帧 / 超限帧）。 */
+	protocolViolations: number;
+	/** 最近一条违规的结构化原因（未发生过为 null）。 */
+	lastViolation: ProtocolViolation | null;
+	/** 淘汰窗口内**合法晚到帧**的计数（与违规分账）。 */
+	evictedLateCount: number;
+	/** 淘汰窗口溢出的单向 latch。 */
+	evictedOverflowed: boolean;
 }
 
 /** JSON 可序列化的业务结果（daemon 只能回 JSON；二进制单独走 ArrayBuffer）。 */
@@ -74,6 +88,30 @@ export class UdsOneDevClient implements OneDevClientContract {
 	/** 客户端侧协议违规计数（未知 id 响应 / 畸形帧 / 超限帧）。 */
 	get protocolViolations(): number {
 		return this.violations;
+	}
+
+	/**
+	 * 连接级只读观测快照（pi-onedev#176 / 决策 #170）。
+	 *
+	 * 三条刻意的边界：
+	 *  1. **纯读**：不建连、不发帧、不改计数——doctor 反复读不得影响被观测对象
+	 *     （"数值为只读快照、不因 doctor 检查而改变"）。
+	 *  2. **结构化**：窗口溢出是布尔 latch、最近违规是判别式对象；doctor 因此永远不需要
+	 *     对错误字符串做 substring 判别（那是 #176 明确禁止的口径）。
+	 *  3. **"没测到" ≠ "测到 0"**：未建连时 `connected:false`，其余字段是**真实的零**
+	 *     （真的没发生过），调用方据此决定说"未观测"还是"观测到 0"。
+	 */
+	observation(): ClientObservation {
+		const conn = this.conn;
+		// 可选链 + 严格布尔：`observation()` 的 connected 必须是 boolean（undefined 不在契约里）。
+		const alive = conn?.alive === true;
+		return {
+			connected: alive,
+			protocolViolations: this.violations,
+			lastViolation: alive ? conn.lastViolation : null,
+			evictedLateCount: alive ? conn.evictedLateCount : 0,
+			evictedOverflowed: alive ? conn.evictedOverflowed : false,
+		};
 	}
 
 	/**

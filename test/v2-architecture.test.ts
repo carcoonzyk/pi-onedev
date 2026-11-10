@@ -148,6 +148,9 @@ describe("v2 架构升级：动态协议注入", () => {
 				}
 			},
 			registerTool: vi.fn(),
+			// 宿主 API 的一等成员（/onedev-doctor 用它注册命令，pi-onedev#176）：假 api 必须
+			// 建模真实注册面的全部入口，否则"命令注册接线"会因为夹具缺方法而红成假缺陷。
+			registerCommand: vi.fn(),
 		};
 
 		register(fakeApi as unknown as import("@earendil-works/pi-coding-agent").ExtensionAPI);

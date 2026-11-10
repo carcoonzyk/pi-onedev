@@ -9,6 +9,7 @@
  */
 import type { QueueStats } from "../runtime/contract.js";
 import type { PoolStats } from "../runtime/transport.js";
+import type { LastAuthRecord } from "./model.js";
 
 export interface SessionSnapshot {
 	sessionKey: string;
@@ -28,7 +29,14 @@ export interface SessionSnapshot {
 	queue: QueueStats;
 	/** 本代 scoped 池的事实（建连/上游尝试/重试/背压拒绝）；Direct 路径缺席。 */
 	pool?: PoolStats;
-	lastAuth: { ok: boolean; at: number; code?: string } | null;
+	lastAuth: LastAuthRecord | null;
+	/**
+	 * me 身份缓存的写入时刻（epoch ms；null = 本代还没有缓存）。
+	 *
+	 * "缓存年龄"必须是**事实**而不是推测：doctor 用 now - meCachedAt 报告年龄，
+	 * 缓存没写过就报"无缓存"，不乱编一个 TTL（决议 #167 §4：me 缓存不设固定 TTL）。
+	 */
+	meCachedAt: number | null;
 }
 
 export interface InvalidateResult {

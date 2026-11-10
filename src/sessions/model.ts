@@ -41,7 +41,22 @@ export interface ScopeState {
 	 * 快照里不放自由文本，避免给 wire 开一条新的字符串出血面。
 	 */
 	closeFailures: number;
-	lastAuth: { ok: boolean; at: number; code?: string } | null;
+	lastAuth: LastAuthRecord | null;
+}
+
+/**
+ * 最近一次认证结果（只读快照；W6 doctor 消费）。
+ *
+ * `phase` / `attempts` 来自结构化病因（`FailureCause`），**不是**从错误文案里解析出来的：
+ * "最近错误阶段与尝试次数"是 doctor 点名的验收项（pi-onedev#176），而文案会随措辞漂移。
+ * 成功记录（`ok: true`）没有病因，故三个可选字段同时缺席。
+ */
+export interface LastAuthRecord {
+	ok: boolean;
+	at: number;
+	code?: string;
+	phase?: string;
+	attempts?: number;
 }
 
 export interface Admission {

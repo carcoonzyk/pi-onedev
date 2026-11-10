@@ -127,6 +127,8 @@ export const DIST_ENTRY_WHITELIST: Record<string, string> = {
 	"test/guards/tool-cancellation.guard.test.ts":
 		"取消守卫：自建 sandbox + 假上游，必须逐用例显式控制传输",
 	"test/guards/tool-surface-golden.guard.test.ts": "注册面快照（schema / 实现体指纹），只读不执行",
+	"test/guards/doctor-command.guard.test.ts":
+		"注册面守卫：只调用构建产物入口（dist 下的 index.js）的默认导出，把 registerTool/registerCommand 收进数组 —— 不执行任何工具、不装业务环境",
 	"test/guards/transport-defaults.guard.test.ts":
 		"传输默认值 / 零-op 守卫：自建一碰就炸的 sandbox 与假 vault",
 	"test/smoke.test.ts": "导出面冒烟：只 import 产物模块，不注册也不执行工具",

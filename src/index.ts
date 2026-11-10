@@ -16,6 +16,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+import { registerDoctorCommand } from "./doctor/command.js";
 import { ONEDEV_PROTOCOL_SECTION } from "./protocol.js";
 import { registerActTool } from "./tools/act.js";
 import { registerCommentTool } from "./tools/comment.js";
@@ -42,4 +43,7 @@ export default function register(api: ExtensionAPI): void {
 	registerCommentTool(api);
 	registerReadyTool(api);
 	registerActTool(api);
+
+	// 用户命令（**不是**第五个 Agent 工具）：只读全链体检，报告只进 ui.notify（pi-onedev#176）。
+	registerDoctorCommand(api);
 }

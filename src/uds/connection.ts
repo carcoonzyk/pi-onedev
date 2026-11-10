@@ -32,6 +32,22 @@ import { OneDevError } from "../runtime/error.js";
 
 export type ConnectFn = (socketPath: string) => net.Socket;
 
+/**
+ * 一条协议违规的**结构化**原因（pi-onedev#176 / 决策 #170 观测口径）。
+ *
+ * 🔴 doctor 只读这里的字段，**不解析** `detail` 的子串：文本是给人看的，随文案漂移；
+ * 「是不是因为淘汰窗口溢出」这件事必须以布尔字段回答（窗口溢出后 `protocolViolations`
+ * 可能含合法晚到帧——是"可能"，不是精确归因）。
+ */
+export interface ProtocolViolation {
+	/** `unknown-response-id` = 不认识的响应 id；`invalid-frame` = 帧畸形/超限/白名单拒绝。 */
+	kind: "unknown-response-id" | "invalid-frame";
+	/** 已脱敏的人读描述（与 `onViolation` 收到的文案同源）。 */
+	detail: string;
+	/** 违规发生**当时**淘汰窗口是否已溢出（单向 latch ⇒ 这是"可能性"标记，不是归因）。 */
+	overflowPossible: boolean;
+}
+
 export interface ConnectionOptions {
 	socketPath: string;
 	/** 连接入口（默认 net.connect）；W3 的 ensureDaemon 从这里接管。 */
@@ -69,7 +85,9 @@ export class ProtocolConnection {
 	 */
 	private readonly evicted = new Set<string>();
 	/** 第二层窗口是否曾丢过 id（溢出）：未知 id 的违规据此标注，与"窗口太小"可区分。 */
-	private evictedOverflowed = false;
+	private overflowed = false;
+	/** 最近一条违规的结构化原因（W6 doctor 的观测位；只读快照，不参与判定）。 */
+	private lastViolationRecord: ProtocolViolation | null = null;
 	/** 淘汰窗口外晚到的合法帧数（不混进 `onViolation`）。 */
 	private lateAfterEviction = 0;
 	private readonly prefix = idPrefix();
@@ -101,6 +119,20 @@ export class ProtocolConnection {
 	/** 淘汰窗口外晚到的合法帧计数（与 `protocolViolations` 分账；W6 doctor 观测位）。 */
 	get evictedLateCount(): number {
 		return this.lateAfterEviction;
+	}
+
+	/**
+	 * 淘汰窗口是否已经溢出过（**单向 latch**；W6 doctor 观测位）。
+	 *
+	 * 只读、幂等、不改变任何计数：doctor 可以反复读，不需要也不允许为观测付费。
+	 */
+	get evictedOverflowed(): boolean {
+		return this.overflowed;
+	}
+
+	/** 最近一条协议违规的结构化原因（未发生过为 null；W6 doctor 观测位）。 */
+	get lastViolation(): ProtocolViolation | null {
+		return this.lastViolationRecord;
 	}
 
 	/** 握手后拿到的 daemon instanceId（未握手为 undefined）。 */
@@ -241,8 +273,11 @@ export class ProtocolConnection {
 				this.lateAfterEviction += 1;
 				return;
 			}
-			const note = this.evictedOverflowed ? " (window overflow possible)" : "";
-			this.onViolation(`unknown response id ${JSON.stringify(response.id.slice(0, 32))}${note}`);
+			const detail = `unknown response id ${JSON.stringify(response.id.slice(0, 32))}`;
+			const overflowPossible = this.overflowed;
+			// 同一处既记结构化事实、又给出人读文案（一份判据，两种投影）。
+			this.lastViolationRecord = { kind: "unknown-response-id", detail, overflowPossible };
+			this.onViolation(`${detail}${overflowPossible ? " (window overflow possible)" : ""}`);
 			return;
 		}
 		this.pending.delete(response.id);
@@ -274,7 +309,7 @@ export class ProtocolConnection {
 			const oldest = this.evicted.values().next();
 			if (oldest.done === true) break;
 			this.evicted.delete(oldest.value);
-			this.evictedOverflowed = true;
+			this.overflowed = true;
 		}
 	}
 
@@ -283,6 +318,11 @@ export class ProtocolConnection {
 			err instanceof OneDevError
 				? err
 				: protocolError("PROTOCOL_VIOLATION", "daemon sent a malformed frame");
+		this.lastViolationRecord = {
+			kind: "invalid-frame",
+			detail: error.message,
+			overflowPossible: this.overflowed,
+		};
 		this.onViolation(error.message);
 		this.failAll(error);
 	}

@@ -75,6 +75,13 @@ export class DirectOneDevClient implements OneDevClientContract {
 	/** The PAT, held only for the Basic password position and output masking. */
 	private readonly credential: string;
 	private meCache: User | null = null;
+	/**
+	 * me 缓存的**写入时刻**（epoch ms；null = 本代从未写过缓存）。
+	 *
+	 * W6 doctor 的"缓存年龄"唯一事实源：缓存不设 TTL（决议 #167 §4），所以年龄只能由
+	 * "什么时候写进来的"回答，不能由任何推测/配置值回答。
+	 */
+	private meCacheAt: number | null = null;
 	/** 计量句柄（进程级事实的 per-account 视图；持有建连观测的引用计数）。 */
 	private readonly metrics: ClientMetrics;
 	/**
@@ -311,6 +318,8 @@ export class DirectOneDevClient implements OneDevClientContract {
 		// `request` 的返回类型是 unknown（wire 面）；身份端点的形状由调用方收窄（与 get<User> 同）。
 		const u = (await this.request("GET", "/users/me", { signal })) as User;
 		this.meCache = u;
+		// 成功才写缓存 ⇒ 同时记写入时刻（失败不缓存，年龄也就不会刷新）。
+		this.meCacheAt = Date.now();
 		this.metrics.recordMeOk();
 		return u;
 	};
@@ -345,6 +354,15 @@ export class DirectOneDevClient implements OneDevClientContract {
 			pool,
 		};
 	}
+
+	/**
+	 * me 缓存的写入时刻（null = 没有缓存）。
+	 *
+	 * 🔴 用**实例箭头字段**而不是原型方法：契约守卫
+	 * （test/runtime-contract.test.ts）钉住「原型方法集合 == 契约方法集合 + 已登记的内部
+	 * 成员」，把一个观测用的小读取器长在原型面上会让那条守卫为一个内部细节而红。
+	 */
+	readonly meCacheStamp = (): number | null => (this.meCache === null ? null : this.meCacheAt);
 
 	/**
 	 * 释放进程级计量订阅（引用计数 -1，归零即真的退订 diagnostics）。
