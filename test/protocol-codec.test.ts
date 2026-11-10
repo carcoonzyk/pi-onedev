@@ -373,6 +373,20 @@ describe("protocol: 结构化错误（{code,message,status?,hint?} 四键，不�
 		expect(serializeError("weird", redact).code).toBe("UNKNOWN");
 	});
 
+	it("🔴 RUNTIME_BUSY 的 attempts 跨 wire 恒 0（背压拒绝不许被读成「上游打过一次」）", () => {
+		// pi-onedev#174：`RUNTIME_BUSY ∈ ZERO_ATTEMPT` 的**唯一**依据就是 UDS 回穿这一段——
+		// errorFromWire 的 attempts 由 ZERO_ATTEMPT 判据给出（不是写死 1）。删掉那条判据后本
+		// 断言必红：跨 UDS 的背压拒绝会被 doctor 读成 attempts=1（本地背压冒充一次上游尝试）。
+		const back = errorFromWire({ code: "RUNTIME_BUSY", message: "runtime busy: queue full" });
+		expect(causeOf(back)?.code).toBe("RUNTIME_BUSY");
+		expect(causeOf(back)?.phase).toBe("request");
+		expect(causeOf(back)?.attempts).toBe(0);
+		// 对照（证明不是「一律 0」的伪守卫）：真实响应类病因仍是 1 次尝试。
+		expect(
+			causeOf(errorFromWire({ code: "HTTP_STATUS", message: "x", status: 503 }))?.attempts
+		).toBe(1);
+	});
+
 	it("新增病因码两两不同，且与既有 CANCELLED 可分（决议 #168）", () => {
 		const codes: FailureCauseCode[] = [
 			"DAEMON_DISCONNECTED",

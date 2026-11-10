@@ -200,7 +200,6 @@ export function createPool(opts: PoolOptions = {}): HttpTransport {
 	let upstreamRequests = 0;
 	let retries = 0;
 	let closed = false;
-	const factoryPools: Pool[] = [];
 
 	const agent = new EnvHttpProxyAgent({
 		allowH2: false,
@@ -218,11 +217,12 @@ export function createPool(opts: PoolOptions = {}): HttpTransport {
 			// SAFETY: undici 的 factory 签名是 (origin, Agent.Options) => Dispatcher；d.ts 里
 			// 这个参数类型写作 `Object`，我们用一个开放袋子接住再交给 Pool（运行时同一份选项）。
 			const pool = new Pool(origin, options as unknown as ConstructorParameters<typeof Pool>[1]);
-			// 真实建连事实：Client 在 socket 真的建立后才 emit 'connect'（Pool 逐个转发）。
+			// 真实建连事实：Client 在 socket 真的建立后才 emit 'connect'（Pool 逐个转发），
+			// 计数通过闭包归**本代本池**——不需要额外持有 Pool 引用（Agent 自己会持有；
+			// 轮 1 那个只写不读的 `factoryPools` 数组是死状态，每代白泄漏一个引用）。
 			pool.on("connect", () => {
 				connects += 1;
 			});
-			factoryPools.push(pool);
 			return pool;
 		},
 	});

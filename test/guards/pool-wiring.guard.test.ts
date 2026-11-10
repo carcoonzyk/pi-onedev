@@ -27,6 +27,11 @@ import {
 } from "undici";
 import { afterEach, describe, expect, it } from "vitest";
 import { createPool } from "../../src/daemon/pool.js";
+import {
+	filesLoadingPackage,
+	loadsPackage,
+	moduleSpecifiers,
+} from "../support/module-specifiers.js";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 const SRC = path.join(REPO_ROOT, "src");
@@ -91,9 +96,55 @@ describe("guard: W4 传输接线的全域 census（pi-onedev#174）", () => {
 		expect(filesMatching("\\binstall\\s*\\(")).toEqual([]);
 	});
 
-	it("undici 只被 daemon/pool.ts 引用（Direct 路径不加载传输库）", () => {
-		expect(filesMatching('from "undici"')).toEqual(["src/daemon/pool.ts"]);
+	it("undici 只被 daemon/pool.ts 引用（import/动态 import/require/export-from 全部算）", () => {
+		// 🔴 判据是**说明符解析**，不是 `from "undici"` 文本正则（轮 1 reviewer W-3：
+		// `import("undici")` / `require("undici")` / 单引号形态都能逃逸旧判据）。
+		expect(filesLoadingPackage("undici", SOURCES)).toEqual(["src/daemon/pool.ts"]);
 		expect(filesMatching("undiciFetch\\(")).toEqual(["src/daemon/pool.ts"]);
+	});
+
+	it("说明符提取器有鉴别力：三种逃逸形态都命中，同形诱饵不命中（W-3 负控）", () => {
+		const escapes = [
+			'import("undici");',
+			'const u = require("undici");',
+			"import { Pool } from 'undici';",
+			'import "undici";',
+			'export * from "undici";',
+			'import type { Dispatcher } from "undici/";',
+		];
+		// 生产形态是先剥注释再抽说明符（见 `stripComments`），这里照同一顺序判。
+		const loadsUndici = (source: string): boolean =>
+			[...moduleSpecifiers(stripComments(source))].some((s) => loadsPackage(s, "undici"));
+		for (const source of escapes) {
+			expect(loadsUndici(source), source).toBe(true);
+		}
+		// 负控：同形但不加载 undici 的文本一律不许命中（否则判据恒真）。
+		for (const source of [
+			'import helper from "undici-helper";',
+			'const p = "undici";',
+			"// import { Pool } from 'undici';",
+			'import { x } from "undici2";',
+		]) {
+			expect(loadsUndici(source), source).toBe(false);
+		}
+	});
+
+	it("代际回收诊断：唯一生产者 store、唯一生产消费者 runtime（本票新增事实源 census）", () => {
+		// 事实源 = `SessionStore` 的 `onDiagnostic`（pool.ts 的 close-error 也归它投递）。
+		// D2 消费者枚举（k=2 / m=2 / 缺口 0）：
+		//   ① 池 → store：pool.ts 声明 `onEvent`，store 的默认工厂把它转成 onDiagnostic；
+		//   ② store → daemon：runtime.ts 在 `new SessionStore({...})` 里把 log 接上去。
+		// 缺任何一条，生产路径上的 agent.close() 失败就退回"零诊断"（轮 1 P1-1）。
+		expect(filesMatching("this\\.onDiagnostic\\(")).toEqual(["src/sessions/store.ts"]);
+		// 提供方：runtime.ts 的对象属性 + store.ts 的字段声明（model.ts 只声明可选的 `onDiagnostic?`）。
+		expect(filesMatching("onDiagnostic\\s*:")).toEqual([
+			"src/daemon/runtime.ts",
+			"src/sessions/store.ts",
+		]);
+		// 池这一端只有"声明 + 转发"两处：onEvent 在 pool.ts 里 emit，在 store.ts 里被接住。
+		expect(filesMatching("onEvent")).toEqual(["src/daemon/pool.ts", "src/sessions/store.ts"]);
+		// 负控：不存在的名字必须解析成空集（证明上面的相等不是恒真）。
+		expect(filesMatching("noSuchDiagnosticSink")).toEqual([]);
 	});
 
 	it("池的唯一构造点是 session store，且它把端口注入该代 client", () => {

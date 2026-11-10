@@ -30,12 +30,18 @@ import {
 	type Admission,
 	type GenerationState,
 	type ScopeState,
+	type SessionDiagnostic,
 	type SessionStoreOptions,
 	createMutex,
 	exclusive,
 } from "./model.js";
 import { resolveDescriptor } from "./resolve.js";
 import type { InvalidateResult, SessionSnapshot } from "./views.js";
+
+/** 人读的错误摘要（诊断文本里不放堆栈，只放 message）。 */
+function describeError(err: unknown): string {
+	return err instanceof Error ? err.message : String(err);
+}
 
 export class SessionStore {
 	private readonly scopes = new Map<string, ScopeState>();
@@ -48,22 +54,34 @@ export class SessionStore {
 	private readonly now: () => number;
 	/** 每代传输端口的工厂（pi-onedev#174）：真正的 `createPool()`，或测试注入的受控池。 */
 	private readonly transportFactory: (ctx: {
+		scopeKey: string;
 		generation: number;
 		account: ResolvedAccount;
 	}) => HttpTransport;
+	/** 代际回收诊断的唯一出口（裁决 A「失败留诊断」）；生产由 daemon 注入 log。 */
+	private readonly onDiagnostic: (diag: SessionDiagnostic) => void;
 
 	constructor(opts: SessionStoreOptions = {}) {
 		this.env = opts.env ?? process.env;
 		this.fetcher = opts.fetcher;
 		this.now = opts.now ?? Date.now;
 		this.secrets = opts.secrets ?? createSecretSink();
+		this.onDiagnostic = opts.onDiagnostic ?? ((): void => {});
 		const poolOptions: PoolOptions | undefined = opts.poolOptions;
+		const callerOnEvent = poolOptions?.onEvent;
 		this.transportFactory =
 			opts.transport ??
-			(() =>
+			((ctx) =>
 				createPool({
 					env: this.env,
 					...(poolOptions === undefined ? {} : poolOptions),
+					// 🔴 池的关闭失败必须真的投递出去（轮 2 / P1-1）：生产唯一的 `createPool()` 调用
+					// 就在这里。漏接 onEvent 的后果是"agent.close() 失败或超宽限 destroy 全程零诊断"，
+					// 而注释还在宣称"由它自己的 onEvent 留诊断（不静默）"——注释与事实相反。
+					onEvent: (event) => {
+						callerOnEvent?.(event);
+						this.reportCloseFailure(ctx.scopeKey, ctx.generation, event.message);
+					},
 				}));
 	}
 
@@ -182,6 +200,7 @@ export class SessionStore {
 				credentialKind: scope.current.descriptor.credential.kind,
 				inFlight: scope.current.inFlight,
 				retiredGenerations: this.retiredCount(scope),
+				closeFailures: scope.closeFailures,
 				me: { ...metrics.me },
 				credentialResolutions: metrics.credentialResolutions,
 				queue: { ...metrics.queue },
@@ -208,7 +227,8 @@ export class SessionStore {
 		for (const scope of this.scopes.values()) {
 			for (const gen of scope.generations.values()) {
 				gen.client.dispose();
-				closes.push(this.retireTransport(gen));
+				// 逐代关闭、逐代上报：`Promise.all` 只等，不替任何一代的失败说话。
+				closes.push(this.closeTransport(scope, gen));
 			}
 			scope.generations.clear();
 		}
@@ -222,7 +242,7 @@ export class SessionStore {
 		if (pending !== undefined) return pending;
 		const created = (async (): Promise<ScopeState> => {
 			const resolved = resolveDescriptor(requested, this.env);
-			const first = await this.buildGeneration(resolved, 1);
+			const first = await this.buildGeneration(resolved, 1, scopeKey);
 			const scope: ScopeState = {
 				scopeKey,
 				counter: 1,
@@ -230,6 +250,7 @@ export class SessionStore {
 				generations: new Map([[first.generation, first]]),
 				refreshing: null,
 				mutex: createMutex(),
+				closeFailures: 0,
 				lastAuth: null,
 			};
 			this.scopes.set(scopeKey, scope);
@@ -262,13 +283,14 @@ export class SessionStore {
 
 	private async buildGeneration(
 		resolved: { account: ResolvedAccount; descriptor: AccountDescriptor },
-		generation: number
+		generation: number,
+		scopeKey: string
 	): Promise<GenerationState> {
 		// 🔴 凭证只在**换代**时解析（不轮询 vault）：vault 故障保留病因码（CREDENTIAL_LOCKED 等）。
 		const credential = await resolveCredential(resolved.account, this.fetcher);
 		this.secrets.add(credential);
 		// 🔴 每代一份 scoped 池（agent 仅归 generation 所有）：活动/队列/真实建连/重试都归本代。
-		const transport = this.transportFactory({ generation, account: resolved.account });
+		const transport = this.transportFactory({ scopeKey, generation, account: resolved.account });
 		const client = new DirectOneDevClient({ ...resolved.account, token: credential }, transport);
 		return {
 			generation,
@@ -292,7 +314,7 @@ export class SessionStore {
 		force = false
 	): Promise<void> {
 		if (!force && fingerprint === scope.current.fingerprint) return;
-		const next = await this.buildGeneration(resolved, scope.counter + 1);
+		const next = await this.buildGeneration(resolved, scope.counter + 1, scope.scopeKey);
 		scope.counter = next.generation;
 		const previous = scope.current;
 		scope.current = next;
@@ -314,18 +336,40 @@ export class SessionStore {
 		gen.client.dispose();
 		scope.generations.delete(gen.generation);
 		// 旧代排空后的唯一回收点（决议 #168 §3）：先摘引用（幂等，重复调用返回同一 promise），
-		// 再关闭该代池。close 是 no-throw 契约；这里的 catch 只防**注入端口违约**把进程带崩，
-		// 生产池的关闭失败由它自己的 onEvent 留诊断（不静默）。
-		void this.retireTransport(gen).catch(() => {});
+		// 再关闭该代池。`closeTransport` 自带失败上报，**不会**把 reject 漏进事件循环。
+		void this.closeTransport(scope, gen);
 	}
 
 	/**
-	 * 幂等异步回收一个代际的传输端口：先摘引用再关（并发的 disposeIfDrained/disposeAll
-	 * 不会重复关；第二次拿到 undefined 直接 resolve）。
+	 * 代际回收的**唯一**关闭入口（裁决 A「同步 dispose → 幂等异步清理、失败留诊断」）。
+	 *
+	 * `close()` 在端口契约里是 no-throw，但注入端口与 agent 都可能在关闭时违约/超宽限。
+	 * 任何失败都必须变成一条诊断（daemon 日志 + 快照计数）——轮 1 的 P1-1 正是
+	 * `.catch(() => {})` 把生产路径上的关闭失败吞成了"静默成功"。
+	 *
+	 * 先摘引用再关：并发的 disposeIfDrained/disposeAll 不会重复关（第二次拿到 undefined
+	 * 直接 resolve），所以 close 天然幂等。
 	 */
-	private retireTransport(gen: GenerationState): Promise<void> {
+	private closeTransport(scope: ScopeState, gen: GenerationState): Promise<void> {
 		const transport = gen.transport;
 		gen.transport = undefined;
-		return transport === undefined ? Promise.resolve() : transport.close();
+		if (transport === undefined) return Promise.resolve();
+		return transport.close().then(
+			() => undefined,
+			(err: unknown) => {
+				this.reportCloseFailure(
+					scope.scopeKey,
+					gen.generation,
+					`transport.close rejected: ${describeError(err)}`
+				);
+			}
+		);
+	}
+
+	/** 回收失败的**唯一**上报点：计数进快照（doctor 只读）、文本进 onDiagnostic（daemon 日志）。 */
+	private reportCloseFailure(scopeKey: string, generation: number, detail: string): void {
+		const scope = this.scopes.get(scopeKey);
+		if (scope !== undefined) scope.closeFailures += 1;
+		this.onDiagnostic({ kind: "pool-close-error", scopeKey, generation, detail });
 	}
 }

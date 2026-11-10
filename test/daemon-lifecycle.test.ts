@@ -201,6 +201,15 @@ describe("闲置退出与信号清理（真实进程）", () => {
 			expect(owner).not.toBeNull();
 			process.kill((owner as { pid: number }).pid, "SIGTERM");
 			await waitFor(() => !socketExists(sb), 10_000, "socket removed on SIGTERM");
+			// 🔴 判据是"**socket 先消失、进程随后退出**"，不是"两者在同一瞬间成立"：shutdown
+			// 在删 socket 之后还有 writeState("stopped") + store.disposeAll() 两步才 return，
+			// 整仓并行跑（8 个 worker）时子进程可能还没被调度到退出——轮 2 门禁实测过一次
+			// pidAlive=true（单独跑 3/3 绿）。这里等的是"进程真的死了"，没有放宽判据。
+			await waitFor(
+				() => !pidAlive((owner as { pid: number }).pid),
+				10_000,
+				"process exited after socket removal"
+			);
 			expect(pidAlive((owner as { pid: number }).pid)).toBe(false);
 			// 锁文件**不删**（避免 inode 竞争），owner 记录仍是上一任（诊断用，不是判据）。
 			expect(lstatSync(sb.lockPath).isFile()).toBe(true);

@@ -20,6 +20,8 @@ export interface SessionSnapshot {
 	credentialKind: "token" | "vaultKey";
 	inFlight: number;
 	retiredGenerations: number;
+	/** 本作用域的代际回收失败次数（pi-onedev#174；自由文本诊断只走 daemon 日志，不上 wire）。 */
+	closeFailures: number;
 	me: { upstreamAttempts: number; upstreamOk: number; cacheHits: number };
 	credentialResolutions: number;
 	/** 本代有界队列的真实事实（pi-onedev#174；Direct 路径恒 0 且没有 pool）。 */

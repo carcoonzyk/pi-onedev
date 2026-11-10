@@ -35,6 +35,12 @@ export interface ScopeState {
 	refreshing: Promise<void> | null;
 	/** 换代串行门（见下面的 `exclusive`）。 */
 	mutex: Mutex;
+	/**
+	 * 本作用域观测到的**代际回收失败**次数（pi-onedev#174 裁决 A「失败留诊断」）。
+	 * 计数进 snapshot（doctor 读），自由文本进 onDiagnostic（daemon 日志，已脱敏）——
+	 * 快照里不放自由文本，避免给 wire 开一条新的字符串出血面。
+	 */
+	closeFailures: number;
 	lastAuth: { ok: boolean; at: number; code?: string } | null;
 }
 
@@ -60,9 +66,32 @@ export interface SessionStoreOptions {
 	 * 每代传输端口的注入点（pi-onedev#174）。缺省 = 真 `createPool()`（每代一份 scoped 池）；
 	 * 测试用它注入受控池参数或替身，生产路径不传。
 	 */
-	transport?: (ctx: { generation: number; account: ResolvedAccount }) => HttpTransport;
+	transport?: (ctx: {
+		scopeKey: string;
+		generation: number;
+		account: ResolvedAccount;
+	}) => HttpTransport;
 	/** 传给默认 `createPool()` 的参数（连接/活动/队列/超时/重试；都有安全上限）。 */
 	poolOptions?: import("../daemon/pool.js").PoolOptions;
+	/**
+	 * 代际回收的诊断出口（pi-onedev#174 裁决 A）：池的 `close-error`、以及
+	 * `transport.close()` 违约/超宽限，全部从这里上报。生产唯一消费方是 daemon 的
+	 * `DiagnosticLogger`（`startDaemon` 注入）；**不得**在别处 `.catch(() => {})` 吞掉。
+	 */
+	onDiagnostic?: (diag: SessionDiagnostic) => void;
+}
+
+/**
+ * 一条回收诊断（非秘密）：作用域 + 代际 + 人读原因。
+ *
+ * `detail` 只可能含 origin/错误文本（池不接触凭证，Authorization 不进 URL），
+ * 上游日志层再按 SecretSink 脱敏一次。
+ */
+export interface SessionDiagnostic {
+	kind: "pool-close-error";
+	scopeKey: string;
+	generation: number;
+	detail: string;
 }
 
 /** FIFO 互斥量：`tail` 是"当前持有者放行后会 resolve"的链。 */

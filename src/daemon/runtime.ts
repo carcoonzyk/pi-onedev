@@ -76,6 +76,17 @@ export async function startDaemon(opts: StartDaemonOptions): Promise<RunningDaem
 	const store = new SessionStore({
 		env,
 		...(opts.secrets === undefined ? {} : { secrets: opts.secrets }),
+		// 🔴 代际回收的诊断出口（pi-onedev#174 裁决 A「失败留诊断」）：agent.close() 失败或
+		// 超宽限 destroy 必须留痕。这里的 log 已经过 SecretSink 脱敏（见文件头的 redact 注释），
+		// 池的 detail 只含 origin/错误文本，不含凭证。
+		onDiagnostic: (diag) => {
+			log("session-diagnostic", {
+				kind: diag.kind,
+				scopeKey: diag.scopeKey,
+				generation: diag.generation,
+				detail: diag.detail,
+			});
+		},
 	});
 	const lease = new IdleLease(opts.idleMs);
 	const startedAt = new Date().toISOString();
