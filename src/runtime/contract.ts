@@ -85,6 +85,21 @@ export interface RequestOptions {
 	signal?: AbortSignal;
 }
 
+/**
+ * 单次读的取消面（pi-onedev#172 轮 3；轮 2 判词 P2-1）。
+ *
+ * 🔴 为什么分页需要**独立的**选项对象（而不是复用 `RequestOptions`）：一次分页是 N 次
+ * 请求的生命期，而取消是贯穿这个生命期的属性（页间 "已排队未发" 与页内 "在途 fetch"
+ * 两种落点）。把它当成单次请求的 `RequestOptions` 传，就会在 "第 1 页返回后、第 2 页
+ * 发出前" 这一段丢掉信号：那正是两次请求之间的空白区。
+ *
+ * 同一个形状也用于单次 `get`：分页的每页就是一次 `get`，两者消费的是**同一个信号**。
+ */
+export interface ReadOptions {
+	/** 调用方取消信号：交给下游 fetch（Direct）或翻成 cancel 帧（UDS）。 */
+	signal?: AbortSignal;
+}
+
 /** 一次分页拉取的结果 + 完整性事实（pi-onedev#112）。 */
 export interface PagedResult<T> {
 	items: T[];
@@ -183,12 +198,17 @@ export interface OneDevClientContract {
 	/** 把任意文本里出现的凭据替换成 `***`。 */
 	mask(text: string): string;
 	request(method: HttpMethod, path: string, opts?: RequestOptions): Promise<unknown>;
-	get<T = unknown>(path: string, query?: Query): Promise<T>;
+	get<T = unknown>(path: string, query?: Query, options?: ReadOptions): Promise<T>;
 	post(path: string, body?: unknown, query?: Query): Promise<unknown>;
 	put(path: string, body?: unknown): Promise<unknown>;
 	del(path: string): Promise<unknown>;
-	getPagedResult<T>(path: string, query?: Query, limit?: number): Promise<PagedResult<T>>;
-	getPaged<T>(path: string, query?: Query, limit?: number): Promise<T[]>;
+	getPagedResult<T>(
+		path: string,
+		query?: Query,
+		limit?: number,
+		options?: ReadOptions
+	): Promise<PagedResult<T>>;
+	getPaged<T>(path: string, query?: Query, limit?: number, options?: ReadOptions): Promise<T[]>;
 	/**
 	 * 当前认证用户（近端缓存；命中/上游分别计入 `me`）。
 	 *

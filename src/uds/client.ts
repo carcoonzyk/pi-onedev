@@ -25,6 +25,7 @@ import type {
 	OneDevClientContract,
 	PagedResult,
 	Query,
+	ReadOptions,
 	RequestOptions,
 } from "../runtime/contract.js";
 import { assertCleanStringBody, assertSafeApiPath, sanitize } from "../runtime/http-wire.js";
@@ -119,8 +120,11 @@ export class UdsOneDevClient implements OneDevClientContract {
 		}
 	}
 
-	get<T = unknown>(path: string, query?: Query): Promise<T> {
-		return this.request("GET", path, { query }) as Promise<T>;
+	get<T = unknown>(path: string, query?: Query, options: ReadOptions = {}): Promise<T> {
+		return this.request("GET", path, {
+			query,
+			...(options.signal === undefined ? {} : { signal: options.signal }),
+		}) as Promise<T>;
 	}
 
 	post(path: string, body?: unknown, query?: Query): Promise<unknown> {
@@ -136,17 +140,33 @@ export class UdsOneDevClient implements OneDevClientContract {
 	}
 
 	/** 分页循环走共享实现（runtime/paging.ts）；这里只把"取一页"翻译成一次 RPC。 */
-	getPagedResult<T>(path: string, query: Query = {}, limit?: number): Promise<PagedResult<T>> {
+	getPagedResult<T>(
+		path: string,
+		query: Query = {},
+		limit?: number,
+		options: ReadOptions = {}
+	): Promise<PagedResult<T>> {
 		const start = typeof query.offset === "number" ? query.offset : 0;
-		return pagedThrough<T>((offset, count) => this.get<T[]>(path, { ...query, offset, count }), {
+		const signal = options.signal;
+		// 🔴 每页 RPC 也带 signal（P2-1）：页内取消 ⇒ `cancel{requestId}` 帧 ⇒ daemon 侧该
+		// 请求自己的 controller ⇒ 下游 fetch。页间取消由 pagedThrough 的检查负责。
+		const fetchPage = async (offset: number, count: number): Promise<T[]> =>
+			this.get<T[]>(path, { ...query, offset, count }, options);
+		return pagedThrough<T>(fetchPage, {
 			start,
 			limit,
 			pageSize: PAGE_SIZE,
+			...(signal === undefined ? {} : { signal }),
 		});
 	}
 
-	async getPaged<T>(path: string, query: Query = {}, limit?: number): Promise<T[]> {
-		return (await this.getPagedResult<T>(path, query, limit)).items;
+	async getPaged<T>(
+		path: string,
+		query: Query = {},
+		limit?: number,
+		options: ReadOptions = {}
+	): Promise<T[]> {
+		return (await this.getPagedResult<T>(path, query, limit, options)).items;
 	}
 
 	/**

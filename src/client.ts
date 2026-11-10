@@ -35,6 +35,7 @@ import type {
 	OneDevClientContract,
 	PagedResult,
 	Query,
+	ReadOptions,
 	RequestOptions,
 } from "./runtime/contract.js";
 import { OneDevError } from "./runtime/error.js";
@@ -175,8 +176,11 @@ export class DirectOneDevClient implements OneDevClientContract {
 		}
 	}
 
-	get<T = unknown>(path: string, query?: Query): Promise<T> {
-		return this.request("GET", path, { query }) as Promise<T>;
+	get<T = unknown>(path: string, query?: Query, options: ReadOptions = {}): Promise<T> {
+		return this.request("GET", path, {
+			query,
+			...(options.signal === undefined ? {} : { signal: options.signal }),
+		}) as Promise<T>;
 	}
 
 	post(path: string, body?: unknown, query?: Query): Promise<unknown> {
@@ -207,13 +211,22 @@ export class DirectOneDevClient implements OneDevClientContract {
 	async getPagedResult<T>(
 		path: string,
 		query: Query = {},
-		limit?: number
+		limit?: number,
+		options: ReadOptions = {}
 	): Promise<PagedResult<T>> {
 		const start = typeof query.offset === "number" ? query.offset : 0;
-		return pagedThrough<T>((offset, count) => this.get<T[]>(path, { ...query, offset, count }), {
+		const signal = options.signal;
+		// 🔴 每页请求也带 signal（P2-1）：取消发生在**页内**时能打断在途 fetch，而不是
+		// 只靠页间检查「下次不要再发」。两条路径共用同一个 signal，不另建控制器。
+		// 页请求仍走 `get`（不是拆封到 `request`）：`get` 是既有守卫挂 stub 的唯一入口，
+		// 措过它直接发 request 会让那些 stub 静默失效（假绿）。
+		const fetchPage = async (offset: number, count: number): Promise<T[]> =>
+			this.get<T[]>(path, { ...query, offset, count }, options);
+		return pagedThrough<T>(fetchPage, {
 			start,
 			limit,
 			pageSize: PAGE_SIZE,
+			...(signal === undefined ? {} : { signal }),
 		});
 	}
 
@@ -221,8 +234,13 @@ export class DirectOneDevClient implements OneDevClientContract {
 	 * Bare-array form of {@link getPagedResult} (kept for the call sites that only
 	 * need the rows: ready/拓扑/项目列表).
 	 */
-	async getPaged<T>(path: string, query: Query = {}, limit?: number): Promise<T[]> {
-		return (await this.getPagedResult<T>(path, query, limit)).items;
+	async getPaged<T>(
+		path: string,
+		query: Query = {},
+		limit?: number,
+		options: ReadOptions = {}
+	): Promise<T[]> {
+		return (await this.getPagedResult<T>(path, query, limit, options)).items;
 	}
 
 	/**
