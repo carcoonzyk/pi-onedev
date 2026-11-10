@@ -11,7 +11,8 @@
  * 不做：连接池/背压/重试（W4）、四工具切 UDS（W5）、doctor（W6）。
  */
 import type { DirectOneDevClient } from "../client.js";
-import { type MeCallFacts, meEnvelope } from "../protocol/me-result.js";
+import { serializeError } from "../protocol/errors.js";
+import { type MeCallFacts, meEnvelope, meFailureEnvelope } from "../protocol/me-result.js";
 import type {
 	AccountDescriptor,
 	RequestSpec,
@@ -82,7 +83,9 @@ function addFacts(a: MeCallFacts, b: MeCallFacts): MeCallFacts {
 
 export function createSessionHandlers(
 	store: SessionStore,
-	runtimeFacts: () => RuntimeFacts
+	runtimeFacts: () => RuntimeFacts,
+	/** daemon 的脱敏函数（与 wire 错误帧同一个：凭证只在 daemon 侧解析，也只在 daemon 侧抹）。 */
+	redact: (text: string) => string = (text) => text
 ): ProtocolHandlers {
 	return {
 		async me(account: AccountDescriptor, signal: AbortSignal): Promise<unknown> {
@@ -95,13 +98,19 @@ export function createSessionHandlers(
 				}
 				if (!isUnauthorized(first.error)) {
 					store.noteAuth(admission, false, causeCode(first.error));
-					throw first.error;
+					// 🔴 失败也交账（轮 3 / P2-1）：直接 throw 会把 attempts 一起丢掉 ⇒ 客户端账为 0
+					// 而 daemon 账为 1，与 Direct（失败也记一次尝试）不同口径。信封里带事实 + 四键错误。
+					return meFailureEnvelope(first.facts, serializeError(first.error, redact));
 				}
 				// 🔴 401 ⇒ 该会话 single-flight 刷新一次，然后**只重试一次**（重试不再刷新）。
 				const retry = await store.refresh(admission, (client) => attemptMe(client, signal));
 				if (!retry.ok) {
 					store.noteAuth(admission, false, causeCode(retry.error));
-					throw retry.error;
+					// 两段合计（首发 1 次 + 重试 1 次）才是这次 RPC 的真实账。
+					return meFailureEnvelope(
+						addFacts(first.facts, retry.facts),
+						serializeError(retry.error, redact)
+					);
 				}
 				store.noteAuth(admission, true);
 				// 两段的账必须合成一本（P1-2）：否则客户端只看到重试那一次。

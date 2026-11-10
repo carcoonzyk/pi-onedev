@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { resolveAccount } from "../src/config.js";
 import { describeAccount } from "../src/protocol/account.js";
 import type { AccountDescriptor } from "../src/protocol/messages.js";
+import { OneDevError } from "../src/runtime/error.js";
 import { UdsOneDevClient } from "../src/uds/client.js";
 import {
 	type Sandbox,
@@ -125,6 +126,55 @@ describe("env 账号：daemon 不得用启动者环境替换后来会话（#167 
 				const sessions = (status.detail as { sessions: Array<Record<string, unknown>> }).sessions;
 				expect(sessions).toHaveLength(1);
 				expect(sessions[0]?.generation).toBe(1);
+			} finally {
+				cli.close();
+			}
+			await fake.close();
+		}
+	);
+
+	it(
+		"default 选择 + daemon 带 PI_ONEDEV_TOKEN ⇒ 同样 fail-closed（换入口不得绕过同源判据）",
+		{ timeout: 40_000 },
+		async () => {
+			const fake = await startFakeOneDev(() => ({ status: 200, body: { id: 1, name: "work" } }));
+			const sb = makeSandbox("w3-env-default-");
+			BOXES.push(sb);
+			// 配置里的默认账号是**具名**账号，且 token 与 daemon 启动环境的 token 不同：
+			// 于是"上游收到的是哪把 token"就能区分两条路径（配置 vs 启动者环境）。
+			writeConfig(sb.configPath, { work: { server: fake.base, token: OTHER_TOKEN } }, "work");
+			await ensureDaemonInProcess(sb, { extraEnv: { PI_ONEDEV_TOKEN: DAEMON_TOKEN } });
+
+			// Pi 侧**没有** env token ⇒ resolveAccount 走配置默认账号（selection.kind = "default"）。
+			// 🔴 这正是轮 2 漏掉的入口：同源守卫当时只对 kind==="env" 生效，而 config.ts 的
+			// env override 对 default 选择同样先行 ⇒ daemon 静默用启动者 token/server 顶替了
+			// 具名账号，并把描述里的 selection 改写成了 "env"（同一事实两种表示）。
+			const account = resolveAccount(undefined, { configPath: sb.configPath, env: {} });
+			expect(account.name).toBe("work");
+			const descriptor = describeAccount(account, {
+				configPath: sb.configPath,
+				selection: { kind: "default" },
+			});
+			expect(descriptor.selection.kind).toBe("default");
+			expect(descriptor.envMaterial).toBeUndefined();
+
+			const cli = new UdsOneDevClient({ socketPath: sb.socketPath, account: descriptor });
+			try {
+				const err = await cli.get("/issues").then(
+					() => null,
+					(e: unknown) => e
+				);
+				expect(err).toBeInstanceOf(OneDevError);
+				expect((err as OneDevError).cause).toMatchObject({
+					code: "DAEMON_ENV_MISMATCH",
+					phase: "config",
+					attempts: 0,
+				});
+				// 已知口径（轮 2 的 W-3）：信封码仍是 UPSTREAM（ErrorCode 联合没有 config 桶）。
+				// 钉在这里，W6 doctor 必须按 cause.code 分类，不能把本地配置不同源报成上游故障。
+				expect((err as OneDevError).code).toBe("UPSTREAM");
+				// 零上游：不得"先用启动者 token 再说"。
+				expect(fake.requests).toHaveLength(0);
 			} finally {
 				cli.close();
 			}

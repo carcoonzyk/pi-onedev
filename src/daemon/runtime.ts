@@ -11,7 +11,7 @@
 import { writeFileSync } from "node:fs";
 import { PROTOCOL_MAJOR, PROTOCOL_MINOR } from "../protocol/limits.js";
 import type { ServerFacts } from "../protocol/messages.js";
-import { sanitize } from "../runtime/http-wire.js";
+import { sanitizeCredential } from "../runtime/http-wire.js";
 import { createSessionHandlers } from "../sessions/handlers.js";
 import { SessionStore } from "../sessions/store.js";
 import { type ProtocolServer, createProtocolServer } from "../uds/server.js";
@@ -105,12 +105,20 @@ export async function startDaemon(opts: StartDaemonOptions): Promise<RunningDaem
 		}
 	};
 
-	const redact = (text: string): string => sanitize(text, store.knownSecrets());
-	const handlers = createSessionHandlers(store, () => ({
-		connections: proto?.connectionCount() ?? 0,
-		activeRequests: proto?.activeRequestCount() ?? 0,
-		extra: { lease: lease.snapshot(), stateWrites: writes, replacedStaleSocket: replaced.replaced },
-	}));
+	const redact = (text: string): string => sanitizeCredential(text, store.knownSecrets());
+	const handlers = createSessionHandlers(
+		store,
+		() => ({
+			connections: proto?.connectionCount() ?? 0,
+			activeRequests: proto?.activeRequestCount() ?? 0,
+			extra: {
+				lease: lease.snapshot(),
+				stateWrites: writes,
+				replacedStaleSocket: replaced.replaced,
+			},
+		}),
+		redact
+	);
 
 	proto = await createProtocolServer({
 		socketPath: paths.socketPath,

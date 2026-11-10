@@ -317,8 +317,26 @@ describe("跨进程所有权锁：O_EXCL 仲裁 + 死者接替（#166 §1）", (
 	});
 });
 
-describe("PID 复用：存活判据不能只看 pid 存在（#173 轮 2 / W-1）", () => {
-	/** 起一个真实长寿子进程（它的 pid 就是"被别人复用的 pid"）。 */
+/**
+ * 进程启动身份（#173 轮 3 / P1-1）：判据是 `/proc/<pid>/stat` 的 **starttime ticks**
+ * （内核给每条生命分配、终身不变、与任何墙钟无关），**逐值**比较。
+ *
+ * 病史（轮 2 的 W-1 被反向修坏）：上一轮拿 `/proc/<pid>` 目录的 **ctime** 当"进程启动时间"。
+ * 本机实测不成立——活着的 pid 1421（2026-11-06 启动）其 /proc ctime 已被重写成 2026-11-10，
+ * 偏差 3.4e8 ms ≫ 上一轮 5s 容差 ⇒ 生产判据把**活锁**判成陈旧并 rename 抢锁，接替者随后
+ * unlink 活 daemon 的 socket ⇒ 双 daemon 静默分裂（违反 #166 §1「至多一个持有者」）。
+ *
+ * 下面三条判据都**不**使用 ctime/startedAt 做判据：
+ *  1. 活 pid + 正确 ticks + **荒谬的 startedAt**（墙钟字段被重写）⇒ 不得抢（活锁就是活锁）；
+ *  2. 活 pid + 另一条生命的 ticks（PID 复用）⇒ 必须判陈旧并接管，**即使 startedAt 正好是
+ *     旧判据最喜欢的那个值**（把旧判据的理想输入喂给它，它也必须看 ticks）；
+ *  3. 旧锁没有 ticks（无法证明是同一生命）⇒ fail-closed，不抢。
+ *
+ * 测试里解析 `/proc/<pid>/stat` 的 6 行小函数是**独立的 ground truth**（直接读内核文件），
+ * 不调用生产侧的解析函数——否则就是自证循环（轮 2 的 P1-1 病因）。
+ */
+describe("进程启动身份：判据是 starttime ticks，不是墙钟（#173 轮 3 / P1-1）", () => {
+	/** 起一个真实长寿子进程（它的 pid 就是"被复用的 pid"）。 */
 	async function longLivedChild(): Promise<{ pid: number; stop(): void }> {
 		const child = spawn(
 			process.execPath,
@@ -329,7 +347,7 @@ describe("PID 复用：存活判据不能只看 pid 存在（#173 轮 2 / W-1）
 		);
 		const pid = child.pid;
 		if (pid === undefined) throw new Error("child failed to spawn");
-		// 等 /proc/<pid> 出现（spawn 返回后极短时间内可能还读不到）。
+		// 等 /proc/<pid>/stat 出现（spawn 返回后极短时间内可能还读不到）。
 		for (let i = 0; i < 200; i += 1) {
 			try {
 				statSync(`/proc/${String(pid)}`);
@@ -341,25 +359,76 @@ describe("PID 复用：存活判据不能只看 pid 存在（#173 轮 2 / W-1）
 		return { pid, stop: () => child.kill("SIGKILL") };
 	}
 
-	function writeOwnerFile(
-		lockPath: string,
-		owner: { pid: number; instanceId: string; startedAt: string }
-	): void {
+	/**
+	 * 独立解析 `/proc/<pid>/stat` 字段 22（starttime，单位 clock tick）。
+	 *
+	 * comm（字段 2）在括号里且可能含空格/括号 ⇒ 必须先切到**最后一个** ')' 再数字段：
+	 * 剩余部分的第 0 项是字段 3（state），于是字段 22 的偏移是 22-3 = 19。
+	 */
+	function refStartTicks(pid: number): number {
+		const stat = readFileSync(`/proc/${String(pid)}/stat`, "utf8");
+		const close = stat.lastIndexOf(")");
+		const fields = stat
+			.slice(close + 1)
+			.trim()
+			.split(/\s+/);
+		const ticks = Number(fields[19]);
+		if (!Number.isInteger(ticks)) throw new Error(`unparsable starttime for pid ${String(pid)}`);
+		return ticks;
+	}
+
+	function writeOwnerFile(lockPath: string, owner: Record<string, unknown>): void {
 		writeFileSync(lockPath, `${JSON.stringify(owner)}\n`, { mode: 0o600 });
 	}
 
-	it("pid 活着但启动时间对不上 ⇒ 判陈旧并接管（PID 复用不得让接替永久失败）", async () => {
+	it("锁里记录的是本进程真实的 starttime ticks（不是 ctime / 不是 startedAt）", async () => {
+		const dir = uniqueDir();
+		mkdirSync(dir, { mode: 0o700 });
+		const lockPath = path.join(dir, "daemon.lock");
+		const lock = await acquireOwnershipLock({ lockPath, instanceId: "inst-self" });
+		expect(lock).not.toBeNull();
+		const raw = JSON.parse(readFileSync(lockPath, "utf8")) as Record<string, unknown>;
+		expect(raw.startTicks).toBe(refStartTicks(process.pid));
+		lock?.release();
+	});
+
+	it("活 pid + 正确 ticks + 荒谬 startedAt ⇒ 不得抢（墙钟被重写不是夺锁理由）", async () => {
+		const dir = uniqueDir();
+		mkdirSync(dir, { mode: 0o700 });
+		const lockPath = path.join(dir, "daemon.lock");
+		const live = await longLivedChild();
+		try {
+			writeOwnerFile(lockPath, {
+				pid: live.pid,
+				instanceId: "inst-live",
+				// 墙钟字段被重写到一天前（/proc 时间戳被内核刷新的真实形态）：诊断字段而已。
+				startedAt: new Date(Date.now() - 86_400_000).toISOString(),
+				startTicks: refStartTicks(live.pid),
+			});
+			const before = readFileSync(lockPath, "utf8");
+			const taken = await acquireOwnershipLock({ lockPath, instanceId: "inst-intruder" });
+			expect(taken).toBeNull();
+			// 活锁的内容一个字节都不许变（抢锁 = rename + 重建，必然改写内容）。
+			expect(readFileSync(lockPath, "utf8")).toBe(before);
+			expect(readLockOwner(lockPath)?.instanceId).toBe("inst-live");
+		} finally {
+			live.stop();
+		}
+	});
+
+	it("活 pid + 另一条生命的 ticks ⇒ 判陈旧并接管（PID 复用不得让接替永久失败）", async () => {
 		const dir = uniqueDir();
 		mkdirSync(dir, { mode: 0o700 });
 		const lockPath = path.join(dir, "daemon.lock");
 		const ghost = await longLivedChild();
 		try {
-			const realStart = statSync(`/proc/${String(ghost.pid)}`).ctime.getTime();
-			// 模拟"上一任 daemon 的 pid 被这个无关进程复用"：pid 存在，但它是另一条生命。
+			// 把旧判据（ctime 对 startedAt）的**理想输入**喂给它：startedAt 精确等于 /proc ctime。
 			writeOwnerFile(lockPath, {
 				pid: ghost.pid,
 				instanceId: "inst-ghost",
-				startedAt: new Date(realStart - 3_600_000).toISOString(),
+				startedAt: new Date(statSync(`/proc/${String(ghost.pid)}`).ctimeMs).toISOString(),
+				// 但这个 pid 已经是另一条生命：ticks 对不上（PID 复用的真实形态）。
+				startTicks: refStartTicks(ghost.pid) - 1_000_000,
 			});
 			const taken = await acquireOwnershipLock({ lockPath, instanceId: "inst-successor" });
 			expect(taken).not.toBeNull();
@@ -370,21 +439,20 @@ describe("PID 复用：存活判据不能只看 pid 存在（#173 轮 2 / W-1）
 		}
 	});
 
-	it("pid 活着且启动时间吻合 ⇒ 仍拿不到（加了时间判据也不能抢活锁）", async () => {
+	it("旧锁没有 ticks（无法证明同一生命）⇒ fail-closed 不抢", async () => {
 		const dir = uniqueDir();
 		mkdirSync(dir, { mode: 0o700 });
 		const lockPath = path.join(dir, "daemon.lock");
 		const live = await longLivedChild();
 		try {
-			const realStart = statSync(`/proc/${String(live.pid)}`).ctime.getTime();
 			writeOwnerFile(lockPath, {
 				pid: live.pid,
-				instanceId: "inst-live",
-				startedAt: new Date(realStart).toISOString(),
+				instanceId: "inst-legacy",
+				startedAt: new Date(statSync(`/proc/${String(live.pid)}`).ctimeMs).toISOString(),
 			});
 			const taken = await acquireOwnershipLock({ lockPath, instanceId: "inst-other" });
 			expect(taken).toBeNull();
-			expect(readLockOwner(lockPath)?.instanceId).toBe("inst-live");
+			expect(readLockOwner(lockPath)?.instanceId).toBe("inst-legacy");
 		} finally {
 			live.stop();
 		}

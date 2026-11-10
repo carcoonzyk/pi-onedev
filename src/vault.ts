@@ -3,7 +3,8 @@
  *
  * Credentials never touch disk here: the secret is fetched per-resolution via
  * the vault CLI (`pi-vault-rust get <key>`) and handed straight to the client,
- * which masks it in every error path (see sanitize()).
+ * which masks it in every error path (sanitizeCredential() —— 凭证没有长度地板，见
+ * runtime/http-wire.ts 的 maskSecret).
  *
  * Fetcher is injectable so tests can stub the process boundary.
  *

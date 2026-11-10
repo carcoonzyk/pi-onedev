@@ -16,6 +16,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDiagnosticLogger } from "../src/daemon/log.js";
+import { sanitize, sanitizeCredential } from "../src/runtime/http-wire.js";
 import { UdsOneDevClient } from "../src/uds/client.js";
 import {
 	DAEMON_ENTRY,
@@ -65,6 +66,28 @@ describe("logger 的凭证提供者是**现取**的（P2-2 机制层）", () => 
 	});
 });
 
+describe("sanitize 的 8 字符地板只适用于通用文本，不适用于已登记凭证（轮 3 / W-2）", () => {
+	it("短凭证（<8 字符）必须遮蔽；通用文本仍保留地板（负控：不是无脑替换）", () => {
+		// 通用文本：短串不替换（否则 "ab" 会把 "absolute" 打成 "***solute"）。
+		expect(sanitize("absolute path ab", ["ab"])).toBe("absolute path ab");
+		// 已登记凭证：没有地板——4 字符的 token 也是凭证，漏脱敏就是泄漏。
+		expect(sanitizeCredential("token=ab path=/x", ["ab"])).toBe("token=*** path=/x");
+		// 空串永不参与替换（它是"没有凭证"的表示，不是凭证）。
+		expect(sanitizeCredential("plain text", [""])).toBe("plain text");
+	});
+
+	it("logger 用短凭证也脱敏（凭证提供者走的是同一条判据）", () => {
+		const dir = mkdtempSync("/mnt/tmp/w3-log-short-");
+		EXTRA.push(dir);
+		const file = path.join(dir, "short.jsonl");
+		const log = createDiagnosticLogger({ filePath: file, secrets: () => ["t0k4"] });
+		log("short", { message: "used t0k4 to authenticate" });
+		const text = readFileSync(file, "utf8");
+		expect(text).not.toContain("t0k4");
+		expect(text).toContain("***");
+	});
+});
+
 describe("daemon 日志脱敏（#173 轮 2 / P2-2）", () => {
 	it(
 		"启动失败且错误消息里带凭证 ⇒ 盘上日志必须脱敏（强制泄漏形态）",
@@ -93,6 +116,34 @@ describe("daemon 日志脱敏（#173 轮 2 / P2-2）", () => {
 			const text = readFileSync(sb.logPath, "utf8");
 			expect(text).toContain("daemon-fatal");
 			expect(leaks(text, token)).toEqual([]);
+			expect(text).toContain("***");
+		}
+	);
+
+	it(
+		"启动失败且错误消息里带**短**凭证 ⇒ 同样必须脱敏（W-2 的真实形态）",
+		{ timeout: 30_000 },
+		async () => {
+			const sb = makeSandbox("w3-log-short-leak-");
+			BOXES.push(sb);
+			// 4 字符 token：轮 2 的 sanitize 有 `length >= 8` 地板 ⇒ 它会被原样写进 JSONL。
+			const token = "t0k4";
+			const blocked = path.join(sb.dir, token);
+			writeFileSync(blocked, "not a directory", { mode: 0o600 });
+			const child = spawn(process.execPath, [DAEMON_ENTRY], {
+				stdio: "ignore",
+				env: {
+					...process.env,
+					NODE_OPTIONS: "",
+					PI_ONEDEV_TOKEN: token,
+					PI_ONEDEV_RUNTIME_DIR: blocked,
+					PI_ONEDEV_DAEMON_LOG: sb.logPath,
+				},
+			});
+			expect(await waitForExit(child)).toBe(18);
+			const text = readFileSync(sb.logPath, "utf8");
+			expect(text).toContain("daemon-fatal");
+			expect(text).not.toContain(token);
 			expect(text).toContain("***");
 		}
 	);

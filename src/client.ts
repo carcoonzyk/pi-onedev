@@ -43,7 +43,7 @@ import { classifyTransportCause, configInvalidCause, httpStatusCause } from "./r
 import { assertCleanStringBody } from "./runtime/http-wire.js";
 import { buildApiUrl } from "./runtime/http-wire.js";
 import { asFetchBody, encodeRequestBody } from "./runtime/http-wire.js";
-import { sanitize } from "./runtime/http-wire.js";
+import { sanitize, sanitizeCredential } from "./runtime/http-wire.js";
 import { type ClientMetrics, acquireClientMetrics } from "./runtime/metrics.js";
 import { PAGE_SIZE, pagedThrough } from "./runtime/paging.js";
 import type { ResolvedAccount, User } from "./types.js";
@@ -104,7 +104,8 @@ export class DirectOneDevClient implements OneDevClientContract {
 
 	/** Mask any occurrence of the credential inside arbitrary text. */
 	mask(text: string): string {
-		return sanitize(text, [this.credential]);
+		// 凭证脱敏（无长度地板，轮 3 / W-2）：短 token 同样是凭证。
+		return sanitizeCredential(text, [this.credential]);
 	}
 
 	async request(method: HttpMethod, path: string, opts: RequestOptions = {}): Promise<unknown> {

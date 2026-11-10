@@ -17,6 +17,7 @@
 import type * as net from "node:net";
 import { decodeBase64Binary, encodeBase64Binary } from "../protocol/binary.js";
 import { cancelledError, protocolError } from "../protocol/errors.js";
+import { errorFromWire } from "../protocol/errors.js";
 import { type ProtocolLimits, defaultLimits } from "../protocol/limits.js";
 import { type MeCallFacts, readMeEnvelope } from "../protocol/me-result.js";
 import type { AccountDescriptor, RequestResult, SessionDescription } from "../protocol/messages.js";
@@ -29,7 +30,11 @@ import type {
 	ReadOptions,
 	RequestOptions,
 } from "../runtime/contract.js";
-import { assertCleanStringBody, assertSafeApiPath, sanitize } from "../runtime/http-wire.js";
+import {
+	assertCleanStringBody,
+	assertSafeApiPath,
+	sanitizeCredential,
+} from "../runtime/http-wire.js";
 import { type ClientMetrics, acquireClientMetrics, normalizeServer } from "../runtime/metrics.js";
 import { PAGE_SIZE, pagedThrough } from "../runtime/paging.js";
 import type { User } from "../types.js";
@@ -77,7 +82,7 @@ export class UdsOneDevClient implements OneDevClientContract {
 	 */
 	mask(text: string): string {
 		const vaultKey = this.options.account.credential.vaultKey;
-		return vaultKey === undefined ? text : sanitize(text, [vaultKey]);
+		return vaultKey === undefined ? text : sanitizeCredential(text, [vaultKey]);
 	}
 
 	async request(method: HttpMethod, path: string, opts: RequestOptions = {}): Promise<unknown> {
@@ -188,7 +193,10 @@ export class UdsOneDevClient implements OneDevClientContract {
 			// 不带信封（W2 测试替身）则保持"客户端不记账"的旧行为。
 			const envelope = readMeEnvelope(result);
 			if (envelope === null) return result as User;
+			// 🔴 先入账、再处理结果（轮 3 / P2-1）：失败信封同样带账，否则"401 刷新后重试失败"
+			// 这类真实形态会让客户端账停在 0 而 daemon 账是 2。
 			this.recordMeFacts(envelope.me);
+			if (envelope.error !== undefined) throw errorFromWire(envelope.error);
 			return envelope.user as User;
 		} finally {
 			this.metrics.recordRequest("GET", performance.now() - started);

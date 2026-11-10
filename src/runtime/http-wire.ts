@@ -105,11 +105,31 @@ export function buildApiUrl(server: string, path: string, query?: Query): string
 	return full;
 }
 
-/** Replace every occurrence of each secret with ***. */
+/** 通用文本脱敏的长度地板：短串到处替换会把普通词打碎（"ab" ⇒ "***solute"）。 */
+const GENERIC_MIN_SECRET_LENGTH = 8;
+
+/** Replace every occurrence of each secret with ***（通用文本：≥8 字符才替换）。 */
 export function sanitize(text: string, secrets: readonly string[]): string {
+	return maskSecret(text, secrets, GENERIC_MIN_SECRET_LENGTH);
+}
+
+/**
+ * 凭证脱敏（**没有长度地板**，轮 3 / W-2）。
+ *
+ * 为什么必须与通用文本分开：`sanitize` 的 8 字符地板是为了不把普通词打碎，但**凭证不是普通
+ * 文本** —— 一个 4 字符的 token 漏脱敏就是泄漏。轮 2 只有 `sanitize` 一条路，于是所有凭证
+ * 调用点（daemon 日志、runtime 错误脱敏、客户端 mask）都继承了这个地板；强制泄漏用例当时用的
+ * 是长 token，正好测不到短凭证那一半。判据只有一份（`maskSecret`），两种输入各一条入口。
+ */
+export function sanitizeCredential(text: string, secrets: readonly string[]): string {
+	return maskSecret(text, secrets, 1);
+}
+
+/** 唯一替换实现：`minLength` 决定"多短的秘密值得替换"（空串永不参与）。 */
+function maskSecret(text: string, secrets: readonly string[], minLength: number): string {
 	let out = text;
 	for (const s of secrets) {
-		if (s.length >= 8) out = out.split(s).join("***");
+		if (s.length >= minLength && s.length > 0) out = out.split(s).join("***");
 	}
 	return out;
 }

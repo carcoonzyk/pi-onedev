@@ -100,6 +100,29 @@ describe("ensureDaemon 的进程内 single-flight 键（#166 §1 / 轮 2 W-2）"
 		expect(first).not.toBe(second);
 		expect(calls()).toBe(1);
 	});
+
+	it("opts.env 不同（同 socket、不同 PI_ONEDEV_TOKEN）⇒ 也不得共用同一个 promise", async () => {
+		const { socketPath, runtimeDir } = freshSocket();
+		const { spawnFn } = countingSpawn();
+		const base = {
+			socketPath,
+			runtimeDir,
+			timeoutMs: 120,
+			pollIntervalMs: 5,
+			spawnFn,
+			probeFn: absentProbe,
+		};
+		// 🔴 轮 2 的 P2-2：去重键只含 daemonEnv/entryPath/socketPath，**不含 opts.env**。
+		// 两个调用方用 env 传不同凭证（同 XDG、同 socket）时仍共用一个 promise ⇒ 后者的
+		// 环境被前者静默决定（W-2 的原形态从另一个入口复现）。
+		const results = await Promise.allSettled([
+			ensureDaemon({ ...base, env: { PI_ONEDEV_TOKEN: "env-token-a" } }),
+			ensureDaemon({ ...base, env: { PI_ONEDEV_TOKEN: "env-token-b" } }),
+		]);
+		expect(results.every((r) => r.status === "rejected")).toBe(true);
+		const [first, second] = results.map((r) => (r.status === "rejected" ? r.reason : null));
+		expect(first).not.toBe(second);
+	});
 });
 
 describe("启动门（daemon.spawn）是一次性信号，不是锁（轮 2 W-2）", () => {

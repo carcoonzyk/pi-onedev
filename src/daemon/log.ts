@@ -6,7 +6,7 @@
  * 因此：每条消息先过 mask（凭证永不入日志），写失败一律吞掉（日志坏了不能拖垮 daemon）。
  */
 import { appendFileSync } from "node:fs";
-import { sanitize } from "../runtime/http-wire.js";
+import { sanitizeCredential } from "../runtime/http-wire.js";
 
 export type DiagnosticLogger = (event: string, data?: Record<string, unknown>) => void;
 
@@ -31,7 +31,8 @@ export function createDiagnosticLogger(opts: LoggerOptions = {}): DiagnosticLogg
 	const mask = (text: string): string => {
 		const masked = opts.mask === undefined ? text : opts.mask(text);
 		const secrets = opts.secrets?.() ?? [];
-		return secrets.length === 0 ? masked : sanitize(masked, [...secrets]);
+		// 🔴 凭证脱敏（无长度地板）：4 字符的 token 也是 token（轮 3 / W-2）。
+		return secrets.length === 0 ? masked : sanitizeCredential(masked, [...secrets]);
 	};
 	return (event, data) => {
 		try {
