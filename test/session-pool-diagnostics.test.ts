@@ -81,6 +81,24 @@ function failingTransport(reason: string): HttpTransport {
 	};
 }
 
+/**
+ * 一个 **close() 同步 throw** 的端口（轮 3 / P2-2 的真实形态）。
+ *
+ * 端口契约写的是"close() 幂等、不抛"，但契约不是运行时保证：注入端口、替身、
+ * 甚至未来换实现都可能同步抛。`transport.close().then(onOk, onErr)` 只接 reject，
+ * 接不住同步 throw —— 那会让 disposeAll() 自己抛（违反它"自身不抛"的契约），
+ * 并且诊断一条都不留。
+ */
+function throwingTransport(message: string): HttpTransport {
+	return {
+		fetch: () => Promise.reject(new Error("throwingTransports never serve requests")),
+		stats: zeroStats,
+		close: () => {
+			throw new Error(message);
+		},
+	};
+}
+
 function countingVault(): (key: string) => Promise<string> {
 	let calls = 0;
 	return async () => {
@@ -155,12 +173,22 @@ describe("guard: 代际回收的诊断（裁决 A「失败留诊断」）", () =
 			"work"
 		);
 		const diags: SessionDiagnostic[] = [];
+		// 诊断回调发生时**作用域还在表内**吗？这是 P2-1 的判别点：doctor 的
+		// `closeFailures` 只能从 snapshot 读，计数若发生在 scopes.clear() 之后，
+		// 快照就永远是 0（诊断照记、计数丢失 ⇒ 两本账互相矛盾）。
+		const countsAtDiagnostic: number[] = [];
+		const holder: { store?: SessionStore } = {};
 		const store = new SessionStore({
 			env: {},
 			fetcher: countingVault(),
 			transport: () => failingTransport("disposeAll boom"),
-			onDiagnostic: (diag) => diags.push(diag),
+			onDiagnostic: (diag) => {
+				diags.push(diag);
+				const snap = holder.store?.snapshot() ?? [];
+				countsAtDiagnostic.push(snap.reduce((n, s) => n + s.closeFailures, 0));
+			},
 		});
+		holder.store = store;
 		STORES.push(store);
 
 		const a1 = await store.admit(descriptor(sb, fakeA.base, "work"));
@@ -172,9 +200,47 @@ describe("guard: 代际回收的诊断（裁决 A「失败留诊断」）", () =
 		expect(diags).toHaveLength(2);
 		expect(new Set(diags.map((d) => d.scopeKey)).size).toBe(2);
 		expect(diags.every((d) => d.detail.includes("disposeAll boom"))).toBe(true);
+		// 🔴 P2-1（轮 3）：shutdown 路径的 close 失败必须**计数**，且计数在诊断发生的
+		// 那一刻就可被 snapshot 观测到（1 → 2，两个作用域各 +1）。
+		// 病史：disposeAll 先 scopes.clear() 再 await ⇒ 上报按 scopeKey 查不到作用域 ⇒
+		// 诊断两条、快照计数 0（prod-evidence-r2.json 的 2 条诊断 vs closeFailures 1 同源）。
+		expect(countsAtDiagnostic).toEqual([1, 2]);
 		// 清理后再调仍然安全（幂等）。
 		await expect(store.disposeAll()).resolves.toBeUndefined();
 		expect(diags).toHaveLength(2);
+	});
+
+	it("注入端口 close() 同步 throw ⇒ 同样留诊断与计数，disposeAll 自身不抛（P2-2）", async () => {
+		const sb = sandbox("w4-diag-throw-");
+		const fake = await startFakeOneDev(() => ({ status: 200, body: { ok: true } }));
+		CLOSERS.push(() => fake.close());
+		writeConfig(sb.configPath, { work: { server: fake.base, vaultKey: "onedev:work" } }, "work");
+		const diags: SessionDiagnostic[] = [];
+		const counts: number[] = [];
+		const holder: { store?: SessionStore } = {};
+		const store = new SessionStore({
+			env: {},
+			fetcher: countingVault(),
+			transport: () => throwingTransport("close threw boom"),
+			onDiagnostic: (diag) => {
+				diags.push(diag);
+				counts.push((holder.store?.snapshot() ?? []).reduce((n, s) => n + s.closeFailures, 0));
+			},
+		});
+		holder.store = store;
+		STORES.push(store);
+
+		const admission = await store.admit(descriptor(sb, fake.base));
+		admission.release();
+		// 判据一：同步 throw 不得穿透 disposeAll（它宣称"自身不抛"）。
+		await expect(store.disposeAll()).resolves.toBeUndefined();
+		// 判据二：它仍是一条**被记录**的回收失败（原因文本）。
+		expect(diags).toHaveLength(1);
+		expect(diags[0]?.detail).toContain("close threw boom");
+		expect(counts).toEqual([1]);
+		// 判据三：第二次（幂等）不重复上报。
+		await expect(store.disposeAll()).resolves.toBeUndefined();
+		expect(diags).toHaveLength(1);
 	});
 
 	it("真 createPool() 超 closeGraceMs ⇒ 诊断含「超时 + destroy」（默认工厂的 onEvent 真的接出去了）", async () => {

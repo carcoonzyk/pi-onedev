@@ -80,7 +80,7 @@ export class SessionStore {
 					// 而注释还在宣称"由它自己的 onEvent 留诊断（不静默）"——注释与事实相反。
 					onEvent: (event) => {
 						callerOnEvent?.(event);
-						this.reportCloseFailure(ctx.scopeKey, ctx.generation, event.message);
+						this.reportCloseFailureByKey(ctx.scopeKey, ctx.generation, event.message);
 					},
 				}));
 	}
@@ -232,8 +232,12 @@ export class SessionStore {
 			}
 			scope.generations.clear();
 		}
-		this.scopes.clear();
+		// 🔴 轮 3 / P2-1：**先等关完再摘作用域**。关闭失败的上报要给该作用域累计
+		// `closeFailures`（doctor 的只读事实源），而计数按 scopeKey 查表——先 clear 再
+		// await 会让 shutdown 路径上的每一次失败都记成 0（诊断有、计数没，两本账矛盾；
+		// prod-evidence-r2.json 的「2 条诊断 vs closeFailures 1」就是它的显形）。
 		await Promise.all(closes);
+		this.scopes.clear();
 	}
 
 	/** 作用域首建的单飞（并发首次准入共用同一次凭证解析与同一个 client）。 */
@@ -354,11 +358,25 @@ export class SessionStore {
 		const transport = gen.transport;
 		gen.transport = undefined;
 		if (transport === undefined) return Promise.resolve();
-		return transport.close().then(
+		let closing: Promise<void>;
+		try {
+			closing = transport.close();
+		} catch (err) {
+			// 🔴 轮 3 / P2-2：`.then(onOk, onErr)` 只接 reject，接不住**同步 throw**。
+			// 端口契约写的是"close 幂等且不抛"，但契约不是运行时保证：同步抛若漏出去，
+			// `disposeAll()` 自己会抛（违反它"自身不抛"的契约），且诊断一条都不留。
+			this.reportCloseFailure(
+				scope,
+				gen.generation,
+				`transport.close threw: ${describeError(err)}`
+			);
+			return Promise.resolve();
+		}
+		return closing.then(
 			() => undefined,
 			(err: unknown) => {
 				this.reportCloseFailure(
-					scope.scopeKey,
+					scope,
 					gen.generation,
 					`transport.close rejected: ${describeError(err)}`
 				);
@@ -366,8 +384,29 @@ export class SessionStore {
 		);
 	}
 
-	/** 回收失败的**唯一**上报点：计数进快照（doctor 只读）、文本进 onDiagnostic（daemon 日志）。 */
-	private reportCloseFailure(scopeKey: string, generation: number, detail: string): void {
+	/**
+	 * 回收失败的**唯一**上报点：计数进快照（doctor 只读）、文本进 onDiagnostic（daemon 日志）。
+	 *
+	 * 收 **scope 对象**而不是 scopeKey（轮 3 / P2-1）：计数口径不得依赖"作用域此刻还在不在
+	 * map 里"。disposeAll 的关闭发生在 shutdown 路径上，那里的准入早已结束——查表计数会让
+	 * "本作用域观测到的回收失败次数"变成 0，而诊断照样飞出去。
+	 */
+	private reportCloseFailure(scope: ScopeState, generation: number, detail: string): void {
+		scope.closeFailures += 1;
+		this.onDiagnostic({
+			kind: "pool-close-error",
+			scopeKey: scope.scopeKey,
+			generation,
+			detail,
+		});
+	}
+
+	/**
+	 * 池 `onEvent` 的上报入口：那里只有 scopeKey（`createPool` 在建代时还没有 ScopeState）。
+	 * 这条路径的失败发生在**作用域存活期**（换代排空、旧代回收），所以查表是成立的；
+	 * shutdown 路径一律走上面那个收对象的版本。
+	 */
+	private reportCloseFailureByKey(scopeKey: string, generation: number, detail: string): void {
 		const scope = this.scopes.get(scopeKey);
 		if (scope !== undefined) scope.closeFailures += 1;
 		this.onDiagnostic({ kind: "pool-close-error", scopeKey, generation, detail });

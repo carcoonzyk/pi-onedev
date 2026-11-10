@@ -205,11 +205,16 @@ describe("闲置退出与信号清理（真实进程）", () => {
 			// 在删 socket 之后还有 writeState("stopped") + store.disposeAll() 两步才 return，
 			// 整仓并行跑（8 个 worker）时子进程可能还没被调度到退出——轮 2 门禁实测过一次
 			// pidAlive=true（单独跑 3/3 绿）。这里等的是"进程真的死了"，没有放宽判据。
+			//
+			// 轮 3 / W-2：**单一时限**（删 socket 之后 5s 内退出），不是两个 10s 串行
+			// （最坏 20s 且时间轴不可断言）。判据从"最终死没死"升级为"多久才死"。
+			const socketGoneAt = Date.now();
 			await waitFor(
 				() => !pidAlive((owner as { pid: number }).pid),
-				10_000,
-				"process exited after socket removal"
+				5_000,
+				"process exited within 5s after socket removal"
 			);
+			expect(Date.now() - socketGoneAt).toBeLessThan(5_000);
 			expect(pidAlive((owner as { pid: number }).pid)).toBe(false);
 			// 锁文件**不删**（避免 inode 竞争），owner 记录仍是上一任（诊断用，不是判据）。
 			expect(lstatSync(sb.lockPath).isFile()).toBe(true);

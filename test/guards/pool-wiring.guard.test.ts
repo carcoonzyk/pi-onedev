@@ -141,6 +141,17 @@ describe("guard: W4 传输接线的全域 census（pi-onedev#174）", () => {
 			"src/daemon/runtime.ts",
 			"src/sessions/store.ts",
 		]);
+		// 🔴 轮 3 / P1-1：消费者②的**组合形态**必须逐字钉住，而不是"属性名出现过"。
+		// 病史（轮 2 reviewer 的原子变异）：回调体换成 `onDiagnostic: () => {},` ⇒ 属性名仍在、
+		// TSC 通过、三个可能覆盖到的用例 18/18 全绿 ⇒ "close 失败零诊断"原样回归。
+		// 判据 = 字面量组合 + 唯一映射点；映射函数自身的行为由
+		// `test/daemon-session-diagnostic.test.ts` 直接调用它来钉（两条缺一不可）。
+		const runtime = SOURCES.find((f) => f.rel === "src/daemon/runtime.ts");
+		expect(runtime?.text).toContain("onDiagnostic: sessionDiagnostic(log),");
+		expect(filesMatching("sessionDiagnostic\\(")).toEqual([
+			"src/daemon/diagnostics.ts",
+			"src/daemon/runtime.ts",
+		]);
 		// 池这一端只有"声明 + 转发"两处：onEvent 在 pool.ts 里 emit，在 store.ts 里被接住。
 		expect(filesMatching("onEvent")).toEqual(["src/daemon/pool.ts", "src/sessions/store.ts"]);
 		// 负控：不存在的名字必须解析成空集（证明上面的相等不是恒真）。
@@ -149,12 +160,10 @@ describe("guard: W4 传输接线的全域 census（pi-onedev#174）", () => {
 
 	it("池的唯一构造点是 session store，且它把端口注入该代 client", () => {
 		// createPool 的定义在 pool.ts；**调用点**只允许一处（每代一份池）。
-		expect(filesMatching("createPool\\(")).toEqual(
-			["src/daemon/pool.ts", "sessions-store-placeholder"]
-				.filter((p) => p !== "sessions-store-placeholder")
-				.concat(["src/sessions/store.ts"])
-				.sort()
-		);
+		// 轮 3 / W-3：这里原本是 fe5bf06 留下的恒等死表达式
+		// （`[…].filter(p => p !== "sessions-store-placeholder").concat([…])`），读起来像
+		// 「有两个允许值」其实只有一个：直接写出集合，别让读者替过滤器做心算。
+		expect(filesMatching("createPool\\(")).toEqual(["src/daemon/pool.ts", "src/sessions/store.ts"]);
 		const store = SOURCES.find((f) => f.rel === "src/sessions/store.ts");
 		expect(store).toBeDefined();
 		// 注入形态：new DirectOneDevClient(account, transport) —— 第二个实参是传输端口。

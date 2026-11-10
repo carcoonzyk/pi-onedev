@@ -153,13 +153,26 @@ describe("guard: 同代 me single-flight（同代 N 并发 ⇒ 上游 1、vault 
 
 		const ac = new AbortController();
 		const aborted = a1.client.me(ac.signal).catch((err: unknown) => err);
-		const survivor = a2.client.me();
+		// 🔴 轮 3 / W-1：幸存者的结果先**落成数据**再断言。病史：m6 把 me-flight 的
+		// `subscribers === 0` 松成 `<= 1` 时，`await survivor` 直接抛出共享上游被取消的
+		// OneDevError —— 红点落在错误的**构造点**（transport-failure.ts），读起来像"红在
+		// 无关位置"。这里让红点必须落在本断言行上，判据与"隔离被破坏"同轴。
+		const survivor = a2.client.me().then(
+			(user) => ({ ok: true as const, user: user as { name: string } }),
+			(err: unknown) => ({ ok: false as const, err })
+		);
 		await waitFor(() => meHits(fake) === 1);
 		ac.abort();
 		const err = await aborted;
 		expect(causeOf(err).code).toBe("CANCELLED");
-		const user = await survivor;
-		expect((user as { name: string }).name).toBe("survivor");
+		const outcome = await survivor;
+		expect(outcome.ok).toBe(true);
+		if (outcome.ok) {
+			expect(outcome.user.name).toBe("survivor");
+		} else {
+			// 只有回归/变异才会走到这里：把"幸存者被误取消"点成病因，而不是让它冒充异常。
+			expect(causeOf(outcome.err).code).not.toBe("CANCELLED");
+		}
 		a1.release();
 		a2.release();
 		expect(meHits(fake)).toBe(1);

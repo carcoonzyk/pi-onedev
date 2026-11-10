@@ -10,11 +10,11 @@
  */
 import { writeFileSync } from "node:fs";
 import { PROTOCOL_MAJOR, PROTOCOL_MINOR } from "../protocol/limits.js";
-import type { ServerFacts } from "../protocol/messages.js";
 import { sanitizeCredential } from "../runtime/http-wire.js";
 import { createSessionHandlers } from "../sessions/handlers.js";
 import { SessionStore } from "../sessions/store.js";
 import { type ProtocolServer, createProtocolServer } from "../uds/server.js";
+import { sessionDiagnostic } from "./diagnostics.js";
 import { IdleLease } from "./lease.js";
 import { readLockOwner } from "./lock.js";
 import type { DiagnosticLogger } from "./log.js";
@@ -79,14 +79,11 @@ export async function startDaemon(opts: StartDaemonOptions): Promise<RunningDaem
 		// 🔴 代际回收的诊断出口（pi-onedev#174 裁决 A「失败留诊断」）：agent.close() 失败或
 		// 超宽限 destroy 必须留痕。这里的 log 已经过 SecretSink 脱敏（见文件头的 redact 注释），
 		// 池的 detail 只含 origin/错误文本，不含凭证。
-		onDiagnostic: (diag) => {
-			log("session-diagnostic", {
-				kind: diag.kind,
-				scopeKey: diag.scopeKey,
-				generation: diag.generation,
-				detail: diag.detail,
-			});
-		},
+		//
+		// 轮 3 / P1-1：映射抽成 `sessionDiagnostic(log)`（可被单测直接调用），**不再**写成
+		// 内联字面量——内联形态只能被"属性名出现过"的文本判据检查，回调整体换成 `() => {}`
+		// 时 census 与行为用例同时全绿（reviewer 实测 18/18），缺陷可原样回归。
+		onDiagnostic: sessionDiagnostic(log),
 	});
 	const lease = new IdleLease(opts.idleMs);
 	const startedAt = new Date().toISOString();
