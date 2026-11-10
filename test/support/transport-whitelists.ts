@@ -1,45 +1,86 @@
 /**
- * 传输白名单（唯一事实源；pi-onedev#175 轮 5）。
+ * 传输面静态清单（唯一事实源；pi-onedev#175 轮 5 建，轮 8 收窄）。
  *
  * ---------------------------------------------------------------------------
- * 为什么单独成文件
+ * 本文件装三类**数据**（判据住在别处，这里不实现任何逻辑）
  * ---------------------------------------------------------------------------
- * 这些清单原先住在 `test/guards/business-uds-transport.guard.test.ts`（380 行、5 类职责，
- * reviewer R4 / W-4 已点到尺寸与职责过载）。轮 5 把它们抽成数据模块，于是守卫读的是**数据**
- * 而不是散落在用例里的字面量，不会出现"第二份白名单"。
+ *  1. `BUSINESS_UDS_FILES` —— **受管业务清单**：业务回归用例的构造结算范围（轮 8）。
+ *     只有这份清单里的文件会被断言「本文件的 Direct 构造次数 == 0」；清单外的文件
+ *     （传输适配器 / 故障注入 / **进程内**跑 daemon store 的用例）根本不在范围内，
+ *     **不需要任何豁免机制**。这正是轮 8 的换向：轮 7 曾用调用栈路径子串认定
+ *     "这次构造算 daemon 的"来豁免 store 用例，于是 `test/sessions/store.ts` 这种
+ *     同名路径可以静默冒充 daemon（`P1:daemon-exemption-frame-spoof`）。判据有豁免面，
+ *     就永远有冒充面；把范围本身写成一份**显式的业务文件清单**之后，豁免这个概念消失。
+ *  2. `BUSINESS_ENV_INSTALLERS` —— 装业务环境的原语名（消费者 census 用）。
+ *  3. `DIST_ENTRY_WHITELIST` —— 引用 `dist/index.js` 却不直接装环境的文件（逐条理由）。
  *
- * 轮 6：`EXPLICIT_DIRECT_SWITCH_FILES`（允许 pin PI_ONEDEV_TRANSPORT 的文件）随
- * `transport-pin-gate` 一并删除 —— 那个 env 开关已经从 `src/client-factory.ts` 里删掉了，
- * 于是"谁能拧这个旋钮"不再是一个需要白名单的问题。
+ * ---------------------------------------------------------------------------
+ * 轮 8 净删的东西
+ * ---------------------------------------------------------------------------
+ * `EXPLICIT_DIRECT_FILES`（14 条"允许显式构造 Direct"的白名单）已整体删除：那是一份
+ * **豁免清单**，而新判据只认受管业务清单——适配器/差分用例不在业务清单里，天然放行，
+ * 不再需要被"允许"。清单少一份，可被篡改/被冒充的入口就少一个（r7 P2-1 随之消失）。
  *
- * 纪律：每个条目都必须带**可核对**的理由；守卫对清单做**双向对账**（点名了却没发生 ⇒ 红，
- * 发生了却没点名 ⇒ 红）。往这里加条目 = 放宽判据，必须能在工单里解释。
+ * 纪律：往 `BUSINESS_UDS_FILES` 里加条目 = 扩大**受管**范围（更严，不是放宽）；从里面
+ * 删条目 = 让一个业务用例退出受管范围，必须能在工单里解释。守卫对这份清单做**双向对账**：
+ * 声明的 == 实际调用业务夹具的（任何一个方向的差集都判红）。
  */
 
 /**
- * 允许**显式**构造 `DirectOneDevClient` 的文件（传输适配器 / 差分 / 病因探针）。
+ * 受管业务清单：真正驱动 `test/support/business-runtime-fixture.ts`（真 UDS + 真 daemon +
+ * 假上游）的回归文件。
  *
- * 判据不是"这个文件看起来像什么"，而是"它的断言对象是不是传输实现本身"：
- * 业务语义、工具注册面、Codemode 一律**不得**出现在这里。
+ * 判据（两种都跑）：
+ *  - **反向**：这些文件里 `takeDirectConstructions()` 必须为 0——业务回归一旦偷偷构造
+ *    Direct，整个用例就静默退回直连，而"真 UDS"的断言再也证明不了生产路径；
+ *  - **正向**：夹具交付客户端时**自己**断言拿到的是 `UdsOneDevClient` 且 socket 真的存在
+ *    （判据在 `business-runtime-fixture.ts` 的 `assertUdsBusinessClient`，不靠拼写）。
+ *
+ * 39 条来自一次**实测**（把夹具的每次安装按 testPath 记账，跑全量套件后逐条落成数据），
+ * 不是按目录猜的；`test/guards/business-uds-transport.guard.test.ts` 会把这 39 条与
+ * "调用装环境原语的文件"做双向对账，防止清单腐坏。
  */
-export const EXPLICIT_DIRECT_FILES: Record<string, string> = {
-	"test/body-encoding.test.ts": "fetch 桩上的 wire 编码（正文逐字上线）",
-	"test/wire-hygiene.test.ts": "fetch 桩上的 WIRE_HYGIENE 拦截面",
-	"test/runtime-contract.test.ts": "Direct 实现满足统一契约 / 计量形状",
-	"test/runtime-failure.test.ts": "Direct 传输的病因分类（真关端口/真 401）",
-	"test/runtime-metrics.test.ts": "Direct 计量：凭证/请求/建连三本账",
-	"test/ready-query.test.ts":
-		"仅 wire 编码：fetch 桩上对 URLSearchParams 逐字断言（零网络、零上游）；业务行为已由 ready.test.ts 经真 UDS 夹具覆盖",
-	"test/session-generation.test.ts": "daemon 测试里的 Direct 对照探针（代际账目比对）",
-	"test/session-me-redaction.test.ts": "Direct.mask() 的脱敏语义",
-	"test/uds-isomorphism.test.ts": "Direct ↔ UDS 同构差分（必须同时持有两个实现）",
-	"test/guards/cancellation-fetch.guard.test.ts": "Direct fetch 层的取消底线",
-	"test/guards/config-cause.guard.test.ts": "Direct 构造期的 CONFIG_INVALID 病因",
-	"test/guards/foolproof-cause.guard.test.ts": "withFoolproof 的病因传播（真网络条件）",
-	"test/guards/paging-signal.guard.test.ts": "分页取消在 Direct/UDS 两条传输上的落脚点",
-	"test/guards/pagination-live.guard.test.ts":
-		"活体分页互证（PI_ONEDEV_LIVE=1 才跑；对本机真实 OneDev 用产物客户端）",
-};
+export const BUSINESS_UDS_FILES: readonly string[] = [
+	"test/act-attachment-audit.test.ts",
+	"test/act-schema-introspection.test.ts",
+	"test/act-worklog-iterations.test.ts",
+	"test/batch-partial-failure.test.ts",
+	"test/batch-translation.test.ts",
+	"test/build-logs.test.ts",
+	"test/claim.test.ts",
+	"test/default-project.test.ts",
+	"test/global-urlhint.test.ts",
+	"test/guards/business-uds-transport.guard.test.ts",
+	"test/guards/capability-diagnosis.guard.test.ts",
+	"test/guards/comment-delete.guard.test.ts",
+	"test/guards/comment-edit.guard.test.ts",
+	"test/guards/comment-window.guard.test.ts",
+	"test/guards/confidential.guard.test.ts",
+	"test/guards/description-edits.guard.test.ts",
+	"test/guards/description-mode-wiring.guard.test.ts",
+	"test/guards/issue-fields-write.guard.test.ts",
+	"test/guards/issue-templates.guard.test.ts",
+	"test/guards/link-direction.guard.test.ts",
+	"test/guards/list-completeness.guard.test.ts",
+	"test/guards/map-guard.guard.test.ts",
+	"test/guards/output-projection.guard.test.ts",
+	"test/guards/read-method.guard.test.ts",
+	"test/guards/ready-blocking-filter.guard.test.ts",
+	"test/guards/ready-pushdown.guard.test.ts",
+	"test/guards/state-transition-target.guard.test.ts",
+	"test/guards/transition-fields.guard.test.ts",
+	"test/idempotency.test.ts",
+	"test/list-pagination.test.ts",
+	"test/map-guard.test.ts",
+	"test/op-brief.test.ts",
+	"test/ready-pushdown.test.ts",
+	"test/ready.test.ts",
+	"test/ref-resolution.test.ts",
+	"test/scoping.test.ts",
+	"test/tool-transport-matrix.test.ts",
+	"test/transition-close-contract.test.ts",
+	"test/v2-architecture.test.ts",
+];
 
 /**
  * 装业务环境的原语（**必须在同一文件里被真的调用**）。
@@ -53,6 +94,21 @@ export const BUSINESS_ENV_INSTALLERS = [
 	"installBusinessEnv",
 	"startBusinessClient",
 	"withUdsClient",
+] as const;
+
+/**
+ * **间接**装环境的原语：四条 `fake-*-server` 启动器。它们在内部经 `startBusinessClient`
+ * 建真 UDS 客户端，于是"调用了启动器"的用例文件同样在受管业务范围里。
+ *
+ * 单列成一组而不是混进 `BUSINESS_ENV_INSTALLERS`：上半组是"装环境"这件事本身（消费者 census
+ * 要求调用点出现在**同一文件**里），这一组是"借启动器装环境"（只用于受管清单的双向对账）。
+ * 两件事分开写，判据才不会互相冒充。
+ */
+export const BUSINESS_ENV_INDIRECT = [
+	"startFakeActServer",
+	"startFakeIssueServer",
+	"startFakeIssues",
+	"startFakeLinksServer",
 ] as const;
 
 /**

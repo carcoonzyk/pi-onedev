@@ -203,6 +203,37 @@ export function identifierCallSites(
 }
 
 /**
+ * 以**裸标识符或成员属性**调用的函数名站点（`f(…)` 与 `x.f(…)` 都算）。
+ *
+ * 为什么需要成员形态：`import * as fx` 之后写 `fx.withUdsClient(…)` 在 `identifierCallSites`
+ * 里是**不存在**的（callee 是 PropertyAccessExpression），于是"装了业务环境"这件事会漏判，
+ * 那个文件就悄悄退出受管清单（r6 的拼写逃逸换了个位置复发）。一次遍历同时收两种形态，
+ * 也顺手把"每种形态各扫一遍全树"的 7 次解析压成 1 次。
+ */
+export function calleeCallSites(
+	files: readonly SourceFileLike[],
+	names: readonly string[]
+): NodeHit[] {
+	const wanted = new Set(names);
+	const hits: NodeHit[] = [];
+	for (const file of files) {
+		const sf = parse(file);
+		visit(sf, (node) => {
+			if (!ts.isCallExpression(node)) return;
+			const callee = node.expression;
+			const name = ts.isIdentifier(callee)
+				? callee.text
+				: ts.isPropertyAccessExpression(callee)
+					? callee.name.text
+					: undefined;
+			if (name === undefined || !wanted.has(name)) return;
+			hits.push({ rel: file.rel, line: lineOf(sf, node), snippet: node.getText(sf).slice(0, 120) });
+		});
+	}
+	return hits;
+}
+
+/**
  * 源码里**字符串字面量**提及某个标记的站点。
  *
  * 用途：`new URL("../dist/index.js", import.meta.url)` 这类产物入口引用不是模块说明符

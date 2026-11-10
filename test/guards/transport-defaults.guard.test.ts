@@ -140,8 +140,9 @@ describe("guard: 传输默认值 = UDS，direct 只允许显式（pi-onedev#175�
 			(uds as unknown as { close(): void }).close();
 		}
 
-		// 轮 6：Direct 不再经工厂取得（env 开关已删）。显式构造那条路径由 14 个差分/适配器
-		// 文件覆盖（test/ 侧的运行时构造结算守卫），这里不重复造第二个构造点。
+		// 轮 6：Direct 不再经工厂取得（env 开关已删）。显式构造那条路径只在差分/适配器/故障注入
+		// 用例里出现（它们都不在受管业务清单 BUSINESS_UDS_FILES 里，故不需要豁免表）；业务回归的
+		// 构造结算由 test/guards/direct-construction.guard.test.ts 负责，这里不重复造构造点。
 		await fake.close();
 	});
 

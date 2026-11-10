@@ -19,12 +19,21 @@
  * `test/setup.ts` 的 `afterEach` 结算 `src/runtime/direct-construction-census.ts` 的构造计数，
  * 判据 `test/support/direct-construction-judge.ts`，守卫
  * `test/guards/direct-construction.guard.test.ts`。别名 / 命名空间 / 动态 import 都过构造函数，
- * 于是"数构造点"不再需要认识任何拼写。本文件只留**行为与接线**判据：
+ * 于是"数构造点"不再需要认识任何拼写。
+ *
+ * 🔴 轮 8（r7 blocker `P1:daemon-exemption-frame-spoof`）：那条运行时判据的**范围**收窄成
+ * 一份显式声明的受管业务清单（`BUSINESS_UDS_FILES`），daemon 会话曾经靠"调用栈路径子串"拿到的
+ * 豁免被**整块删除**——清单外的文件（适配器/故障注入/进程内 store 用例）根本不在范围内，
+ * 不需要豁免，也就没有身份可冒充。本文件因此多了一条**范围对账**：声明的清单必须与
+ * "实际调用装环境原语的 test 文件"逐条相等（两个方向的差集都判红），防止清单腐坏。
+ *
+ * 本文件只留**行为与接线**判据：
  *
  *  1. **消费者 census**：调用 `.execute(` 的文件必须**真的调用**了装环境的原语
- *     （AST 的 CallExpression，不是"import 过"）；
+ *     （AST 的 CallExpression，不是"import 过"）；受管业务清单与消费者双向对账；
  *  2. **行为**：业务函数经 `makeClient()` 默认 UDS 真的打到假上游
- *     （daemon socket 出现 + 上游收到请求 + 客户端不是 Direct 实例）；
+ *     （daemon socket 出现 + 上游收到请求 + 客户端不是 Direct 实例），且夹具的**正向断言**
+ *     （`assertUdsBusinessClient`：必须是 `UdsOneDevClient` + socket 真的存在）对它是通过的；
  *  3. **夹具接线**：四条 `fake-*-server` 必须经 `startBusinessClient({ server: … })` 建客户端
  *     （业务用例的 cli 就是它给的；绕开它就没有真 UDS）；
  *  4. **矩阵薄探针**：每个工具最多 1 条代表调用（不养第二套业务断言）。
@@ -35,21 +44,33 @@
  *   - （构造轴）业务文件构造 Direct ⇒ 现在的红点是 `test/setup.ts` 的 afterEach 结算，
  *     见 `test/guards/direct-construction.guard.test.ts` 的变异自证。
  */
+import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { OneDevClientContract } from "../../src/runtime/contract.js";
-import { businessSocketPath, withUdsClient } from "../support/business-runtime-fixture.js";
+import {
+	assertUdsBusinessClient,
+	businessSocketPath,
+	withUdsClient,
+} from "../support/business-runtime-fixture.js";
 import { startFakeIssues } from "../support/fake-issues-server.js";
 import {
+	type SourceFileLike,
 	arrayLiteralElements,
+	calleeCallSites,
 	identifierCallSites,
 	methodCallSites,
 	repoRel,
 	stringLiteralMentions,
 	tsFilesUnder,
 } from "../support/source-census.js";
-import { BUSINESS_ENV_INSTALLERS, DIST_ENTRY_WHITELIST } from "../support/transport-whitelists.js";
+import {
+	BUSINESS_ENV_INDIRECT,
+	BUSINESS_ENV_INSTALLERS,
+	BUSINESS_UDS_FILES,
+	DIST_ENTRY_WHITELIST,
+} from "../support/transport-whitelists.js";
 
 // 🔴 reviewer R3 / W-5：探针与被测链路必须同图。客户端来自 dist（生产加载的那份），
 // 业务函数也必须来自 dist —— src 的类型只作编译期引用（运行时不加载第二个模块图）。
@@ -63,8 +84,17 @@ const { readyIssues } = (await import("../../dist/ready.js")) as typeof import(
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const TEST_DIR = path.join(ROOT, "test");
 
-const testFiles = (): Array<{ rel: string; text: string }> =>
-	tsFilesUnder(TEST_DIR).map((file) => ({ rel: repoRel(ROOT, file.rel), text: file.text }));
+// 解析整棵树不便宜（105 个文件 ≈ 数百毫秒），一个用例里要读好几次 ⇒ 记忆化一次。
+let cachedTestFiles: Array<{ rel: string; text: string }> | null = null;
+const testFiles = (): Array<{ rel: string; text: string }> => {
+	if (cachedTestFiles === null) {
+		cachedTestFiles = tsFilesUnder(TEST_DIR).map((file) => ({
+			rel: repoRel(ROOT, file.rel),
+			text: file.text,
+		}));
+	}
+	return cachedTestFiles;
+};
 
 /**
  * 该文件是否**真的调用了**装业务环境的原语（不是"import 过"）。
@@ -74,15 +104,29 @@ const testFiles = (): Array<{ rel: string; text: string }> =>
  * `~/.config/pi-onedev/config.json` 并拉起真 daemon 打真 OneDev。判据现在是 AST 的
  * CallExpression（注释/字符串里的同名文本不算调用）。
  */
-function hasEnvInstallerCall(file: { text: string }): boolean {
+function hasEnvInstallerCall(file: SourceFileLike): boolean {
 	return identifierCallSites([file], BUSINESS_ENV_INSTALLERS).length > 0;
 }
 
 /** 工具消费者 census：**真的调用** obj.execute(…)，却没有装业务运行环境的文件。 */
-function executorFilesWithoutEnv(files: Array<{ rel: string; text: string }>): string[] {
+function executorFilesWithoutEnv(files: readonly SourceFileLike[]): string[] {
 	return files
 		.filter((file) => methodCallSites([file], "execute").length > 0 && !hasEnvInstallerCall(file))
 		.map((file) => file.rel);
+}
+
+/**
+ * **实际装业务环境**的用例文件（决定受管业务清单 `BUSINESS_UDS_FILES` 的真相）。
+ *
+ * 三种调用形态都算：同文件裸标识符（`installBusinessEnv(…)`）、成员调用
+ * （`fixture.withUdsClient(…)` / 命名空间别名）、以及借四条 `fake-*-server` 启动器间接装
+ * （`startFakeIssues(…)` 内部经 `startBusinessClient`）。注释/字符串里的同名文本不是调用节点。
+ */
+function envInstallingTestFiles(files: Array<{ rel: string; text: string }>): string[] {
+	const names = [...BUSINESS_ENV_INSTALLERS, ...BUSINESS_ENV_INDIRECT];
+	return [...new Set(calleeCallSites(files, names).map((hit) => hit.rel))]
+		.filter((rel) => rel.endsWith(".test.ts"))
+		.sort();
 }
 
 /** 引用产物入口（dist/index.js）却没有装业务运行环境的文件。 */
@@ -191,11 +235,56 @@ describe("guard: 业务回归跑在真 UDS 上（pi-onedev#175 轮 6）", () => 
 				expect(seen.checked).toBeGreaterThan(0);
 				expect(srv.requests.length, "业务调用没有打到假上游").toBeGreaterThan(0);
 				expect(businessSocketPath()).toContain("daemon.sock");
+				// 🔴 正向断言（轮 8）：夹具交付客户端时**自己**就断言了"必须是 UdsOneDevClient
+				// 且 socket 真的存在"，这里再对它显式跑一次（幂等），于是这条不变量的判据
+				// 不只活在夹具里，也被本守卫读到。
+				expect(seen.client).toBeDefined();
+				if (seen.client === undefined) throw new Error("unreachable");
+				await expect(assertUdsBusinessClient(seen.client)).resolves.toBeUndefined();
+				expect(existsSync(businessSocketPath()), "UDS socket 不存在：夹具没真的建连").toBe(true);
 			} finally {
 				await srv.close();
 			}
 		}
 	);
+
+	it("受管业务清单与消费者双向对账：声明的 == 实际装环境的 test 文件", () => {
+		const files = testFiles();
+		const declared = [...BUSINESS_UDS_FILES].sort();
+		const derived = envInstallingTestFiles(files);
+		// ① 两个方向的差集都必须为空：少一条 ⇒ 那个业务文件悄悄退出结算范围；
+		//    多一条 ⇒ 清单腐坏（文件改名/删了业务断言/根本不用夹具）。
+		expect(
+			declared.filter((rel) => !derived.includes(rel)),
+			"受管清单里有文件不再装业务环境（清单腐坏：它已经不受结算约束了）"
+		).toEqual([]);
+		expect(
+			derived.filter((rel) => !declared.includes(rel)),
+			"这些文件装了业务环境却不在受管清单里（= 悄悄退出 Direct 构造结算）"
+		).toEqual([]);
+		// ② 数量地板 + 每条都是真实存在的 test 文件（防"清单被整体删空"）。
+		expect(BUSINESS_UDS_FILES.length).toBeGreaterThanOrEqual(39);
+		for (const rel of BUSINESS_UDS_FILES) {
+			expect(rel.endsWith(".test.ts"), `${rel} 不是 test 文件`).toBe(true);
+			expect(existsSync(path.join(ROOT, rel)), `${rel} 不存在（清单过期）`).toBe(true);
+		}
+
+		// ③ 判据自证：注释/字符串不算装环境；只有 import 不算；成员调用算（判据在调用节点上）。
+		const probe = (text: string): string[] =>
+			envInstallingTestFiles([{ rel: "probe.test.ts", text }]);
+		expect(
+			probe('// installBusinessEnv({ server: "x" })\nconst s = "startFakeIssues(x)";\n')
+		).toEqual([]);
+		expect(
+			probe('import { installBusinessEnv } from "./support/business-runtime-fixture.js";\n')
+		).toEqual([]);
+		expect(
+			probe(
+				'import * as fx from "./support/business-runtime-fixture.js";\nfx.withUdsClient(o, f);\n'
+			)
+		).toEqual(["probe.test.ts"]);
+		expect(probe("await startFakeIssues({ issues: [] });\n")).toEqual(["probe.test.ts"]);
+	});
 
 	it("四条假上游夹具都经 startBusinessClient 装真 UDS 客户端", () => {
 		const files = testFiles();

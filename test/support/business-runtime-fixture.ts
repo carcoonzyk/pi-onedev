@@ -25,7 +25,7 @@
  *     显式 Direct 只保留给传输适配器/差分守卫，清单在 `test/setup.ts` 与
  *     `test/guards/business-uds-transport.guard.test.ts` 里逐个点名。
  */
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import type * as http from "node:http";
 import * as path from "node:path";
 import { vi } from "vitest";
@@ -132,12 +132,44 @@ async function productionMakeClient(account: string | undefined): Promise<OneDev
 	return mod.makeClient(account);
 }
 
+/**
+ * 正向断言（pi-onedev#175 轮 8）：业务夹具交付的客户端**必须**是真 UDS。
+ *
+ * 为什么判据住在这里而不是散在 39 个业务文件里：业务回归唯一的取客户端入口就是本夹具
+ * （`withUdsClient` / `startBusinessClient`，四条 `fake-*-server` 也经它建 cli），
+ * 于是一条断言覆盖全部受管业务文件，且**不依赖任何拼写**：
+ *  - `instanceof` 比对的是 `dist/uds/client.js` 与 `dist/tool-runtime.js` 同一模块图里的类
+ *    （业务用例验的就是 Pi 真正加载的那份产物）；
+ *  - socket 文件必须真的存在 —— 证明 daemon 被 JIT 拉起、UDS 建连发生过，而不是"拿了个
+ *    形似的对象"。
+ *
+ * 这条断言是**行为**判据：写者若把工厂/夹具改成返回 Direct，39 个业务文件会同时红在
+ * 这两行里（证据见 `mut-r8-*`），不需要任何语法 census 参与。
+ */
+export async function assertUdsBusinessClient(cli: OneDevClientContract): Promise<void> {
+	const mod = (await import("../../dist/uds/client.js")) as {
+		UdsOneDevClient: new (...args: never[]) => object;
+	};
+	if (!(cli instanceof mod.UdsOneDevClient)) {
+		throw new Error(
+			`业务夹具交付的客户端不是 UdsOneDevClient（实际 ${cli.constructor?.name ?? "<未知>"}）：业务回归必须跑在真 UDS 上（决议 #165 §4）——传输没有旁路，Direct 只能在传输适配器/差分用例里显式构造。`
+		);
+	}
+	if (!existsSync(businessSocketPath())) {
+		throw new Error(
+			`业务夹具没有真的建过 UDS 连接：${businessSocketPath()} 不存在（daemon 没被拉起？）`
+		);
+	}
+}
+
 /** 建一个**默认传输**（= UDS）的客户端：生产入口 `makeClient()`，没有任何旁路。 */
 export async function startBusinessClient(
 	opts: BusinessAccountOptions
 ): Promise<OneDevClientContract> {
 	installBusinessEnv(opts);
 	const cli = await productionMakeClient(undefined);
+	// 🔴 正向断言（轮 8）：交付前自证这是 UdsOneDevClient 且 socket 真的在。
+	await assertUdsBusinessClient(cli);
 	clients.add(cli);
 	return cli;
 }
