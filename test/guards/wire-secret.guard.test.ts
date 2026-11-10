@@ -58,7 +58,6 @@ async function startTee(
 describe("guard: wire / log 0 秘密（pi-onedev#172）", () => {
 	it("环境里的假 token 不上线、不进日志，且错误消息已脱敏", async () => {
 		const previous = process.env.PI_ONEDEV_TOKEN;
-		process.env.PI_ONEDEV_TOKEN = FAKE_TOKEN;
 
 		const tmp = tempSocketPath("pi-onedev-w2-secret-");
 		cleanups.push(() => tmp.cleanup());

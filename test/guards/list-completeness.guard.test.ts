@@ -24,6 +24,7 @@
  */
 import http from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { installBusinessEnv } from "../support/business-runtime-fixture.js";
 
 const { default: register } = await import(
 	new URL("../../dist/index.js", import.meta.url).pathname
@@ -246,20 +247,13 @@ const LISTS: {
 ];
 
 let fake: Fake;
-const savedServer = process.env.PI_ONEDEV_SERVER;
-const savedToken = process.env.PI_ONEDEV_TOKEN;
 
 beforeAll(async () => {
 	fake = await startFake();
-	process.env.PI_ONEDEV_SERVER = fake.base;
-	process.env.PI_ONEDEV_TOKEN = "guard-token";
+	installBusinessEnv({ server: fake.base });
 });
 afterAll(() => {
 	// 夹具复原：环境变量不许泄漏到同进程的其它测试文件。
-	if (savedServer === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_SERVER");
-	else process.env.PI_ONEDEV_SERVER = savedServer;
-	if (savedToken === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_TOKEN");
-	else process.env.PI_ONEDEV_TOKEN = savedToken;
 });
 
 describe("轴1/轴4：limit 小于匹配总数 ⇒ returned == limit 且 truncated === true（1673 行背景）", () => {

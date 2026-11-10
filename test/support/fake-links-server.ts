@@ -19,7 +19,12 @@
  */
 import http from "node:http";
 
-import { DirectOneDevClient } from "../../dist/client.js";
+import type { OneDevClientContract } from "../../src/runtime/contract.js";
+import {
+	closeBusinessClient,
+	startBusinessClient,
+	stopServer,
+} from "./business-runtime-fixture.js";
 import {
 	type EvalIssue,
 	type EvalLink,
@@ -49,7 +54,10 @@ interface FakeLinksRequest {
 }
 
 export interface FakeLinksServer {
-	cli: DirectOneDevClient;
+	/** 真实 UDS 客户端（业务夹具；daemon 由 business-runtime-fixture 复用）。 */
+	cli: OneDevClientContract;
+	/** 假上游 base（工具层用例按它写 0600 配置）。 */
+	base: string;
 	/** 活着的工单表（就地改 `state` 即可模拟状态流转，供 peerState 对账反证）。 */
 	issues: EvalIssue[];
 	/** 活着的 link 表（服务端真相；测试直接读以做精确计数）。 */
@@ -205,13 +213,11 @@ export async function startFakeLinksServer(opts: FakeLinksOptions): Promise<Fake
 		});
 	});
 
-	const cli = new DirectOneDevClient({
-		name: "fixture",
-		server: `http://127.0.0.1:${port}`,
-		token: "fixture-token-0123456789",
-	});
+	const base = `http://127.0.0.1:${port}`;
+	const cli = await startBusinessClient({ server: base });
 
 	return {
+		base,
 		cli,
 		issues,
 		links,
@@ -219,6 +225,9 @@ export async function startFakeLinksServer(opts: FakeLinksOptions): Promise<Fake
 		deletes,
 		requests,
 		edgesOf: (id) => links.filter((l) => l.sourceId === id || l.targetId === id),
-		stop: () => new Promise<void>((resolve) => server.close(() => resolve())),
+		stop: async () => {
+			closeBusinessClient(cli);
+			await stopServer(server);
+		},
 	};
 }

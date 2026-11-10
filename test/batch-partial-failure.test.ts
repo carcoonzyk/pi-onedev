@@ -9,6 +9,7 @@
  */
 import http from "node:http";
 import { describe, expect, it } from "vitest";
+import { startBusinessClient, stopServer } from "./support/business-runtime-fixture.js";
 
 type Client = InstanceType<typeof import("../dist/client.js")["DirectOneDevClient"]>;
 
@@ -35,7 +36,7 @@ interface Req {
  * - createFailOnTitle: POST /issues replies 500 when the body title includes this fragment.
  * Resolution failures come free: any "Number" not in ISSUES resolves to [] -> foolproof 工单未找到.
  */
-function makeMock(opts: { createFailOnTitle?: string } = {}) {
+async function makeMock(opts: { createFailOnTitle?: string } = {}) {
 	const server = http.createServer((req, res) => {
 		const chunks: Buffer[] = [];
 		req.on("data", (c: Buffer) => chunks.push(c));
@@ -96,18 +97,15 @@ function makeMock(opts: { createFailOnTitle?: string } = {}) {
 			reply(404, { error: `unmocked ${String(r.method)} ${r.pathname}` });
 		});
 	});
-	return new Promise<{ server: http.Server; cli: Client }>((resolve) => {
+	const port = await new Promise<number>((resolve) => {
 		server.listen(0, "127.0.0.1", () => {
 			const address = server.address();
 			if (address === null || typeof address === "string") throw new Error("mock not ready");
-			const cli = new DirectOneDevClient({
-				name: "tester",
-				server: `http://127.0.0.1:${address.port}`,
-				token: "mock-token-abcdef123456",
-			});
-			resolve({ server, cli });
+			resolve(address.port);
 		});
 	});
+	const cli = await startBusinessClient({ server: `http://127.0.0.1:${port}` });
+	return { server, cli };
 }
 
 /** Flat-error guard: translated guidance must never nest itself ("原始错误" at most once). */
@@ -135,7 +133,7 @@ describe("#9 batch partial failure aggregates", () => {
 			expect(batch.results[1].ok).toBe(false);
 			assertFlatError(batch.results[1].error);
 		} finally {
-			server.close();
+			await stopServer(server);
 		}
 	});
 
@@ -156,7 +154,7 @@ describe("#9 batch partial failure aggregates", () => {
 			// resolution miss produces the foolproof 工单未找到 guidance exactly once
 			expect(batch.results[1].error).toContain("工单未找到");
 		} finally {
-			server.close();
+			await stopServer(server);
 		}
 	});
 
@@ -175,7 +173,7 @@ describe("#9 batch partial failure aggregates", () => {
 			expect(batch.results[1].ok).toBe(false);
 			assertFlatError(batch.results[1].error);
 		} finally {
-			server.close();
+			await stopServer(server);
 		}
 	});
 
@@ -194,7 +192,7 @@ describe("#9 batch partial failure aggregates", () => {
 			expect(batch.results[1].ok).toBe(false);
 			assertFlatError(batch.results[1].error);
 		} finally {
-			server.close();
+			await stopServer(server);
 		}
 	});
 });

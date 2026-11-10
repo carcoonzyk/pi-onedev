@@ -21,6 +21,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { installBusinessEnv } from "../support/business-runtime-fixture.js";
 import { type FakeLinksServer, startFakeLinksServer } from "../support/fake-links-server.js";
 import type { EvalIssue, EvalLink } from "../support/issue-query-eval.js";
 
@@ -99,17 +100,11 @@ async function edgesOf(
 /** 起一台假服务 + 把 env 指过去（工具层的 makeClient 走 env 解析链）。 */
 async function withServer<T>(fn: (srv: FakeLinksServer) => Promise<T>): Promise<T> {
 	const srv = await startFakeLinksServer({ issues: world(), links: [SUB_EDGE] });
-	const saved = { server: process.env.PI_ONEDEV_SERVER, token: process.env.PI_ONEDEV_TOKEN };
-	process.env.PI_ONEDEV_SERVER = `http://127.0.0.1:${new URL(srv.cli.server).port}`;
-	process.env.PI_ONEDEV_TOKEN = "fixture-token-0123456789";
+	installBusinessEnv({ server: `http://127.0.0.1:${new URL(srv.cli.server).port}` });
 	try {
 		return await fn(srv);
 	} finally {
 		await srv.stop();
-		if (saved.server === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_SERVER");
-		else process.env.PI_ONEDEV_SERVER = saved.server;
-		if (saved.token === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_TOKEN");
-		else process.env.PI_ONEDEV_TOKEN = saved.token;
 	}
 }
 

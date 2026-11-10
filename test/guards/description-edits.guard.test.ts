@@ -31,6 +31,7 @@
  */
 import http from "node:http";
 import { describe, expect, it } from "vitest";
+import { installBusinessEnv } from "../support/business-runtime-fixture.js";
 
 const { default: register } = await import(new URL("../../dist/index.js", import.meta.url).href);
 const engine = await import(
@@ -176,18 +177,11 @@ async function withMock<T>(
 	fn: (tool: ToolDef, mock: MockHandle) => Promise<T>
 ): Promise<T> {
 	const mock = await startMock(initialDescription);
-	const savedServer = process.env.PI_ONEDEV_SERVER;
-	const savedToken = process.env.PI_ONEDEV_TOKEN;
-	process.env.PI_ONEDEV_SERVER = mock.base;
-	process.env.PI_ONEDEV_TOKEN = "fixture-token-0123456789";
+	installBusinessEnv({ server: mock.base });
 	try {
 		return await fn(loadIssueTool(), mock);
 	} finally {
 		await mock.stop();
-		if (savedServer === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_SERVER");
-		else process.env.PI_ONEDEV_SERVER = savedServer;
-		if (savedToken === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_TOKEN");
-		else process.env.PI_ONEDEV_TOKEN = savedToken;
 	}
 }
 

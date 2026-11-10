@@ -23,7 +23,12 @@
  */
 import http from "node:http";
 
-import { DirectOneDevClient } from "../../dist/client.js";
+import type { OneDevClientContract } from "../../src/runtime/contract.js";
+import {
+	closeBusinessClient,
+	startBusinessClient,
+	stopServer,
+} from "./business-runtime-fixture.js";
 import {
 	type EvalIssue,
 	type EvalLink,
@@ -114,7 +119,8 @@ export interface FakeIssueServerOptions {
 
 export interface FakeIssueServer {
 	base: string;
-	cli: DirectOneDevClient;
+	/** 真实 UDS 客户端（业务夹具；daemon 由 business-runtime-fixture 复用）。 */
+	cli: OneDevClientContract;
 	requests: FakeIssueRequest[];
 	issues: FakeIssue[];
 	links: EvalLink[];
@@ -436,11 +442,7 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 	});
 
 	const base = `http://127.0.0.1:${port}`;
-	const cli = new DirectOneDevClient({
-		name: "fixture",
-		server: base,
-		token: "fixture-token-0123456789",
-	});
+	const cli = await startBusinessClient({ server: base });
 
 	return {
 		base,
@@ -464,6 +466,9 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 			transitions.length = 0;
 			fieldPosts.length = 0;
 		},
-		stop: () => new Promise<void>((resolve) => server.close(() => resolve())),
+		stop: async () => {
+			closeBusinessClient(cli);
+			await stopServer(server);
+		},
 	};
 }

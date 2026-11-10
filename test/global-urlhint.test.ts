@@ -6,8 +6,12 @@
  */
 import http from "node:http";
 import { afterAll, describe, expect, it } from "vitest";
+import {
+	installBusinessEnv,
+	startBusinessClient,
+	stopServer,
+} from "./support/business-runtime-fixture.js";
 
-process.env.PI_ONEDEV_SERVER = ""; // filled per-server below via makeCli
 const { DirectOneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
 const { briefGlobalIssues } = await import(new URL("../dist/issues.js", import.meta.url).pathname);
 const { default: register } = await import(new URL("../dist/index.js", import.meta.url).pathname);
@@ -63,22 +67,27 @@ function makeMock(opts: { projectsFail?: boolean; fieldsFail?: boolean } = {}) {
 		}
 		reply(404, {});
 	});
+	let base: string | null = null;
 	return {
 		hits: () => hits,
-		start: () =>
-			new Promise<string>((resolve) =>
+		// 幂等：同一文件里多个 it 需要同一台假上游（env 每个 it 重新装一次）。
+		start: async (): Promise<string> => {
+			if (base !== null) return base;
+			base = await new Promise<string>((resolve) =>
 				server.listen(0, "127.0.0.1", () => {
 					const a = server.address();
 					if (a === null || typeof a === "string") throw new Error("mock not ready");
 					resolve(`http://127.0.0.1:${a.port}`);
 				})
-			),
-		stop: () => server.close(),
+			);
+			return base;
+		},
+		stop: () => stopServer(server),
 	};
 }
 
-function makeCli(base: string) {
-	return new DirectOneDevClient({ name: "tester", server: base, token: "mock-token-abcdef123456" });
+async function makeCli(base: string) {
+	return await startBusinessClient({ server: base });
 }
 
 describe("briefGlobalIssues (#15)", () => {
@@ -86,7 +95,7 @@ describe("briefGlobalIssues (#15)", () => {
 		const mock = makeMock();
 		const base = await mock.start();
 		try {
-			const r = await briefGlobalIssues(makeCli(base), ISSUES, null);
+			const r = await briefGlobalIssues(await makeCli(base), ISSUES, null);
 			expect(r.hint).toBeUndefined();
 			expect(mock.hits()).toBe(1);
 			expect(r.briefs[0].urlHint).toBe("alpha/one#5");
@@ -102,7 +111,7 @@ describe("briefGlobalIssues (#15)", () => {
 		const mock = makeMock({ projectsFail: true });
 		const base = await mock.start();
 		try {
-			const r = await briefGlobalIssues(makeCli(base), ISSUES, null);
+			const r = await briefGlobalIssues(await makeCli(base), ISSUES, null);
 			expect(r.hint).toContain("projectPath#N");
 			expect(r.briefs[0].urlHint).toBe("#5");
 			expect(r.briefs[1].urlHint).toBe("#6");
@@ -141,15 +150,13 @@ function loadTool(): ToolDef {
 }
 
 describe("onedev_issues tool surface (R2 #15/#13)", () => {
-	const savedServer = process.env.PI_ONEDEV_TOKEN ? process.env.PI_ONEDEV_SERVER : undefined;
 	const mock = makeMock();
 
 	afterAll(() => mock.stop());
 
 	it("action=list without project returns complete urlHints per issue", async () => {
 		const base = await mock.start();
-		process.env.PI_ONEDEV_TOKEN = "env-token-1234567890";
-		process.env.PI_ONEDEV_SERVER = base;
+		installBusinessEnv({ server: base });
 		const out = await loadTool().execute("t", { action: "list" });
 		const parsed = JSON.parse(out.content[0].text) as {
 			returned: number;
@@ -167,14 +174,13 @@ describe("onedev_issues tool surface (R2 #15/#13)", () => {
 	});
 
 	it("action=get (default, non-verbose) carries custom fields", async () => {
+		installBusinessEnv({ server: await mock.start() });
 		const out = await loadTool().execute("t", { action: "get", ref: "alpha/one#5" });
 		const parsed = JSON.parse(out.content[0].text) as { fields?: Record<string, unknown> };
 		expect(parsed.fields).toEqual(FIELDS);
 	});
 
-	it("cleanup env", () => {
-		if (savedServer === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_SERVER");
-		else process.env.PI_ONEDEV_SERVER = savedServer;
-		Reflect.deleteProperty(process.env, "PI_ONEDEV_TOKEN");
+	it("cleanup env ⟶ 生产默认传输仍是 UDS（没有残留的 direct 覆盖）", () => {
+		expect(process.env.PI_ONEDEV_TRANSPORT ?? "").toBe("");
 	});
 });

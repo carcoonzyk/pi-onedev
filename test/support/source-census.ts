@@ -1,0 +1,197 @@
+/**
+ * 结构化源码清点（pi-onedev#175 轮 3；reviewer R2 / P2-1）。
+ *
+ * ---------------------------------------------------------------------------
+ * 为什么不是正则
+ * ---------------------------------------------------------------------------
+ * R2 实测两个反例，都出自「文本匹配冒充结构化判据」：
+ *   - 同一个文件里出现**第二处** `new DirectOneDevClient(` 时，旧 census 用
+ *     `.includes()` 按**文件**去重 ⇒ 计数仍是 1，变异体存活（逃逸探测绿）。
+ *   - `catch` 正则扫的是**原始文本** ⇒ 注释里出现 "catch" 一词就假红（M-3 实测）。
+ *
+ * 正解不是"再小心一点地写正则"，而是让判据住到**语法树**上：注释与字符串字面量
+ * 天然不是 `NewExpression` / `CatchClause` 节点，于是"注释里写了什么"不可能影响判据，
+ * 而"同文件第二处构造"必然被逐节点计数看见。
+ *
+ * 本模块只做纯函数（输入 `{rel,text}` 列表，输出结构化事实），守卫与负控共用同一份实现，
+ * 于是"负控真的走了生产判据"这件事不需要第二个实现来背书。
+ */
+import { readFileSync, readdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import * as path from "node:path";
+
+const ts = createRequire(import.meta.url)("typescript") as typeof import("typescript");
+
+export interface SourceFileLike {
+	rel: string;
+	text: string;
+}
+
+/** 递归收集目录下的 `.ts` 文件（跳过 node_modules / dist / 测试快照目录）。 */
+export function tsFilesUnder(
+	root: string,
+	opts: { skip?: readonly string[] } = {}
+): SourceFileLike[] {
+	const skip = new Set(opts.skip ?? ["node_modules", "dist", ".git"]);
+	const out: SourceFileLike[] = [];
+	const walk = (dir: string): void => {
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			if (skip.has(entry.name)) continue;
+			const full = path.join(dir, entry.name);
+			if (entry.isDirectory()) walk(full);
+			else if (entry.name.endsWith(".ts")) {
+				out.push({ rel: full, text: readFileSync(full, "utf8") });
+			}
+		}
+	};
+	walk(root);
+	return out;
+}
+
+function parse(file: SourceFileLike): import("typescript").SourceFile {
+	return ts.createSourceFile(
+		file.rel,
+		file.text,
+		ts.ScriptTarget.Latest,
+		true,
+		file.rel.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+	);
+}
+
+export interface NodeHit {
+	rel: string;
+	line: number;
+	snippet: string;
+}
+
+function visit(node: import("typescript").Node, fn: (n: import("typescript").Node) => void): void {
+	fn(node);
+	node.forEachChild((child) => {
+		visit(child, fn);
+	});
+}
+
+function lineOf(sf: import("typescript").SourceFile, node: import("typescript").Node): number {
+	return sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+}
+
+/**
+ * `new <className>(` 的**次数**账（每文件）。同一文件出现两处 ⇒ 2。
+ * 注释/字符串里写的名字不会被计入（它们不是 NewExpression）。
+ */
+export function newExpressionCounts(
+	files: readonly SourceFileLike[],
+	className: string
+): Record<string, number> {
+	const out: Record<string, number> = {};
+	for (const file of files) {
+		const sf = parse(file);
+		let count = 0;
+		visit(sf, (node) => {
+			if (ts.isNewExpression(node) && node.expression.getText(sf) === className) count += 1;
+		});
+		if (count > 0) out[file.rel] = count;
+	}
+	return out;
+}
+
+/**
+ * `catch` 块内出现「构造函数或工厂转发」的站点（静默回退的形态）。
+ *
+ * 两种缩写一起抓，因为 R1 的变异实测证明只抓 `new X(` 会被 `directClient(...)` 转发逃掉。
+ */
+export function fallbackInCatchSites(
+	files: readonly SourceFileLike[],
+	opts: { className: string; factoryNames: readonly string[] }
+): NodeHit[] {
+	const factories = new Set(opts.factoryNames);
+	const hits: NodeHit[] = [];
+	for (const file of files) {
+		const sf = parse(file);
+		visit(sf, (node) => {
+			if (!ts.isCatchClause(node) || node.block === undefined) return;
+			let found = false;
+			visit(node.block, (inner) => {
+				if (found) return;
+				if (ts.isNewExpression(inner) && inner.expression.getText(sf) === opts.className) {
+					found = true;
+				} else if (
+					ts.isCallExpression(inner) &&
+					ts.isIdentifier(inner.expression) &&
+					factories.has(inner.expression.text)
+				) {
+					found = true;
+				}
+			});
+			if (found) hits.push({ rel: file.rel, line: lineOf(sf, node), snippet: "catch → direct" });
+		});
+	}
+	return hits;
+}
+
+/**
+ * 环境变量「被赋值/被 stub」的站点，带**取值文本**。
+ *
+ * 覆盖两种真实写法：`process.env.X = <expr>` 与 `vi.stubEnv("X", <expr>)`。
+ * 注释里的同名文本不是表达式，天然不计入（R2 的 M-3 假红由此消失）。
+ */
+export function envKeySites(
+	files: readonly SourceFileLike[],
+	key: string
+): Array<NodeHit & { value: string }> {
+	const hits: Array<NodeHit & { value: string }> = [];
+	for (const file of files) {
+		const sf = parse(file);
+		visit(sf, (node) => {
+			if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+				if (node.left.getText(sf).endsWith(`.${key}`) || node.left.getText(sf) === key) {
+					hits.push({
+						rel: file.rel,
+						line: lineOf(sf, node),
+						snippet: node.getText(sf).slice(0, 120),
+						value: node.right.getText(sf),
+					});
+				}
+				return;
+			}
+			if (ts.isCallExpression(node)) {
+				const callee = node.expression.getText(sf);
+				if (!callee.endsWith("stubEnv")) return;
+				const [nameArg, valueArg] = node.arguments;
+				if (nameArg === undefined || valueArg === undefined) return;
+				if (!ts.isStringLiteralLike(nameArg) || nameArg.text !== key) return;
+				hits.push({
+					rel: file.rel,
+					line: lineOf(sf, node),
+					snippet: node.getText(sf).slice(0, 120),
+					value: valueArg.getText(sf),
+				});
+			}
+		});
+	}
+	return hits;
+}
+
+/** 某个 `const <name> = [...]` 字面量数组的元素（matrix 的调用清单等）。 */
+export function arrayLiteralElements(
+	files: readonly SourceFileLike[],
+	varName: string
+): Array<{ rel: string; elements: string[] }> {
+	const out: Array<{ rel: string; elements: string[] }> = [];
+	for (const file of files) {
+		const sf = parse(file);
+		visit(sf, (node) => {
+			if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name)) return;
+			if (node.name.text !== varName) return;
+			const init = node.initializer;
+			if (init === undefined || !ts.isArrayLiteralExpression(init)) return;
+			out.push({ rel: file.rel, elements: init.elements.map((e) => e.getText(sf)) });
+		});
+	}
+	return out;
+}
+
+/** 门禁/契约里的相对路径（仓库根相对，POSIX 分隔符）。 */
+export function repoRel(root: string, file: string): string {
+	return path.relative(root, file).split(path.sep).join("/");
+}

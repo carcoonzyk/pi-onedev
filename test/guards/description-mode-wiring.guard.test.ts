@@ -23,6 +23,7 @@ import { readFileSync } from "node:fs";
  */
 import http from "node:http";
 import { describe, expect, it } from "vitest";
+import { installBusinessEnv } from "../support/business-runtime-fixture.js";
 
 import {
 	type ToolSurfaceSnapshot,
@@ -160,18 +161,11 @@ async function withMock<T>(
 	fn: (tool: ToolDef, mock: MockHandle) => Promise<T>
 ): Promise<T> {
 	const mock = await startMock(initialDescription);
-	const savedServer = process.env.PI_ONEDEV_SERVER;
-	const savedToken = process.env.PI_ONEDEV_TOKEN;
-	process.env.PI_ONEDEV_SERVER = mock.base;
-	process.env.PI_ONEDEV_TOKEN = "mock-token-abcdef123456";
+	installBusinessEnv({ server: mock.base });
 	try {
 		return await fn(loadIssueTool(), mock);
 	} finally {
 		await mock.stop();
-		if (savedServer === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_SERVER");
-		else process.env.PI_ONEDEV_SERVER = savedServer;
-		if (savedToken === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_TOKEN");
-		else process.env.PI_ONEDEV_TOKEN = savedToken;
 	}
 }
 

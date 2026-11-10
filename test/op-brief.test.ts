@@ -9,6 +9,7 @@
  */
 import http from "node:http";
 import { describe, expect, it } from "vitest";
+import { startBusinessClient, stopServer } from "./support/business-runtime-fixture.js";
 
 type Client = InstanceType<typeof import("../dist/client.js")["DirectOneDevClient"]>;
 
@@ -98,14 +99,10 @@ async function withMock<T>(
 		const address = server.address();
 		if (address === null || typeof address === "string") throw new Error("mock server not ready");
 		const base = `http://127.0.0.1:${address.port}`;
-		const cli = new DirectOneDevClient({
-			name: "tester",
-			server: base,
-			token: "mock-token-abcdef123456",
-		}) as unknown as Client;
+		const cli = (await startBusinessClient({ server: base })) as unknown as Client;
 		return await fn(cli, base);
 	} finally {
-		server.close();
+		await stopServer(server);
 	}
 }
 

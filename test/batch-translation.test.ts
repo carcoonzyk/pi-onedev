@@ -8,6 +8,7 @@
  */
 import http from "node:http";
 import { describe, expect, it } from "vitest";
+import { startBusinessClient, stopServer } from "./support/business-runtime-fixture.js";
 
 const { DirectOneDevClient, OneDevError } = await import(
 	new URL("../dist/client.js", import.meta.url).pathname
@@ -61,11 +62,7 @@ describe("batch error translation (#14)", () => {
 		try {
 			const address = server.address();
 			if (address === null || typeof address === "string") throw new Error("mock not ready");
-			const cli = new DirectOneDevClient({
-				name: "tester",
-				server: `http://127.0.0.1:${address.port}`,
-				token: "mock-token-abcdef123456",
-			});
+			const cli = await startBusinessClient({ server: `http://127.0.0.1:${address.port}` });
 			const batch = await addCommentsBatch(cli, [{ ref: "p/q#1", content: "hi" }]);
 			expect(batch.failed).toBe(1);
 			const msg = batch.results[0].error ?? "";
@@ -73,7 +70,7 @@ describe("batch error translation (#14)", () => {
 			expect(msg.split("认证失败").length - 1).toBe(1);
 			expect(msg.split("原始错误").length - 1).toBe(1);
 		} finally {
-			server.close();
+			await stopServer(server);
 		}
 	});
 });

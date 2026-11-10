@@ -22,6 +22,7 @@
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import { describe, expect, it } from "vitest";
+import { installBusinessEnv } from "../support/business-runtime-fixture.js";
 
 import {
 	type ToolSurfaceSnapshot,
@@ -187,8 +188,7 @@ async function withMock<T>(
 		enable: process.env[ENV_ENABLE],
 		guardRes: process.env[ENV_GUARD_RES],
 	};
-	process.env.PI_ONEDEV_SERVER = mock.base;
-	process.env.PI_ONEDEV_TOKEN = "guard-token-0123456789";
+	installBusinessEnv({ server: mock.base });
 	if (env.enable === undefined) Reflect.deleteProperty(process.env, ENV_ENABLE);
 	else process.env[ENV_ENABLE] = env.enable;
 	if (env.guardRes === undefined) Reflect.deleteProperty(process.env, ENV_GUARD_RES);

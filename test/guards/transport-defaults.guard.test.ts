@@ -15,11 +15,14 @@
  *     账号用 **vaultKey**（不是明文 token）且 `PI_VAULT_BIN` 是记账假件：于是"零 vault"
  *     也能被断言（reviewer R1 / W-3：明文 token 的 fixture 永远走不到 vault，等于没断言）。
  *
- * 🔴 census 的两处逃逸面（reviewer R1 / P2-1）已在轮 2 收口：
- *   - 目录豁免（`daemon/` + `sessions/` 直接跳过）改成**全域扫描 + 精确消费点清单**，
- *     且把"`sessions/` 只被 daemon 导入"这个豁免前提本身钉成断言；
- *   - 导入者判据改走 `moduleSpecifiers`（单引号 / 双引号 / 反引号 / `import()` / `require`），
- *     不再只认双引号的静态 `from "…"`。
+ * 🔴 census 的三处逃逸面逐轮收口：
+ *   - 轮 2 删掉了目录豁免（`daemon/` + `sessions/` 直接跳过），改成全域扫描 + 精确消费点
+ *     清单，且把"`sessions/` 只被 daemon 导入"这个豁免前提本身钉成断言；
+ *   - 轮 2 把导入者判据改成 `moduleSpecifiers`（单/双/反引号 + `import()` + `require`）；
+ *   - 轮 3（reviewer R2 / P2-1）把构造点判据从**文本正则**换成**语法树计数**：
+ *     同文件第二处 `new DirectOneDevClient(` 现在会出现在计数里（旧版 `.includes()` 按文件
+ *     去重 ⇒ 变异体存活），而注释/字符串里的同名文本不再是节点（旧 `catch` 正则扫原始文本
+ *     ⇒ 注释里出现 "catch" 就假红）。两条负控与一条正控就写在这条用例里。
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
 import * as path from "node:path";
@@ -40,6 +43,7 @@ import {
 	writeConfig,
 } from "../support/daemon-harness.js";
 import { moduleSpecifiers } from "../support/module-specifiers.js";
+import { fallbackInCatchSites, newExpressionCounts } from "../support/source-census.js";
 import { collectToolExecutors } from "../support/tool-surface-snapshot.js";
 
 const ENTRY = new URL("../../dist/index.js", import.meta.url).href;
@@ -113,12 +117,9 @@ function importersOfModule(relTarget: string): string[] {
 		.sort();
 }
 
-/** 哪些文件里出现 `new X(`（一次调用一键 → 文件名清单，重复出现会被折叠成一条）。 */
-function constructorSites(prefix: string): string[] {
-	return srcTsFiles()
-		.filter((file) => readFileSync(file, "utf8").includes(prefix))
-		.map(relOf)
-		.sort();
+/** src 全域的 `{rel, text}` 视图（AST census 的输入，与生产扫描域逐字相同）。 */
+function srcSources(): Array<{ rel: string; text: string }> {
+	return srcTsFiles().map((file) => ({ rel: relOf(file), text: readFileSync(file, "utf8") }));
 }
 
 describe("guard: 传输默认值 = UDS，direct 只允许显式（pi-onedev#175）", () => {
@@ -189,11 +190,27 @@ describe("guard: daemon 不可用 ⇒ DAEMON_* 向上抛，禁止 catch→Direct
 	it("census：客户端构造点全域精确，且「sessions/ 只属于 daemon」这一豁免前提本身被钉住", () => {
 		// ① Pi 侧唯一构造点。daemon 侧唯一合法构造点是会话仓库（daemon 自己握凭证打上游）。
 		//    这两条**不再靠目录豁免**：豁免本身就是逃逸面（reviewer R1 / P2-1）。
-		expect(constructorSites("new DirectOneDevClient(")).toEqual([
-			"client-factory.ts",
-			"sessions/store.ts",
-		]);
-		expect(constructorSites("new UdsOneDevClient(")).toEqual(["client-factory.ts"]);
+		//    🔴 判据是**出现次数**（AST NewExpression 计数），不是"哪些文件包含过这个前缀"：
+		//    同一文件里第二处构造必须让计数变 2（reviewer R2 的变异 M-2 正是被按文件去重吃掉）。
+		const sources = srcSources();
+		expect(newExpressionCounts(sources, "DirectOneDevClient")).toEqual({
+			"client-factory.ts": 1,
+			"sessions/store.ts": 1,
+		});
+		expect(newExpressionCounts(sources, "UdsOneDevClient")).toEqual({ "client-factory.ts": 1 });
+
+		// ①' 负控：同一文件两处构造 ⇒ 计数 2（旧的按文件去重在这里会返回 1）。
+		expect(
+			newExpressionCounts(
+				[
+					{
+						rel: "probe.ts",
+						text: "const a = new DirectOneDevClient(x);\nconst b = new DirectOneDevClient(y);\n",
+					},
+				],
+				"DirectOneDevClient"
+			)
+		).toEqual({ "probe.ts": 2 });
 
 		// ② 工厂的导入者只有一个（tool-runtime 的 makeClient）：工具不能绕过 makeClient 直接 createClient。
 		//    判据走 moduleSpecifiers（单/双/反引号 + import() + require），不是只认双引号静态 import。
@@ -218,11 +235,29 @@ describe("guard: daemon 不可用 ⇒ DAEMON_* 向上抛，禁止 catch→Direct
 		// ⑤ 全 src（含 daemon/sessions）任何文件都不得把 Direct 构造写进 catch（静默回退的形态）。
 		//    两种缩写都要抓：直接 `new DirectOneDevClient(` 与经 `directClient(...)` 转发
 		//    （后者正是 R1 变异实测逃过纯 new 正则的形态）。
-		for (const file of srcTsFiles()) {
-			expect(readFileSync(file, "utf8"), `${relOf(file)} 出现 catch → Direct 兜底`).not.toMatch(
-				/catch[\s\S]{0,240}(new DirectOneDevClient\(|\bdirectClient\()/
-			);
-		}
+		//    🔴 判据是 CatchClause 的语法子树，不是正则扫原始文本：注释/字符串里出现 "catch"
+		//    不再假红（reviewer R2 的 M-3 实例），而真的 catch 兜底必然命中。
+		const probe = { className: "DirectOneDevClient", factoryNames: ["directClient"] };
+		expect(
+			fallbackInCatchSites(
+				[
+					{
+						rel: "probe.ts",
+						text: '// catch → new DirectOneDevClient(x) 只是注释\nconst note = "catch fallback directClient(y)";\nconst ok = 1;\n',
+					},
+				],
+				probe
+			),
+			"注释/字符串里的 catch 文本不得判红（旧正则的假红面）"
+		).toEqual([]);
+		expect(
+			fallbackInCatchSites(
+				[{ rel: "probe.ts", text: "try { a(); } catch { return directClient(b); }" }],
+				probe
+			),
+			"真 catch → directClient 必须命中（否则判据只是'看不见'）"
+		).toHaveLength(1);
+		expect(fallbackInCatchSites(srcSources(), probe)).toEqual([]);
 	});
 });
 

@@ -23,6 +23,11 @@
  */
 import http from "node:http";
 import { describe, expect, it } from "vitest";
+import {
+	installBusinessEnv,
+	startBusinessClient,
+	stopServer,
+} from "../support/business-runtime-fixture.js";
 
 const { default: register } = await import(new URL("../../dist/index.js", import.meta.url).href);
 const { listComments } = await import(new URL("../../dist/comments.js", import.meta.url).pathname);
@@ -76,41 +81,26 @@ async function startMock(): Promise<MockHandle> {
 	if (addr === null || typeof addr === "string") throw new Error("mock not ready");
 	return {
 		base: `http://127.0.0.1:${addr.port}`,
-		stop: () =>
-			new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))),
+		stop: () => stopServer(server),
 	};
 }
 
 /** 在 mock 上跑一段调用；env 变量按原样恢复（不留宿主污染）。 */
 async function withMock<T>(fn: (base: string) => Promise<T>): Promise<T> {
 	const mock = await startMock();
-	const savedServer = process.env.PI_ONEDEV_SERVER;
-	const savedToken = process.env.PI_ONEDEV_TOKEN;
-	process.env.PI_ONEDEV_SERVER = mock.base;
-	process.env.PI_ONEDEV_TOKEN = "mock-token-abcdef123456";
+	installBusinessEnv({ server: mock.base });
 	try {
 		return await fn(mock.base);
 	} finally {
 		await mock.stop();
-		if (savedServer === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_SERVER");
-		else process.env.PI_ONEDEV_SERVER = savedServer;
-		if (savedToken === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_TOKEN");
-		else process.env.PI_ONEDEV_TOKEN = savedToken;
 	}
 }
 
 /** 直接建一个指向 mock 的真实 client（ops 层测试用）。 */
 async function withClient<T>(fn: (cli: unknown) => Promise<T>): Promise<T> {
 	const mock = await startMock();
-	const { DirectOneDevClient } = await import(
-		new URL("../../dist/client.js", import.meta.url).pathname
-	);
 	try {
-		const cli = new DirectOneDevClient({
-			name: "tester",
-			server: mock.base,
-			token: "mock-token-abcdef123456",
-		});
+		const cli = await startBusinessClient({ server: mock.base });
 		return await fn(cli);
 	} finally {
 		await mock.stop();

@@ -20,6 +20,7 @@
 import { describe, expect, it } from "vitest";
 
 import { extractPromptFields, isPromptFieldRejection } from "../../dist/issues/prompt-fields.js";
+import { installBusinessEnv } from "../support/business-runtime-fixture.js";
 import {
 	type FakeIssue,
 	type FakeIssueServer,
@@ -67,17 +68,11 @@ async function withServer<T>(
 	fn: (tool: ToolDef, srv: FakeIssueServer) => Promise<T>
 ): Promise<T> {
 	const srv = await startFakeIssueServer({ ...world(), ...opts });
-	const saved = { server: process.env.PI_ONEDEV_SERVER, token: process.env.PI_ONEDEV_TOKEN };
-	process.env.PI_ONEDEV_SERVER = srv.base;
-	process.env.PI_ONEDEV_TOKEN = "fixture-token-0123456789";
+	installBusinessEnv({ server: srv.base });
 	try {
 		return await fn(loadIssueTool(), srv);
 	} finally {
 		await srv.stop();
-		if (saved.server === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_SERVER");
-		else process.env.PI_ONEDEV_SERVER = saved.server;
-		if (saved.token === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_TOKEN");
-		else process.env.PI_ONEDEV_TOKEN = saved.token;
 	}
 }
 

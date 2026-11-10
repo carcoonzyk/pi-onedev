@@ -9,6 +9,7 @@
  */
 import http from "node:http";
 import { describe, expect, it } from "vitest";
+import { stopServer, withUdsClient } from "./support/business-runtime-fixture.js";
 
 const { DirectOneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
 const { claimIssue } = await import(new URL("../dist/assignees.js", import.meta.url).pathname);
@@ -117,14 +118,12 @@ async function withMock<T>(
 	try {
 		const address = server.address();
 		if (address === null || typeof address === "string") throw new Error("mock server not ready");
-		const cli = new DirectOneDevClient({
-			name: "tester",
-			server: `http://127.0.0.1:${address.port}`,
-			token: "mock-token-abcdef123456",
-		});
-		return await fn(cli, stats);
+		// 端口注入 = 真实 UDS 客户端（真 daemon + 配置指向这台假上游）；业务断言一行未改。
+		return await withUdsClient({ server: `http://127.0.0.1:${address.port}` }, (cli) =>
+			fn(cli as unknown as InstanceType<typeof DirectOneDevClient>, stats)
+		);
 	} finally {
-		server.close();
+		await stopServer(server);
 	}
 }
 

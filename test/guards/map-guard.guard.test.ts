@@ -29,6 +29,7 @@
  */
 import http from "node:http";
 import { describe, expect, it } from "vitest";
+import { startBusinessClient, stopServer } from "../support/business-runtime-fixture.js";
 
 const mapGuardUrl = new URL("../../dist/map-guard.js", import.meta.url).pathname;
 const { isWayfinderMap } = await import(mapGuardUrl);
@@ -159,14 +160,11 @@ async function withServer<T>(
 ): Promise<T> {
 	const world = await startServer(issues, links);
 	const addr = world.server.address() as { port: number };
-	const cli = new DirectOneDevClient({
-		server: `http://127.0.0.1:${addr.port}`,
-		token: "guard-token",
-	});
+	const cli = await startBusinessClient({ server: `http://127.0.0.1:${addr.port}` });
 	try {
 		return await fn(cli, world);
 	} finally {
-		await new Promise<void>((resolve) => world.server.close(() => resolve()));
+		await stopServer(world.server);
 	}
 }
 

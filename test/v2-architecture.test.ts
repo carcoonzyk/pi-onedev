@@ -9,10 +9,11 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { DirectOneDevClient } from "../src/client.js";
+import type { DirectOneDevClient } from "../src/client.js";
 import { closeBatch, decompose, getTree } from "../src/codemode.js";
 import register from "../src/index.js";
 import { ONEDEV_PROTOCOL_SECTION } from "../src/protocol.js";
+import { startBusinessClient, stopServer } from "./support/business-runtime-fixture.js";
 
 let server: http.Server;
 let client: DirectOneDevClient;
@@ -128,15 +129,11 @@ beforeAll(async () => {
 
 	await new Promise<void>((resolve) => server.listen(0, resolve));
 	const port = (server.address() as AddressInfo).port;
-	client = new DirectOneDevClient({
-		name: "mock",
-		server: `http://127.0.0.1:${port}`,
-		token: "token",
-	});
+	client = await startBusinessClient({ server: `http://127.0.0.1:${port}` });
 });
 
-afterAll(() => {
-	server.close();
+afterAll(async () => {
+	await stopServer(server);
 });
 
 describe("v2 架构升级：动态协议注入", () => {

@@ -14,6 +14,7 @@
  */
 import http from "node:http";
 import { describe, expect, it } from "vitest";
+import { installBusinessEnv } from "./support/business-runtime-fixture.js";
 
 const { default: register } = await import(new URL("../dist/index.js", import.meta.url).pathname);
 const { clampPageLimit, listIssuesDetailed } = await import(
@@ -196,10 +197,7 @@ describe("onedev_issues tool execution with offset (#40)", () => {
 	it("passes offset to single-page window request and clamps count > 100", async () => {
 		const mock = makeToolMockServer();
 		const base = await mock.start();
-		const savedServer = process.env.PI_ONEDEV_SERVER;
-		const savedToken = process.env.PI_ONEDEV_TOKEN;
-		process.env.PI_ONEDEV_TOKEN = "mock-test-token";
-		process.env.PI_ONEDEV_SERVER = base;
+		installBusinessEnv({ server: base });
 
 		try {
 			const tool = loadIssuesTool();
@@ -225,20 +223,13 @@ describe("onedev_issues tool execution with offset (#40)", () => {
 			expect(payload.hint).toContain("单页窗口");
 		} finally {
 			await mock.stop();
-			if (savedServer === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_SERVER");
-			else process.env.PI_ONEDEV_SERVER = savedServer;
-			if (savedToken === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_TOKEN");
-			else process.env.PI_ONEDEV_TOKEN = savedToken;
 		}
 	});
 
 	it("passes offset without clamping hint when limit fits within 100", async () => {
 		const mock = makeToolMockServer();
 		const base = await mock.start();
-		const savedServer = process.env.PI_ONEDEV_SERVER;
-		const savedToken = process.env.PI_ONEDEV_TOKEN;
-		process.env.PI_ONEDEV_TOKEN = "mock-test-token";
-		process.env.PI_ONEDEV_SERVER = base;
+		installBusinessEnv({ server: base });
 
 		try {
 			const tool = loadIssuesTool();
@@ -262,10 +253,6 @@ describe("onedev_issues tool execution with offset (#40)", () => {
 			expect(payload.hint).toBeUndefined();
 		} finally {
 			await mock.stop();
-			if (savedServer === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_SERVER");
-			else process.env.PI_ONEDEV_SERVER = savedServer;
-			if (savedToken === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_TOKEN");
-			else process.env.PI_ONEDEV_TOKEN = savedToken;
 		}
 	});
 });

@@ -15,6 +15,7 @@
  */
 import http from "node:http";
 import { describe, expect, it } from "vitest";
+import { startBusinessClient, stopServer } from "./support/business-runtime-fixture.js";
 
 type Client = InstanceType<typeof import("../dist/client.js")["DirectOneDevClient"]>;
 
@@ -89,16 +90,12 @@ describe("#補驗A parseBuildLogStream framing anchors", () => {
 		try {
 			const address = server.address();
 			if (address === null || typeof address === "string") throw new Error("mock not ready");
-			const cli = new DirectOneDevClient({
-				name: "tester",
-				server: `http://127.0.0.1:${address.port}`,
-				token: "mock-token-abcdef123456",
-			});
+			const cli = await startBusinessClient({ server: `http://127.0.0.1:${address.port}` });
 			const out = await buildsOps.getBuildLogs(cli, 42);
 			expect(seenPath).toBe("/~api/streaming/build-logs/42");
 			expect(out).toBe("[status: SUCCESSFUL]\ncompile ok");
 		} finally {
-			server.close();
+			await stopServer(server);
 		}
 	});
 
@@ -113,14 +110,10 @@ describe("#補驗A parseBuildLogStream framing anchors", () => {
 		try {
 			const address = server.address();
 			if (address === null || typeof address === "string") throw new Error("mock not ready");
-			const cli = new DirectOneDevClient({
-				name: "tester",
-				server: `http://127.0.0.1:${address.port}`,
-				token: "mock-token-abcdef123456",
-			});
+			const cli = await startBusinessClient({ server: `http://127.0.0.1:${address.port}` });
 			await expect(buildsOps.getBuildLogs(cli, 7)).rejects.toThrow(/HTTP 403.*no permission/s);
 		} finally {
-			server.close();
+			await stopServer(server);
 		}
 	});
 });

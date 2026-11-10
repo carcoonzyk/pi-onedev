@@ -22,10 +22,8 @@
  * `inProgress` 而假绿，在 CI 上却红——那是环境依赖，不是判据。
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import * as path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { installBusinessEnv } from "../support/business-runtime-fixture.js";
 
 import {
 	type FakeIssue,
@@ -77,19 +75,6 @@ const CONFIG = {
 /** T6 的精确候选集：别名表取值（配置次序）→ closedStates → reopenState。 */
 const CANDIDATES = ["In Progress", "In Review", "Closed", "Discarded", "Open"];
 
-const tempDirs: string[] = [];
-afterAll(() => {
-	for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
-});
-
-function writeConfigFile(cfg: unknown): string {
-	const dir = mkdtempSync(path.join(tmpdir(), "pi-onedev-state-target-"));
-	tempDirs.push(dir);
-	const file = path.join(dir, "config.json");
-	writeFileSync(file, JSON.stringify(cfg), { mode: 0o600 });
-	return file;
-}
-
 interface Env {
 	issue: ToolDef;
 	act: ToolDef;
@@ -102,27 +87,12 @@ async function withWorld(
 	cfg: unknown = CONFIG
 ): Promise<void> {
 	const srv = await startFakeIssueServer({ ...opts });
-	const file = writeConfigFile(cfg);
-	const saved = {
-		server: process.env.PI_ONEDEV_SERVER,
-		token: process.env.PI_ONEDEV_TOKEN,
-		cfg: process.env.PI_ONEDEV_CONFIG_FILE,
-	};
-	process.env.PI_ONEDEV_SERVER = srv.base;
-	process.env.PI_ONEDEV_TOKEN = "fixture-token-0123456789";
-	process.env.PI_ONEDEV_CONFIG_FILE = file;
+	// 业务配置（别名/多终态）+ 这台假上游 = 同一份 0600 配置（夹具负责 defaultAccount/accounts）。
+	installBusinessEnv({ server: srv.base, config: cfg as Record<string, unknown> });
 	try {
 		await fn({ issue: loadTool("onedev_issue"), act: loadTool("onedev_act"), srv });
 	} finally {
 		await srv.stop();
-		for (const [key, value] of [
-			["PI_ONEDEV_SERVER", saved.server],
-			["PI_ONEDEV_TOKEN", saved.token],
-			["PI_ONEDEV_CONFIG_FILE", saved.cfg],
-		] as const) {
-			if (value === undefined) Reflect.deleteProperty(process.env, key);
-			else process.env[key] = value;
-		}
 	}
 }
 

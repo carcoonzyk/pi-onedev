@@ -8,6 +8,7 @@
  */
 import http from "node:http";
 import { describe, expect, it } from "vitest";
+import { startBusinessClient, stopServer } from "./support/business-runtime-fixture.js";
 
 const { DirectOneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
 const issuesOps = await import(new URL("../dist/issues.js", import.meta.url).pathname);
@@ -187,11 +188,11 @@ async function withMockServer(
 	const env = createMockServer();
 	await new Promise<void>((resolve) => env.server.listen(0, resolve));
 	const port = (env.server.address() as { port: number }).port;
-	const cli = new DirectOneDevClient({ server: `http://127.0.0.1:${port}`, token: "test-token" });
+	const cli = await startBusinessClient({ server: `http://127.0.0.1:${port}` });
 	try {
 		await fn(cli, env);
 	} finally {
-		await new Promise<void>((resolve) => env.server.close(() => resolve()));
+		await stopServer(env.server);
 	}
 }
 

@@ -17,7 +17,12 @@
  */
 import http from "node:http";
 
-import { DirectOneDevClient } from "../../dist/client.js";
+import type { OneDevClientContract } from "../../src/runtime/contract.js";
+import {
+	closeBusinessClient,
+	startBusinessClient,
+	stopServer,
+} from "./business-runtime-fixture.js";
 import {
 	type EvalIssue,
 	type EvalLink,
@@ -41,7 +46,10 @@ interface FakeRequest {
 }
 
 export interface FakeIssuesServer {
-	cli: DirectOneDevClient;
+	/** 真实 UDS 客户端（业务夹具；daemon 由 business-runtime-fixture 复用）。 */
+	cli: OneDevClientContract;
+	/** 假上游 base（工具层用例按它写 0600 配置）。 */
+	base: string;
 	/** Every real HTTP round-trip, in order. */
 	requests: FakeRequest[];
 	/** `GET /issues` queries only, in order (readability for query-shape assertions). */
@@ -159,13 +167,11 @@ export async function startFakeIssues(opts: FakeIssuesOptions): Promise<FakeIssu
 		});
 	});
 
-	const cli = new DirectOneDevClient({
-		name: "fixture",
-		server: `http://127.0.0.1:${port}`,
-		token: "fixture-token-0123456789",
-	});
+	const base = `http://127.0.0.1:${port}`;
+	const cli = await startBusinessClient({ server: base });
 
 	return {
+		base,
 		cli,
 		requests: state.requests,
 		queries: state.queries,
@@ -186,6 +192,9 @@ export async function startFakeIssues(opts: FakeIssuesOptions): Promise<FakeIssu
 			state.requests.length = 0;
 			state.queries.length = 0;
 		},
-		close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+		close: async () => {
+			closeBusinessClient(cli);
+			await stopServer(server);
+		},
 	};
 }

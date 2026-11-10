@@ -1,0 +1,226 @@
+/**
+ * 守卫：业务回归住在**真 UDS**上，而不是"全局钉 Direct + 另写一套远程矩阵"
+ * （pi-onedev#175 轮 3；决议 #165 §4、规划 §W5、地图裁决 comment 9263）。
+ *
+ * ---------------------------------------------------------------------------
+ * 病史（reviewer R1/R2 的 P1-2，连续两轮阻断）
+ * ---------------------------------------------------------------------------
+ * 轮 1/2 给全部既有业务用例钉了 `PI_ONEDEV_TRANSPORT="direct"`，再用一套最多 10 次调用的
+ * 「远程路径矩阵」替代 UDS 业务回归。两条已批准文本（#165 §4 / 规划 §W5）明确排除这个形态：
+ * 「现有业务测试注入真实 UDS 客户端与测试 daemon 复用，**不为远程路径复制第二套业务断言**」。
+ * 轮 3 的施工动作因此是：删掉全局 pin（默认恢复生产 UDS）→ 业务用例换真 UDS 客户端 →
+ * 矩阵退回每工具一个代表调用。
+ *
+ * 本守卫钉住"那个状态没有悄悄退回去"：
+ *  1. **没有全局传输 pin**：`test/setup.ts` 不得赋值 / stub `PI_ONEDEV_TRANSPORT`
+ *     （它只负责 per-test 环境复位与 runtime 收尾）。
+ *  2. **显式 Direct 只许在点名文件里**：census 是 AST 结构判据（不是文本 grep）——
+ *     同文件第二处构造点会被计数看见，注释/字符串里写的名字不会被计入。
+ *  3. **直连旁路只允许"显式开关 + 传输适配器/差分守卫"**：任何测试文件把
+ *     `PI_ONEDEV_TRANSPORT` 设成 `"direct"` 都必须在白名单里，且白名单逐条写理由。
+ *  4. **业务链路真的走 UDS**：夹具起真 daemon + 假上游，业务函数（ready 查询）返回后
+ *     断言 socket 存在、上游真的收到请求、客户端不是 DirectOneDevClient。
+ *  5. **矩阵是薄探针**：`test/tool-transport-matrix.test.ts` 的 `CALLS` 每个工具最多 1 条
+ *     （旧形态的 10 条矩阵是把"业务断言"复制到远程路径，正是决议排除的形态）。
+ *
+ * 🔴 变异自证（可编译破坏 → 精确红 → 原子还原，日志见证据目录）：
+ *   - 把 `test/setup.ts` 加回 `process.env.PI_ONEDEV_TRANSPORT = "direct"` ⇒ 用例 1 红；
+ *   - 在 `test/claim.test.ts` 里加回一处 `new DirectOneDevClient(` ⇒ 用例 2 红并点名文件；
+ *   - 把矩阵 `CALLS` 扩到每工具 2 条 ⇒ 用例 5 红。
+ */
+import * as path from "node:path";
+import { describe, expect, it } from "vitest";
+
+import { readyIssues } from "../../src/ready.js";
+import type { OneDevClientContract } from "../../src/runtime/contract.js";
+import { businessSocketPath, withUdsClient } from "../support/business-runtime-fixture.js";
+import { startFakeIssues } from "../support/fake-issues-server.js";
+import {
+	arrayLiteralElements,
+	envKeySites,
+	newExpressionCounts,
+	repoRel,
+	tsFilesUnder,
+} from "../support/source-census.js";
+
+const { DirectOneDevClient } = (await import("../../dist/client.js")) as {
+	DirectOneDevClient: new (...args: never[]) => object;
+};
+
+const ROOT = path.resolve(import.meta.dirname, "../..");
+const TEST_DIR = path.join(ROOT, "test");
+const SETUP = path.join(TEST_DIR, "setup.ts");
+
+/**
+ * 允许**显式**构造 DirectOneDevClient 的文件（传输适配器 / 差分 / 病因探针）。
+ *
+ * 判据不是"这个文件看起来像什么"，而是"它的断言对象是不是传输实现本身"：
+ * 业务语义、工具注册面、Codemode 一律**不得**出现在这里（reviewer R1/R2 的阻断点）。
+ */
+const EXPLICIT_DIRECT_FILES: Record<string, string> = {
+	"test/body-encoding.test.ts": "fetch 桩上的 wire 编码（正文逐字上线）",
+	"test/wire-hygiene.test.ts": "fetch 桩上的 WIRE_HYGIENE 拦截面",
+	"test/runtime-contract.test.ts": "Direct 实现满足统一契约 / 计量形状",
+	"test/runtime-failure.test.ts": "Direct 传输的病因分类（真关端口/真 401）",
+	"test/runtime-metrics.test.ts": "Direct 计量：凭证/请求/建连三本账",
+	"test/ready-query.test.ts": "fetch 桩上的 query 编码（零真实上游）",
+	"test/session-generation.test.ts": "daemon 测试里的 Direct 对照探针（代际账目比对）",
+	"test/session-me-redaction.test.ts": "Direct.mask() 的脱敏语义",
+	"test/uds-isomorphism.test.ts": "Direct ↔ UDS 同构差分（必须同时持有两个实现）",
+	"test/guards/cancellation-fetch.guard.test.ts": "Direct fetch 层的取消底线",
+	"test/guards/config-cause.guard.test.ts": "Direct 构造期的 CONFIG_INVALID 病因",
+	"test/guards/foolproof-cause.guard.test.ts": "withFoolproof 的病因传播（真网络条件）",
+	"test/guards/paging-signal.guard.test.ts": "分页取消在 Direct/UDS 两条传输上的落脚点",
+	"test/guards/pagination-live.guard.test.ts":
+		"活体分页互证（PI_ONEDEV_LIVE=1 才跑；对本机真实 OneDev 用产物客户端）",
+};
+
+/** 允许把 `PI_ONEDEV_TRANSPORT` 显式设成 `direct` 的文件（差分/默认值守卫）。 */
+const EXPLICIT_DIRECT_SWITCH_FILES: Record<string, string> = {
+	"test/tool-transport-matrix.test.ts": "Direct/UDS 薄差分探针（显式切换，非业务回归）",
+	"test/guards/transport-defaults.guard.test.ts": "默认值与显式回退开关的守卫本体",
+};
+
+const testFiles = (): Array<{ rel: string; text: string }> =>
+	tsFilesUnder(TEST_DIR).map((file) => ({ rel: repoRel(ROOT, file.rel), text: file.text }));
+
+describe("guard: 业务回归跑在真 UDS 上（pi-onedev#175 轮 3）", () => {
+	it("test/setup.ts 不再有全局传输 pin（默认恢复生产 UDS）", () => {
+		const setup = testFiles().filter((f) => f.rel === "test/setup.ts");
+		expect(setup, "找不到 test/setup.ts").toHaveLength(1);
+		const pins = envKeySites(setup, "PI_ONEDEV_TRANSPORT");
+		expect(
+			pins.map((p) => `${p.rel}:${String(p.line)} = ${p.value}`),
+			"test/setup.ts 又给全局钉了传输（业务用例会绕开生产默认 UDS）"
+		).toEqual([]);
+		// 正控：同一判据在同一份文件上确实能看见赋值（否则"空集"可能只是判据坏了）。
+		expect(
+			envKeySites(
+				[{ rel: SETUP, text: 'process.env.PI_ONEDEV_TRANSPORT = "direct";' }],
+				"PI_ONEDEV_TRANSPORT"
+			)
+		).toHaveLength(1);
+	});
+
+	it("显式 Direct 构造只出现在点名文件里（按出现次数，不是按文件）", () => {
+		const counts = newExpressionCounts(testFiles(), "DirectOneDevClient");
+		const unexpected = Object.entries(counts).filter(([rel]) => !(rel in EXPLICIT_DIRECT_FILES));
+		expect(
+			unexpected,
+			"这些文件在业务/注册面上直接构造了 Direct 客户端（应改用 business-runtime-fixture 的真 UDS）"
+		).toEqual([]);
+		// 白名单双向对账：点名了却不再构造 ⇒ 过期（有人偷偷放宽了判据）；没点名却构造 ⇒ 上面已红。
+		expect(Object.keys(counts).sort(), "显式 Direct 构造点清单与白名单必须逐条相等").toEqual(
+			Object.keys(EXPLICIT_DIRECT_FILES).sort()
+		);
+		// 假上游夹具本身必须走真实 UDS 客户端（业务用例的 cli 就是它给的）。
+		for (const rel of [
+			"test/support/fake-issue-server.ts",
+			"test/support/fake-issues-server.ts",
+			"test/support/fake-act-server.ts",
+			"test/support/fake-links-server.ts",
+		]) {
+			const file = testFiles().find((f) => f.rel === rel);
+			expect(file, `缺少 ${rel}`).toBeDefined();
+			expect(file?.text).toContain("startBusinessClient({ server:");
+		}
+
+		// 正控：同一文件两处构造 ⇒ 计数 2（R2 的 M-2 正是被"按文件去重"吃掉的）。
+		const twice = newExpressionCounts(
+			[
+				{
+					rel: "probe.ts",
+					text: "const a = new DirectOneDevClient(x);\nconst b = new DirectOneDevClient(y);\n",
+				},
+			],
+			"DirectOneDevClient"
+		);
+		expect(twice["probe.ts"]).toBe(2);
+		// 负控：注释/字符串里的同名文本不是构造点。
+		const noise = newExpressionCounts(
+			[
+				{
+					rel: "probe.ts",
+					text: '// new DirectOneDevClient(x) 只是注释\nconst s = "new DirectOneDevClient(y)";\n',
+				},
+			],
+			"DirectOneDevClient"
+		);
+		expect(noise).toEqual({});
+	});
+
+	it("显式 direct 开关只在差分/守卫文件里（且取值真的是 direct）", () => {
+		const sites = testFiles()
+			.filter((f) => f.rel !== "test/setup.ts")
+			.flatMap((f) =>
+				envKeySites([f], "PI_ONEDEV_TRANSPORT").map((hit) => ({ ...hit, rel: f.rel }))
+			);
+		const direct = sites.filter((s) => s.value.includes("direct"));
+		const unexpected = direct.filter((s) => !(s.rel in EXPLICIT_DIRECT_SWITCH_FILES));
+		expect(
+			unexpected.map((s) => `${s.rel}:${String(s.line)}`),
+			"这些文件在业务/注册面上显式切到了 Direct"
+		).toEqual([]);
+		// 业务夹具只能是"空字符串 = 生产默认"，它不得成为第二个 direct 开关。
+		const fixture = sites.filter((s) => s.rel === "test/support/business-runtime-fixture.ts");
+		expect(fixture.map((s) => s.value)).toEqual(['""']);
+
+		// 白名单本身不得过期（点名了却不再需要 ⇒ 说明有人偷偷放宽了判据）。
+		for (const rel of Object.keys(EXPLICIT_DIRECT_SWITCH_FILES)) {
+			expect(
+				direct.some((s) => s.rel === rel),
+				`${rel} 已无 direct 开关，白名单过期`
+			).toBe(true);
+		}
+	});
+
+	it(
+		"业务函数经 makeClient 默认 UDS 真的打到假上游（socket + 请求 + 非 Direct 实例）",
+		{ timeout: 60_000 },
+		async () => {
+			const srv = await startFakeIssues({
+				issues: [
+					{ id: 1, number: 1, title: "leaf", state: "Open", projectPath: "demo/proj" },
+					{ id: 2, number: 2, title: "other", state: "Closed", projectPath: "demo/proj" },
+				],
+			});
+			try {
+				const seen: { client?: OneDevClientContract; checked?: number } = {};
+				await withUdsClient({ server: srv.base }, async (cli) => {
+					seen.client = cli;
+					const ready = await readyIssues(cli, { project: "demo/proj" });
+					seen.checked = ready.checked;
+				});
+				expect(seen.client).toBeDefined();
+				expect(seen.client).not.toBeInstanceOf(DirectOneDevClient);
+				expect(seen.checked).toBeGreaterThan(0);
+				expect(srv.requests.length, "业务调用没有打到假上游").toBeGreaterThan(0);
+				expect(businessSocketPath()).toContain("daemon.sock");
+			} finally {
+				await srv.close();
+			}
+		}
+	);
+
+	it("传输矩阵退化为薄探针：每个工具最多 1 条代表调用", () => {
+		const matrix = testFiles().filter((f) => f.rel === "test/tool-transport-matrix.test.ts");
+		expect(matrix).toHaveLength(1);
+		const calls = arrayLiteralElements(matrix, "CALLS");
+		expect(calls, "找不到 CALLS 清单").toHaveLength(1);
+		const elements = calls[0]?.elements ?? [];
+		const tools = elements.map((e) => /^\[\s*"([^"]+)"/.exec(e)?.[1] ?? "<unparsed>");
+		expect(tools.filter((t) => t === "<unparsed>")).toEqual([]);
+		const perTool = new Map<string, number>();
+		for (const tool of tools) perTool.set(tool, (perTool.get(tool) ?? 0) + 1);
+		expect(
+			[...perTool.entries()].filter(([, n]) => n > 1),
+			"矩阵又变成第二套业务断言（同一工具有多条调用）"
+		).toEqual([]);
+		expect([...perTool.keys()].sort()).toEqual([
+			"onedev_act",
+			"onedev_comment",
+			"onedev_issue",
+			"onedev_ready",
+		]);
+	});
+});

@@ -25,6 +25,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
+import { installBusinessEnv } from "../support/business-runtime-fixture.js";
 import { startFakeIssueServer } from "../support/fake-issue-server.js";
 import {
 	type ToolSurfaceSnapshot,
@@ -89,10 +90,7 @@ const MAP_HEADINGS = [
 describe("guard: onedev_issue action=template 内置模板（pi-onedev#81）", () => {
 	it("轴1 · 不带 templateKind ⇒ 返回模板目录（自省），且零 HTTP / 零凭据", async () => {
 		const mock = await startFakeIssueServer({ issues: [] });
-		const savedServer = process.env.PI_ONEDEV_SERVER;
-		const savedToken = process.env.PI_ONEDEV_TOKEN;
-		process.env.PI_ONEDEV_SERVER = mock.base;
-		process.env.PI_ONEDEV_TOKEN = "fixture-token-0123456789";
+		installBusinessEnv({ server: mock.base });
 		try {
 			const payload = parseText(await loadIssueTool().execute("t1", { action: "template" }));
 			const templates = payload.templates as { kind: string; body: string }[];
@@ -103,10 +101,6 @@ describe("guard: onedev_issue action=template 内置模板（pi-onedev#81）", (
 			expect(mock.requests).toHaveLength(0);
 		} finally {
 			await mock.stop();
-			if (savedServer === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_SERVER");
-			else process.env.PI_ONEDEV_SERVER = savedServer;
-			if (savedToken === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_TOKEN");
-			else process.env.PI_ONEDEV_TOKEN = savedToken;
 		}
 	});
 
@@ -216,10 +210,7 @@ describe("guard: create 的模板自动回填（pi-onedev#81 验收轴「缺省�
 			issues: [],
 			projectIds: { "demo/proj": 7 },
 		});
-		const savedServer = process.env.PI_ONEDEV_SERVER;
-		const savedToken = process.env.PI_ONEDEV_TOKEN;
-		process.env.PI_ONEDEV_SERVER = mock.base;
-		process.env.PI_ONEDEV_TOKEN = "fixture-token-0123456789";
+		installBusinessEnv({ server: mock.base });
 		try {
 			const rendered = parseText(
 				await loadIssueTool().execute("t9", {
@@ -244,19 +235,12 @@ describe("guard: create 的模板自动回填（pi-onedev#81 验收轴「缺省�
 			expect(headings(String(mock.creates[0].description))).toEqual(MAP_HEADINGS);
 		} finally {
 			await mock.stop();
-			if (savedServer === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_SERVER");
-			else process.env.PI_ONEDEV_SERVER = savedServer;
-			if (savedToken === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_TOKEN");
-			else process.env.PI_ONEDEV_TOKEN = savedToken;
 		}
 	});
 
 	it("轴6 · description 与 templateKind 同传 / templateVars 无 kind ⇒ VALIDATION 且零工单零请求", async () => {
 		const mock = await startFakeIssueServer({ issues: [], projectIds: { "demo/proj": 7 } });
-		const savedServer = process.env.PI_ONEDEV_SERVER;
-		const savedToken = process.env.PI_ONEDEV_TOKEN;
-		process.env.PI_ONEDEV_SERVER = mock.base;
-		process.env.PI_ONEDEV_TOKEN = "fixture-token-0123456789";
+		installBusinessEnv({ server: mock.base });
 		try {
 			const both = parseText(
 				await loadIssueTool().execute("t11", {
@@ -289,10 +273,6 @@ describe("guard: create 的模板自动回填（pi-onedev#81 验收轴「缺省�
 			expect(mock.requests).toHaveLength(0);
 		} finally {
 			await mock.stop();
-			if (savedServer === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_SERVER");
-			else process.env.PI_ONEDEV_SERVER = savedServer;
-			if (savedToken === undefined) Reflect.deleteProperty(process.env, "PI_ONEDEV_TOKEN");
-			else process.env.PI_ONEDEV_TOKEN = savedToken;
 		}
 	});
 });
