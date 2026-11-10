@@ -10,6 +10,20 @@
  *   否则"跨页互证"这件事根本无从观测（本文件第 ① 条断言负责点名这一前提）。
  *
  * ---------------------------------------------------------------------------
+ * 默认**不**进入 `npm test`（pi-onedev#178，选项 A）
+ * ---------------------------------------------------------------------------
+ * 门禁必须确定：同一棵树连跑两次的结论必须一致。本文件对**本机真实 OneDev** 发请求，
+ * 而服务端的**排序本身不稳定**：实测 `offset=0` 的单页窗口与分批路径第 1 页返回**同集合
+ * 不同序**（`528,517,523,526…` vs `528,517,526,523…`），于是基线同棵树出现过 1/3 次红，
+ * 而且红在“分页缺陷”的判词上——把环境抖动伪装成分页缺陷，正是门禁最不能有的形态。
+ * 下面「CI / 离线口径」一节本来就写明本文件「只能在活体环境手动/本地跑」，只是当时没有
+ * 可执行的开关把它隔开。
+ *
+ * 故加**显式开关**（只回答“跑不跑”，不回答“怎么判”）：
+ *   PI_ONEDEV_LIVE=1 npx vitest run test/guards/pagination-live.guard.test.ts
+ * 断言、阈值、互证逻辑**一条未改**；未设开关时连开头的连通性 probe 也不做（默认零网络）。
+ *
+ * ---------------------------------------------------------------------------
  * CI / 离线口径（pi-onedev#44 第二项）
  * ---------------------------------------------------------------------------
  * 本仓**有** CI（`.github/workflows/ci.yml` 跑 `npm run gate`），但 CI 里没有 OneDev 凭据
@@ -50,20 +64,27 @@ const PAGE = 100;
 /** 本守卫固定抓 **2 整页**（代码常量）。改成非整页 ⇒ 分批请求里出现 `count ≠ PAGE` ⇒ 红。 */
 const LIMIT = PAGE * 2;
 
+/** 显式开关（pi-onedev#178）：只有 `PI_ONEDEV_LIVE=1` 才连真服务端并执行断言。 */
+const LIVE = process.env.PI_ONEDEV_LIVE === "1";
+
 let liveCli: InstanceType<typeof DirectOneDevClient> | null = null;
 
-try {
-	let acc = resolveAccount(undefined);
-	if (acc.vaultKey && !acc.token) {
-		const vaultToken = await resolveCredential(acc);
-		acc = { ...acc, token: vaultToken };
+// 未开开关时连 probe 也不做：本文件默认**零网络**（否则仅 import 就会拖慢门禁，并且仍会
+// 因为“可达但服务端抖”而给门禁引入不确定性）。
+if (LIVE) {
+	try {
+		let acc = resolveAccount(undefined);
+		if (acc.vaultKey && !acc.token) {
+			const vaultToken = await resolveCredential(acc);
+			acc = { ...acc, token: vaultToken };
+		}
+		const cli = new DirectOneDevClient(acc);
+		// Quick connectivity probe
+		await cli.get("/users/me");
+		liveCli = cli;
+	} catch {
+		liveCli = null;
 	}
-	const cli = new DirectOneDevClient(acc);
-	// Quick connectivity probe
-	await cli.get("/users/me");
-	liveCli = cli;
-} catch {
-	liveCli = null;
 }
 
 interface IssueItem {
@@ -73,7 +94,7 @@ interface IssueItem {
 	state: string;
 }
 
-describe.runIf(Boolean(liveCli))("Live E2E: Real OneDev Pagination (#41)", () => {
+describe.runIf(LIVE && Boolean(liveCli))("Live E2E: Real OneDev Pagination (#41)", () => {
 	it("分批路径每页满 PAGE、跨页无重复，且与 offset 单页窗口逐页逐项一致", async () => {
 		if (!liveCli) return;
 		const targetCli = liveCli;
