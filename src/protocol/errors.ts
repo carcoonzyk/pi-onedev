@@ -46,6 +46,8 @@ const PHASE_OF: Record<FailureCauseCode, FailurePhase> = {
 	DAEMON_INCOMPATIBLE: "config",
 	PROTOCOL_VIOLATION: "decode",
 	RUNTIME_BUSY: "request",
+	// 本地安全前置（权限/owner/路径类型）：行动是"修本地环境"，不是"重试网络"。
+	DAEMON_SOCKET_INSECURE: "config",
 	UNKNOWN: "connect",
 };
 
@@ -144,9 +146,11 @@ export function normalizeWireCode(code: unknown): FailureCauseCode {
 
 export function errorFromWire(body: StructuredError): OneDevError {
 	const code: FailureCauseCode = normalizeWireCode(body.code);
+	// 🔴 不写死 attempts：零尝试病因（CONFIG_INVALID / CREDENTIAL_* / DAEMON_INCOMPATIBLE）在
+	// `protocolError` 里由 ZERO_ATTEMPT 判据给出 0。写死 1 会让"vault locked 一次网络都没发"
+	// 在客户端侧被记成"尝试过一次"——那正是 doctor 要区分的两件事（pi-onedev#173）。
 	return protocolError(code, typeof body.message === "string" ? body.message : "daemon error", {
 		...(body.status === undefined ? {} : { status: body.status }),
 		...(body.hint === undefined ? {} : { hint: body.hint }),
-		attempts: 1,
 	});
 }

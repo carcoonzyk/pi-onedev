@@ -1,0 +1,105 @@
+import { randomUUID } from "node:crypto";
+/**
+ * daemon 进程入口（pi-onedev#173）。**只做编排**，生命周期在 runtime.ts、会话在 sessions/。
+ *
+ * 启动顺序（决议 #166 §1 的硬顺序）：
+ *   1. 解析路径 + 建/校验运行时目录（0700、owner、拒 symlink）；
+ *   2. **先拿所有权锁**——拿不到就退出（exit 17），绝不接触 socket；
+ *   3. 拿锁之后才允许回收陈旧 socket / bind / chmod 0600；
+ *   4. 等运行时结束（闲置退出或 SIGTERM/SIGINT 统一清理）。
+ *
+ * 退出码：0 正常 / 17 未获所有权锁 / 18 本地安全前置失败 / 19 其它失败。
+ */
+import { readFileSync } from "node:fs";
+import { PROTOCOL_MAJOR } from "../protocol/limits.js";
+import { OneDevError } from "../runtime/error.js";
+import { acquireOwnershipLock } from "./lock.js";
+import { createDiagnosticLogger } from "./log.js";
+import { ensureRuntimeDir, resolveDaemonPaths } from "./paths.js";
+import { type ShutdownReport, startDaemon } from "./runtime.js";
+
+export const EXIT_LOST_OWNERSHIP = 17;
+export const EXIT_INSECURE = 18;
+export const EXIT_FAILED = 19;
+
+function packageVersion(): string {
+	try {
+		const pkg = JSON.parse(
+			readFileSync(new URL("../../package.json", import.meta.url), "utf8")
+		) as {
+			version?: unknown;
+		};
+		return typeof pkg.version === "string" ? pkg.version : "0.0.0";
+	} catch {
+		return "0.0.0";
+	}
+}
+
+function socketArg(argv: string[]): string | undefined {
+	const idx = argv.indexOf("--socket");
+	if (idx >= 0) return argv[idx + 1];
+	return undefined;
+}
+
+function idleMsFrom(env: NodeJS.ProcessEnv): number {
+	const raw = env.PI_ONEDEV_IDLE_MS;
+	const parsed = raw === undefined ? Number.NaN : Number(raw);
+	// 15 分钟是决议值；非法/缺省一律回落到它（不因为配置写错就永不退出）。
+	return Number.isFinite(parsed) && parsed >= 0 ? parsed : 15 * 60 * 1000;
+}
+
+async function main(): Promise<number> {
+	const env = process.env;
+	const instanceId = randomUUID();
+	const paths = resolveDaemonPaths({ env, socketPath: socketArg(process.argv.slice(2)) });
+	const log = createDiagnosticLogger({ filePath: env.PI_ONEDEV_DAEMON_LOG });
+	log("daemon-boot", { instanceId, pid: process.pid, socketPath: paths.socketPath });
+	try {
+		ensureRuntimeDir(paths.runtimeDir);
+		const lock = await acquireOwnershipLock({ lockPath: paths.lockPath, instanceId });
+		if (lock === null) {
+			log("daemon-lost-ownership", { instanceId, pid: process.pid });
+			return EXIT_LOST_OWNERSHIP;
+		}
+		// 只用于不兼容性测试：把本 daemon 说成另一个协议 major（生产恒为 PROTOCOL_MAJOR）。
+		const override = Number(env.PI_ONEDEV_PROTOCOL_MAJOR);
+		const daemon = await startDaemon({
+			paths,
+			instanceId,
+			serverVersion: packageVersion(),
+			idleMs: idleMsFrom(env),
+			env,
+			log,
+			protocolMajor: Number.isInteger(override) ? override : PROTOCOL_MAJOR,
+		});
+		const signals: NodeJS.Signals[] = ["SIGTERM", "SIGINT"];
+		const onSignal = (signal: NodeJS.Signals): void => {
+			log("daemon-signal", { instanceId, signal });
+			void daemon.shutdown(`signal:${signal}`);
+		};
+		for (const signal of signals) process.once(signal, () => onSignal(signal));
+		const report: ShutdownReport = await daemon.stopped;
+		lock.release();
+		log("daemon-exit", { instanceId, reason: report.reason, drained: report.drained });
+		return 0;
+	} catch (err) {
+		const insecure = err instanceof OneDevError && err.cause?.code === "DAEMON_SOCKET_INSECURE";
+		const code = insecure ? EXIT_INSECURE : EXIT_FAILED;
+		log("daemon-fatal", {
+			instanceId,
+			exitCode: code,
+			cause: err instanceof OneDevError ? (err.cause?.code ?? null) : null,
+			message: err instanceof Error ? err.message : String(err),
+		});
+		return code;
+	}
+}
+
+main().then(
+	(code) => {
+		process.exitCode = code;
+	},
+	() => {
+		process.exitCode = EXIT_FAILED;
+	}
+);

@@ -59,6 +59,9 @@ export type FailureCauseCode =
 	| "DAEMON_INCOMPATIBLE"
 	| "PROTOCOL_VIOLATION"
 	| "RUNTIME_BUSY"
+	// pi-onedev#173（W3）：运行时目录/socket/锁文件的权限、owner 或路径类型不合法。
+	// 行动路线与其它码完全不同（改权限/换目录），且必须**零传输尝试**、绝不 unlink 别人。
+	| "DAEMON_SOCKET_INSECURE"
 	| "UNKNOWN";
 
 /**
@@ -210,6 +213,17 @@ export function httpStatusCause(
  */
 export function configInvalidCause(message: string): FailureCause {
 	return { code: "CONFIG_INVALID", phase: "config", message, attempts: 0 };
+}
+
+/**
+ * 运行时目录 / socket / 锁文件的本地安全前置失败（pi-onedev#173；决议 #166 §2）。
+ *
+ * 零网络、零传输尝试 ⇒ `attempts: 0`；phase 归 "config"（行动都是"修本地环境/权限"，
+ * 不是"重试网络"）。生产者只有 daemon/paths.ts、daemon/socket-file.ts、daemon/lock.ts：
+ * EACCES、symlink、路径类型异常、owner 不是自己，全部走这一个病因。
+ */
+export function socketInsecureCause(message: string): FailureCause {
+	return { code: "DAEMON_SOCKET_INSECURE", phase: "config", message, attempts: 0 };
 }
 
 /**

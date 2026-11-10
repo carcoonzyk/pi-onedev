@@ -18,6 +18,7 @@ import type * as net from "node:net";
 import { decodeBase64Binary, encodeBase64Binary } from "../protocol/binary.js";
 import { cancelledError, protocolError } from "../protocol/errors.js";
 import { type ProtocolLimits, defaultLimits } from "../protocol/limits.js";
+import { readMeEnvelope } from "../protocol/me-result.js";
 import type { AccountDescriptor, RequestResult, SessionDescription } from "../protocol/messages.js";
 import type {
 	ClientMetricsSnapshot,
@@ -177,11 +178,22 @@ export class UdsOneDevClient implements OneDevClientContract {
 		const started = performance.now();
 		try {
 			const conn = await this.connection(signal);
-			return (await conn.call(
+			const result = await conn.call(
 				"me",
 				{ account: this.options.account },
 				signal === undefined ? {} : { signal }
-			)) as User;
+			);
+			// 🔴 缓存 owner 是 daemon ⇒ 只有它能说"这次是命中还是打上游"。带上信封时把**本次**事实
+			// 记进客户端三本账，于是 Direct / UDS 的 `metricsSnapshot().me` 逐字段一致（#173 验收项）；
+			// 不带信封（W2 测试替身）则保持"客户端不记账"的旧行为。
+			const envelope = readMeEnvelope(result);
+			if (envelope === null) return result as User;
+			if (envelope.me.cached) this.metrics.recordMeCacheHit();
+			else {
+				this.metrics.recordMeAttempt();
+				if (envelope.me.ok > 0) this.metrics.recordMeOk();
+			}
+			return envelope.user as User;
 		} finally {
 			this.metrics.recordRequest("GET", performance.now() - started);
 		}

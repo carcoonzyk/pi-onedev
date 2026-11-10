@@ -2,6 +2,7 @@
 	"$schema": "https://unpkg.com/knip@6/schema.json",
 	"entry": [
 		"dist/index.js",
+		"src/daemon/main.ts",
 		"test/**/*.test.ts",
 		"scripts/smoke.mjs",
 		"scripts/verify-pagination-e2e.mjs"

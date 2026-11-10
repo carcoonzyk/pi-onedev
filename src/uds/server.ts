@@ -70,6 +70,13 @@ export interface ProtocolServerOptions {
 	protocolMajor?: number;
 	/** 错误消息脱敏（daemon 必须注入真实 mask；缺省不脱敏，仅测试用）。 */
 	redact?: (text: string) => string;
+	/**
+	 * 关闭时是否由**骨架**unlink socket 文件（默认 true，保持 W2 行为）。
+	 *
+	 * 🔴 W3（#173）必须传 false：daemon 退出前要校验 instanceId / inode 才允许删 socket
+	 * （防误删继任者）。骨架无条件 unlink 会把那个校验变成摆设——这正是本票要禁止的形态。
+	 */
+	removeSocketOnClose?: boolean;
 }
 
 export interface ProtocolServer {
@@ -80,6 +87,8 @@ export interface ProtocolServer {
 	activeRequestCount(): number;
 	/** 断开全部客户端连接（W3 的"退出先停止新连接"）；服务端继续监听。 */
 	dropConnections(reason?: string): void;
+	/** 停止接受新连接（立即生效，不等待既有连接结束）；已在监听状态则无操作。 */
+	stopAccepting(): void;
 	close(): Promise<void>;
 }
 
@@ -136,6 +145,7 @@ export async function createProtocolServer(
 	const startedAt = Date.now();
 	const connections = new Set<ConnectionState>();
 	let active = 0;
+	let accepting = true;
 
 	const facts = (): ServerFacts => ({
 		instanceId: options.instanceId,
@@ -274,6 +284,13 @@ export async function createProtocolServer(
 		server.listen(options.socketPath);
 	});
 
+	function stopAccepting(): void {
+		if (!accepting) return;
+		accepting = false;
+		// 不等待回调：close() 的回调要等**所有**连接结束，而排空是调用方（W3）的显式步骤。
+		server.close(() => {});
+	}
+
 	return {
 		socketPath: options.socketPath,
 		instanceId: options.instanceId,
@@ -281,9 +298,14 @@ export async function createProtocolServer(
 		connectionCount: () => connections.size,
 		activeRequestCount: () => active,
 		dropConnections,
+		stopAccepting,
 		async close() {
 			dropConnections("daemon shutting down");
-			await new Promise<void>((resolve) => server.close(() => resolve()));
+			if (accepting) {
+				accepting = false;
+				await new Promise<void>((resolve) => server.close(() => resolve()));
+			}
+			if (options.removeSocketOnClose === false) return;
 			try {
 				unlinkSync(options.socketPath);
 			} catch {

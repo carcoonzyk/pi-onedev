@@ -47,6 +47,22 @@ export function describeAccount(
 	};
 }
 
+/**
+ * **选择范围**键（pi-onedev#173）：配置来源 + selection，跨代际稳定。
+ *
+ * 为什么不直接用 `accountSessionKey` 当注册表键：那个键把身份字段也算进去，于是"改 token /
+ * 改 server"会变成**另一个键**——世代替换看起来像"新账号出现、旧账号从未清理"，而决议 #167
+ * 要的是"同一个 scope 的代际递增"。两层键各管一件事：scope 稳定、fingerprint 换代。
+ */
+export function accountScopeKey(descriptor: AccountDescriptor): string {
+	const canonical = JSON.stringify([
+		descriptor.configPath,
+		descriptor.selection.kind,
+		descriptor.selection.accountName,
+	]);
+	return `scope_${createHash("sha256").update(canonical).digest("hex").slice(0, 16)}`;
+}
+
 export function accountSessionKey(descriptor: AccountDescriptor): string {
 	const canonical = JSON.stringify([
 		descriptor.configPath,
