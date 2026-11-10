@@ -1,12 +1,10 @@
 /**
  * 一条已握手的 UDS 连接（pi-onedev#172）：帧读写、id 关联、取消帧、断连清理。
  *
- * 职责边界（"薄"就薄在这里）：
- *  - **只做传输**：不解释业务、不缓存结果、不重试、不重放；
- *  - **id 关联**：响应顺序任意，凭 id 匹配；未知 id 的响应丢弃并计一次协议违规；合法取消
- *    留下的晚到响应走 voided 集合，被保留窗口挤掉的走 evicted 集合，两者都是一次性的；
- *  - **断连**：所有 pending 以 DAEMON_DISCONNECTED 结束，绝不自动重放（写请求尤其）；
- *  - **取消**：AbortSignal -> cancel{requestId} 帧 + 本地立即 CANCELLED。
+ * 职责边界（"薄"就薄在这里）：**只做传输**（不解释业务、不缓存结果、不重试、不重放）；
+ * **id 关联**（响应顺序任意，未知 id 计一次协议违规；合法取消的晚到响应走 voided，被保留
+ * 窗口挤掉的走 evicted，两者都是一次性且有界）；**断连**（pending 全部以
+ * DAEMON_DISCONNECTED 结束）；**取消**（AbortSignal -> cancel{requestId} 帧 + 本地立即 CANCELLED）。
  */
 import * as net from "node:net";
 import {
@@ -66,11 +64,12 @@ export class ProtocolConnection {
 	/** 已作废的 id（取消/超时）：它们的晚到响应必须静默丢弃，不算协议违规。 */
 	private readonly voided = new Set<string>();
 	/**
-	 * 被保留窗口挤掉的 id（`voided` 溢出时的 FIFO 落点），**一次性**：命中即删。轮 3 的「序号
-	 * 水位」只回答"这个序号发过"、回答不了"这是不是第一次晚到" ⇒ 淘汰后的重复帧、已正常应答
-	 * id 的重复帧都永久落进 `lateAfterEviction`；轮 4 / P2-2 换成精确 id 身份 + 命中即删。
+	 * 被保留窗口挤掉的 id（`voided` 溢出时的 FIFO 落点），**一次性**：命中即删 —— 轮 3 的序号
+	 * 水位会永久放行重复帧（轮 4 / P2-2 换成精确 id）。
 	 */
 	private readonly evicted = new Set<string>();
+	/** 第二层窗口是否曾丢过 id（溢出）：未知 id 的违规据此标注，与"窗口太小"可区分。 */
+	private evictedOverflowed = false;
 	/** 淘汰窗口外晚到的合法帧数（不混进 `onViolation`）。 */
 	private lateAfterEviction = 0;
 	private readonly prefix = idPrefix();
@@ -235,15 +234,15 @@ export class ProtocolConnection {
 			// 取消给长命连接留下两条永不回收的短串；这里顺带让"第二个同 id 晚到帧"重新变成
 			// 可观测的协议违规（保留窗口是有语义的，不是黑名单）。
 			if (this.voided.delete(response.id)) return;
-			// 🔴 淘汰窗口（pi-onedev#172 轮 3 → 轮 4 / P2-2）：被挤出 `voided` 的 id 仍可能**合法**
-			// 晚到（取消风暴里的 ack / 晚到响应），算成违规会让 `protocolViolations` 虚高（W6 doctor
-			// 会因此读到本来就存在的违规）。判据是**精确 id + 命中即删**：同一个被淘汰 id 的第二帧
-			// 不再属于任何窗口 ⇒ 回到违规；`protocolViolations` 恒只表示"不认识"。
+			// 🔴 淘汰窗口（轮 3 → 轮 4 / P2-2）：被挤出 `voided` 的 id 仍可能**合法**晚到（取消风暴里
+			// 的 ack / 晚到响应）；判据是**精确 id + 命中即删** ⇒ 第二帧回到违规，`protocolViolations`
+			// 恒只表示"不认识"。两层窗口都丢过 id 之后，违规消息标注可能溢出（轮 4 / W-6）。
 			if (this.evicted.delete(response.id)) {
 				this.lateAfterEviction += 1;
 				return;
 			}
-			this.onViolation(`unknown response id ${JSON.stringify(response.id.slice(0, 32))}`);
+			const note = this.evictedOverflowed ? " (window overflow possible)" : "";
+			this.onViolation(`unknown response id ${JSON.stringify(response.id.slice(0, 32))}${note}`);
 			return;
 		}
 		this.pending.delete(response.id);
@@ -275,6 +274,7 @@ export class ProtocolConnection {
 			const oldest = this.evicted.values().next();
 			if (oldest.done === true) break;
 			this.evicted.delete(oldest.value);
+			this.evictedOverflowed = true;
 		}
 	}
 

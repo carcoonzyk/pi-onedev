@@ -17,7 +17,10 @@
  * 🔴 变异自证：把 `this.voided.delete(response.id)` 改回 `has`（不删）⇒ 第 1 个用例红在
  * `protocolViolations === 0`；把有界淘汰删掉 ⇒ 第 2 个用例红在 300 > 上限；
  * 把 `this.evicted.delete(...)` 改回 `has` ⇒ 第 3 个用例红在「第二个淘汰帧」的违规计数；
- * 让淘汰只登记原 id、丢掉 `-cancel` 分支 ⇒ 第 4 个用例红在 cancel ack 被记成违规。
+ * 让淘汰只登记原 id、丢掉 `-cancel` 分支 ⇒ 第 4 个用例红在 cancel ack 被记成违规；
+ * 删掉 `markEvicted` 的 `while (size > VOIDED_ID_LIMIT)` ⇒ 第 5 个用例红在「被挤出第二层
+ * 窗口的老 id 仍被算成合法晚到」（轮 4 评审 P1-1 / M-A 实测逃逸，本用例补上）；把溢出标注改成
+ * 无条件拼接 ⇒ 第 3 个用例的负控红在「窗口没溢出却挂 `(window overflow possible)`」。
  */
 import * as net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
@@ -218,6 +221,11 @@ describe("guard: 已作废 id 的保留窗口（pi-onedev#172 / P2-3）", () => 
 			peer.sendLate("stranger-id");
 			await waitFor(() => violations.length === 3);
 			expect(conn.evictedLateCount).toBe(1);
+			// 负控（轮 4 / W-6）：本例只越过保留窗口 16 次 ⇒ 淘汰窗口进了 16 条、远未到 256 格，
+			// **从未丢过 id**。此时违规消息不得挂溢出标注，否则标注本身没有判别力。
+			expect(violations.at(-1), "窗口未溢出却挂了溢出标注：标注失去判别力").not.toContain(
+				"window overflow possible"
+			);
 		}
 	);
 
@@ -264,6 +272,58 @@ describe("guard: 已作废 id 的保留窗口（pi-onedev#172 / P2-3）", () => 
 				`淘汰窗口内的 cancel ack 被算成协议违规：${JSON.stringify(violations)}`
 			).toEqual([]);
 			expect(conn.evictedLateCount, "淘汰窗口内的 cancel ack 必须进独立计数").toBe(1);
+		}
+	);
+
+	// 第二层窗口（`evicted`）**自己**也必须是有界的（pi-onedev#172 轮 4 评审 P1-1 / M-A 逃逸）。
+	// 病史：删掉 `markEvicted` 的 `while (size > VOIDED_ID_LIMIT)` 后本文件 4/4 仍全绿 ——
+	// `evicted` 只在对端回该 id 时才删，而 `voided` 每次溢出都登记 ⇒ 528 次取消后集合持有
+	// 273 条 id、长命连接上无界增长（轮 2 / P2-3 要消灭的泄漏在新窗口原样复现）。
+	// 判据是可观察计数：第二层窗口的 FIFO 边界把最早 17 条挤出，它们回到违规；仍留在窗口里的
+	// 第 271 条仍是合法晚到。有界 / 无界实现下这两条断言会翻面（见 `mutations-r5` 的 M-4）。
+	it(
+		"第二层窗口自身有界：挤出去的 id 回到违规，仍在窗口里的仍算晚到",
+		{ timeout: 60_000 },
+		async () => {
+			const peer = await startPeer("pi-onedev-w2-vd-evict-bound-");
+			const violations: string[] = [];
+			const conn = await openConn(peer, (reason) => violations.push(reason));
+			// 2×上限 + 16 次取消：第一层窗口满后每次取消各有一次溢出（原 id 的登记一次、cancelId
+			// 的登记再挤掉一条原 id），cancelId 的 ack 到手即消费 ⇒ 共 273 条进第二层窗口，
+			// 而窗口只有 256 格 ⇒ 最早 17 条被挤出**第二层**（dist 探针实测边界：0..16 违规、
+			// 17..272 仍算晚到、273.. 留在第一层窗口）。
+			const cycles = VOIDED_ID_LIMIT * 2 + 16;
+			for (let i = 0; i < cycles; i += 1) {
+				const ac = new AbortController();
+				const inflight = conn.call("request", requestPayload(), { signal: ac.signal });
+				await waitFor(() => peer.requestIds.length === i + 1);
+				ac.abort();
+				await inflight.catch(() => cancelledError());
+				await waitFor(() => peer.cancelAcks === i + 1);
+			}
+			// 等客户端侧把全部 cancel ack 消费完：第一层窗口的稳态是 `上限 - 1`（每次取消的最后
+			// 一次登记会挤掉一条原 id，ack 又删掉 cancelId 本身）。等到它才是"溢出全部发生"。
+			await waitFor(() => conn.voidedCount === VOIDED_ID_LIMIT - 1);
+
+			// ① 最早那条 id 已被**两层**窗口挤出去 ⇒ 违规（不是"合法晚到"）。无界实现下它会
+			// 落在 evictedLate，红点就在下面两行；有界实现下必须回到违规并标注可能溢出。
+			// （无界实现 = 删掉 `markEvicted` 的 while ⇒ 273 条全留着，index 0 变成"合法晚到"。）
+			const dropped = peer.requestIds[0] as string;
+			peer.sendLate(dropped);
+			await waitFor(() => violations.length > 0 || conn.evictedLateCount > 0);
+			expect(conn.evictedLateCount, "被挤出第二层窗口的帧不得再进晚到分账").toBe(0);
+			expect(violations, "两层窗口都挤出去的 id 必须回到协议违规").toHaveLength(1);
+			expect(violations[0], "窗口溢出后的违规消息必须可区分（W-6）").toContain(
+				"window overflow possible"
+			);
+
+			// ② 最后一条被挤进第二层窗口的 id（第 271 条）：它**仍在**窗口里 ⇒ 合法晚到，
+			// 违规计数一动不动。这条负控防止把窗口改成"一溢出就整窗作废"的过度修正。
+			const stillEvicted = peer.requestIds[cycles - VOIDED_ID_LIMIT - 1] as string;
+			peer.sendLate(stillEvicted);
+			await waitFor(() => conn.evictedLateCount > 0 || violations.length > 1);
+			expect(conn.evictedLateCount, "仍在第二层窗口里的 id 必须算合法晚到").toBe(1);
+			expect(violations, "仍在第二层窗口里的 id 不得被算成违规").toHaveLength(1);
 		}
 	);
 });
