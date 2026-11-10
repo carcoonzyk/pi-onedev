@@ -13,6 +13,7 @@
  * 判据是**两本账的数值**与**上游被真的打了几次**，不是"抛了个错"。
  */
 import { afterEach, describe, expect, it } from "vitest";
+import { readMeEnvelope } from "../src/protocol/me-result.js";
 import type { AccountDescriptor } from "../src/protocol/messages.js";
 import { OneDevError } from "../src/runtime/error.js";
 import { UdsOneDevClient } from "../src/uds/client.js";
@@ -43,12 +44,17 @@ function accountFor(sb: Sandbox, server: string): AccountDescriptor {
 	};
 }
 
-function vaultAccountFor(sb: Sandbox, server: string, vaultKey: string): AccountDescriptor {
+function vaultAccountFor(
+	sb: Sandbox,
+	server: string,
+	vaultKey: string,
+	accountName = "work"
+): AccountDescriptor {
 	return {
 		configPath: sb.configPath,
-		selection: { kind: "explicit", accountName: "work" },
+		selection: { kind: "explicit", accountName },
 		server,
-		login: "work",
+		login: accountName,
 		credential: { kind: "vaultKey", vaultKey },
 	};
 }
@@ -68,6 +74,83 @@ async function bothLedgers(cli: UdsOneDevClient): Promise<{
 function meHits(fake: { requests: Array<{ path: string }> }): number {
 	return fake.requests.filter((r) => r.path.endsWith("/users/me")).length;
 }
+
+describe("me 失败信封的结构收窄（轮 4 / W-2）", () => {
+	it("error.code 只认自有病因码：原型链键必须塌成 UNKNOWN（不是 toString）", () => {
+		const envelope = readMeEnvelope({
+			user: null,
+			me: { cached: false, attempts: 1, ok: 0, cacheHits: 0 },
+			error: { code: "toString", message: "boom" },
+		});
+		expect(envelope?.error?.code).toBe("UNKNOWN");
+		// 负控：自有病因码原样保留（不是把所有码都塌成 UNKNOWN）。
+		const ok = readMeEnvelope({
+			user: null,
+			me: { cached: false, attempts: 1, ok: 0, cacheHits: 0 },
+			error: { code: "CREDENTIAL_LOCKED", message: "boom" },
+		});
+		expect(ok?.error?.code).toBe("CREDENTIAL_LOCKED");
+	});
+});
+
+describe("凭证前置失败不得在 daemon 侧留下半建会话（轮 4 / P2-3）", () => {
+	it(
+		"失败账号不在册、成功账号在册（双向 census：空集也必须能区分读不到）",
+		{ timeout: 40_000 },
+		async () => {
+			const sb = makeSandbox("w3-me-fail-census-");
+			BOXES.push(sb);
+			const fake = await startFakeOneDev(() => ({ status: 200, body: { id: 1 } }));
+			writeConfig(
+				sb.configPath,
+				{
+					work: { server: fake.base, token: TOKEN },
+					locked: { server: fake.base, vaultKey: "work-key" },
+				},
+				"work"
+			);
+			const bin = lockedVault(sb);
+			await ensureDaemonInProcess(sb, { extraEnv: { PI_VAULT_BIN: bin } });
+			// 两个**不同**的具名账号（夹具的 accountFor 默认都指向 "work"，这里必须显式区分）。
+			const work = new UdsOneDevClient({
+				socketPath: sb.socketPath,
+				account: {
+					configPath: sb.configPath,
+					selection: { kind: "explicit", accountName: "work" },
+					server: fake.base,
+					login: "work",
+					credential: { kind: "token" },
+				},
+			});
+			const locked = new UdsOneDevClient({
+				socketPath: sb.socketPath,
+				account: vaultAccountFor(sb, fake.base, "work-key", "locked"),
+			});
+			try {
+				await work.me();
+				const err = await locked.me().then(
+					() => null,
+					(e: unknown) => e
+				);
+				// 🔴 判据顺序是刻意的：先打**机制**（半建会话），再打错误形状。反过来的话，
+				// "凭证失败被咽成空 token" 这类回归会先在错误码断言上红，机制本身逃过判据。
+				const status = await locked.runtimeStatus();
+				const logins = (status.detail as { sessions: Array<{ login: string }> }).sessions.map(
+					(s) => s.login
+				);
+				// 双向：失败账号**没有**留下半建会话（零账 = 没有可记账的对象），而成功账号**必须**在册
+				// ——后半句是防空集恒真：读不到会话时这条断言同样会红。
+				expect(logins).toEqual(["work"]);
+				expect(err).toBeInstanceOf(OneDevError);
+				expect((err as OneDevError).cause).toMatchObject({ code: "CREDENTIAL_LOCKED" });
+			} finally {
+				work.close();
+				locked.close();
+			}
+			await fake.close();
+		}
+	);
+});
 
 describe("me 失败路径的账：客户端与 daemon 同口径（轮 3 / P2-1）", () => {
 	it("401 ⇒ 刷新后重试又 500：两边都是 2/0/0，且只打了 2 次上游", { timeout: 40_000 }, async () => {
@@ -133,7 +216,7 @@ describe("me 失败路径的账：客户端与 daemon 同口径（轮 3 / P2-1�
 	});
 
 	it(
-		"凭证前置失败（vault locked）⇒ 两边都是 0/0/0：零尝试不得被记成一次尝试",
+		"凭证前置失败（vault locked）⇒ 两边都是零账：daemon 不建会话，客户端不凭空记账",
 		{ timeout: 40_000 },
 		async () => {
 			const sb = makeSandbox("w3-me-fail-locked-");
@@ -164,6 +247,7 @@ describe("me 失败路径的账：客户端与 daemon 同口径（轮 3 / P2-1�
 					upstreamOk: 0,
 					cacheHits: 0,
 				});
+				// daemon 侧的对账在下一条用例（双向 census：失败账号不建会话、成功账号必须在册）。
 			} finally {
 				cli.close();
 			}

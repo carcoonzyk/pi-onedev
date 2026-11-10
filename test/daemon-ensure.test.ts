@@ -101,9 +101,34 @@ describe("ensureDaemon 的进程内 single-flight 键（#166 §1 / 轮 2 W-2）"
 		expect(calls()).toBe(1);
 	});
 
+	it("opts.env **内容相同**（两个独立对象）⇒ 仍必须共用同一个 promise 且只 spawn 一次", async () => {
+		const { socketPath, runtimeDir } = freshSocket();
+		const { spawnFn, calls } = countingSpawn();
+		const base = {
+			socketPath,
+			runtimeDir,
+			timeoutMs: 120,
+			pollIntervalMs: 5,
+			spawnFn,
+			probeFn: absentProbe,
+		};
+		// 🔴 轮 4 / P2-2：上一轮只证了"不同 ⇒ 不共用"，没证"相同 ⇒ 仍共用"。
+		// 若去重键退化成"每次唯一的随机值"（彻底废掉 single-flight JIT），旧用例仍全绿——
+		// 因为它的判据只是"两个 rejection 不是同一个实例"。判据必须是**反方向**：
+		// 内容相同的两个 env 对象得到同一个 promise，且真的只 spawn 一次。
+		const results = await Promise.allSettled([
+			ensureDaemon({ ...base, env: { PI_ONEDEV_TOKEN: "same-env-token" } }),
+			ensureDaemon({ ...base, env: { PI_ONEDEV_TOKEN: "same-env-token" } }),
+		]);
+		expect(results.every((r) => r.status === "rejected")).toBe(true);
+		const [first, second] = results.map((r) => (r.status === "rejected" ? r.reason : null));
+		expect(first).toBe(second);
+		expect(calls()).toBe(1);
+	});
+
 	it("opts.env 不同（同 socket、不同 PI_ONEDEV_TOKEN）⇒ 也不得共用同一个 promise", async () => {
 		const { socketPath, runtimeDir } = freshSocket();
-		const { spawnFn } = countingSpawn();
+		const { spawnFn, calls } = countingSpawn();
 		const base = {
 			socketPath,
 			runtimeDir,
@@ -122,6 +147,9 @@ describe("ensureDaemon 的进程内 single-flight 键（#166 §1 / 轮 2 W-2）"
 		expect(results.every((r) => r.status === "rejected")).toBe(true);
 		const [first, second] = results.map((r) => (r.status === "rejected" ? r.reason : null));
 		expect(first).not.toBe(second);
+		// 反方向的判据在同文件上一条用例里（相同内容 ⇒ 同一个 promise）。两条合起来才证明
+		// 键是按**内容**判定的，而不是恒等/恒不等。
+		expect(calls()).toBe(1);
 	});
 });
 

@@ -74,6 +74,9 @@ describe("sanitize 的 8 字符地板只适用于通用文本，不适用于已�
 		expect(sanitizeCredential("token=ab path=/x", ["ab"])).toBe("token=*** path=/x");
 		// 空串永不参与替换（它是"没有凭证"的表示，不是凭证）。
 		expect(sanitizeCredential("plain text", [""])).toBe("plain text");
+		// 🔴 轮 4 / W-3：边界是 `length >= 1`（1 个字符的 token 仍是凭证），不是 `> 1`。
+		// 现有用例最短只到 2 字符 ⇒ 把地板改成 `> 1` 也曾全绿（这一行是那条边界的唯一判据）。
+		expect(sanitizeCredential("q and q", ["q"])).toBe("*** and ***");
 	});
 
 	it("logger 用短凭证也脱敏（凭证提供者走的是同一条判据）", () => {
@@ -145,6 +148,50 @@ describe("daemon 日志脱敏（#173 轮 2 / P2-2）", () => {
 			expect(text).toContain("daemon-fatal");
 			expect(text).not.toContain(token);
 			expect(text).toContain("***");
+		}
+	);
+
+	it(
+		"旧锁（缺 startTicks）⇒ 启动即记录可执行诊断，且不抢锁、不碰 socket（轮 4 / W-4）",
+		{ timeout: 30_000 },
+		async () => {
+			const sb = makeSandbox("w3-log-legacy-lock-");
+			BOXES.push(sb);
+			// 一个**活着的**持有者，但锁是旧版本写的（只有 pid/instanceId/startedAt）。
+			// 判据是 fail-closed：无法证明"是不是同一条生命"⇒ 当成活锁（响亮失败优于双开）。
+			const holder = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
+				stdio: "ignore",
+			});
+			const holderPid = holder.pid;
+			if (holderPid === undefined) throw new Error("failed to spawn the lock holder");
+			const legacy = {
+				pid: holderPid,
+				instanceId: "legacy-instance",
+				startedAt: new Date().toISOString(),
+			};
+			writeFileSync(sb.lockPath, `${JSON.stringify(legacy)}\n`, { mode: 0o600 });
+			const before = readFileSync(sb.lockPath);
+			const child = spawn(process.execPath, [DAEMON_ENTRY, "--socket", sb.socketPath], {
+				stdio: "ignore",
+				env: {
+					...process.env,
+					NODE_OPTIONS: "",
+					PI_ONEDEV_RUNTIME_DIR: sb.dir,
+					PI_ONEDEV_DAEMON_LOG: sb.logPath,
+				},
+			});
+			try {
+				expect(await waitForExit(child)).toBe(17);
+				const text = readFileSync(sb.logPath, "utf8");
+				// W4：W6 doctor 需要一条**可执行**的诊断（缺什么字段、该怎么做），而不是一句 lost-ownership。
+				expect(text).toContain("daemon-lock-legacy");
+				expect(text).toContain("startTicks");
+				// 未获锁 ⇒ 锁字节不变、不 bind socket、不删别人的锁。
+				expect(readFileSync(sb.lockPath).equals(before)).toBe(true);
+				expect(socketExists(sb)).toBe(false);
+			} finally {
+				holder.kill("SIGKILL");
+			}
 		}
 	);
 

@@ -20,6 +20,7 @@ import type {
 	ServerFacts,
 } from "../protocol/messages.js";
 import { OneDevError } from "../runtime/error.js";
+import { sanitizeCredential } from "../runtime/http-wire.js";
 import type { HandlerResult, ProtocolHandlers } from "../uds/server.js";
 import type { SessionStore } from "./store.js";
 
@@ -84,9 +85,17 @@ function addFacts(a: MeCallFacts, b: MeCallFacts): MeCallFacts {
 export function createSessionHandlers(
 	store: SessionStore,
 	runtimeFacts: () => RuntimeFacts,
-	/** daemon 的脱敏函数（与 wire 错误帧同一个：凭证只在 daemon 侧解析，也只在 daemon 侧抹）。 */
-	redact: (text: string) => string = (text) => text
+	/**
+	 * daemon 的脱敏函数（与 wire 错误帧同一个：凭证只在 daemon 侧解析，也只在 daemon 侧抹）。
+	 *
+	 * 🔴 缺省值是 **fail-closed**（pi-onedev#173 轮 4 / P1-1）：恒等函数作为默认值等于
+	 * "少传一个参数就把凭证原样送上线缆"，而传参是可选的、错误是静默的。默认实现读的正是
+	 * store 自己那份登记处（`knownSecrets`）——本函数签名里就有 store，没有理由 fail-open。
+	 * 生产调用方（`daemon/runtime.ts`）显式传同一份实现：wire 错误帧与 me 失败信封共用一份判据。
+	 */
+	redact?: (text: string) => string
 ): ProtocolHandlers {
+	const mask = redact ?? ((text: string): string => sanitizeCredential(text, store.knownSecrets()));
 	return {
 		async me(account: AccountDescriptor, signal: AbortSignal): Promise<unknown> {
 			const admission = await store.admit(account);
@@ -100,7 +109,7 @@ export function createSessionHandlers(
 					store.noteAuth(admission, false, causeCode(first.error));
 					// 🔴 失败也交账（轮 3 / P2-1）：直接 throw 会把 attempts 一起丢掉 ⇒ 客户端账为 0
 					// 而 daemon 账为 1，与 Direct（失败也记一次尝试）不同口径。信封里带事实 + 四键错误。
-					return meFailureEnvelope(first.facts, serializeError(first.error, redact));
+					return meFailureEnvelope(first.facts, serializeError(first.error, mask));
 				}
 				// 🔴 401 ⇒ 该会话 single-flight 刷新一次，然后**只重试一次**（重试不再刷新）。
 				const retry = await store.refresh(admission, (client) => attemptMe(client, signal));
@@ -109,7 +118,7 @@ export function createSessionHandlers(
 					// 两段合计（首发 1 次 + 重试 1 次）才是这次 RPC 的真实账。
 					return meFailureEnvelope(
 						addFacts(first.facts, retry.facts),
-						serializeError(retry.error, redact)
+						serializeError(retry.error, mask)
 					);
 				}
 				store.noteAuth(admission, true);

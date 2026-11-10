@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PROTOCOL_MAJOR } from "../protocol/limits.js";
 import { OneDevError } from "../runtime/error.js";
-import { acquireOwnershipLock } from "./lock.js";
+import { acquireOwnershipLock, readLockOwner } from "./lock.js";
 import { createDiagnosticLogger } from "./log.js";
 import { ensureRuntimeDir, resolveDaemonPaths } from "./paths.js";
 import { type ShutdownReport, startDaemon } from "./runtime.js";
@@ -64,6 +64,24 @@ async function main(): Promise<number> {
 	log("daemon-boot", { instanceId, pid: process.pid, socketPath: paths.socketPath });
 	try {
 		ensureRuntimeDir(paths.runtimeDir);
+		// 旧锁诊断（轮 4 / W-4）：盘上的锁如果是旧版本写的（没有 startTicks），判据只能 fail-closed
+		// ——"无法证明是不是同一条生命"就当成活锁，pid 复用下会表现为**永久**启动失败（exit 17）。
+		// 行为是对的（响亮失败优于双开），但对用户是死路：W6 doctor 需要一条可执行指引。
+		// 这里只记录**事实**（缺哪个字段、持有者是谁），不修改锁、不抢锁、不碰 socket。
+		const previousOwner = readLockOwner(paths.lockPath);
+		if (
+			previousOwner !== null &&
+			previousOwner.pid !== process.pid &&
+			previousOwner.startTicks === null
+		)
+			log("daemon-lock-legacy", {
+				instanceId,
+				lockPath: paths.lockPath,
+				ownerPid: previousOwner.pid,
+				ownerStartedAt: previousOwner.startedAt,
+				missing: "startTicks",
+				hint: "ownership lock was written by an older daemon version (no startTicks / process start ticks): this process cannot prove whether the recorded pid is the same life, so it fails closed. Remove the lock file only if no daemon is running (check the pid above).",
+			});
 		const lock = await acquireOwnershipLock({ lockPath: paths.lockPath, instanceId });
 		if (lock === null) {
 			log("daemon-lost-ownership", { instanceId, pid: process.pid });

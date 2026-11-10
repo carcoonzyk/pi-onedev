@@ -14,8 +14,21 @@
  * 是一次 throw，不是"返回了错误对象"。
  *
  * 兼容：不带信封的 `User`（W2 的测试替身 handler）仍被接受——信封是**可选**扩展。
+ *
+ * ---------------------------------------------------------------------------
+ * 两种失败形态（W5 接线前必读；别靠猜，也别只处理一半）
+ * ---------------------------------------------------------------------------
+ *   | RPC                | 失败形态                          | 客户端侧                |
+ *   | ------------------ | --------------------------------- | ----------------------- |
+ *   | `me`               | `ok:true` + `result.error`（四键） | `readMeEnvelope` → 入账 → `errorFromWire` → throw |
+ *   | `request` / 其它   | `ok:false` + 协议错误帧           | `call()` 直接 reject（无账可记） |
+ *
+ * 为什么 `me` 不同形：只有它**必须**把"这次打了几次上游"带回客户端（daemon 是身份缓存的
+ * owner），而错误帧没有地方挂事实。所以 `me` 的失败是"带账的失败"，其它 RPC 的失败是"纯粹的
+ * 失败"。W5 消费两个面时必须同时处理：只处理错误帧 ⇒ me 的失败被当成返回了 User；只处理信封
+ * ⇒ 其它 RPC 的失败被当成结果。
  */
-import type { StructuredError } from "./errors.js";
+import { type StructuredError, normalizeWireCode } from "./errors.js";
 
 export interface MeCallFacts {
 	/** 本次调用是否命中 daemon 侧缓存（命中 ⇒ 零上游请求）。 */
@@ -70,13 +83,19 @@ export function readMeEnvelope(value: unknown): MeEnvelope | null {
  *
  * 收不窄时**不能**当作"没有信封"（那会让客户端把错误对象当成 User 返回——静默错值）。
  * 这里退化成一条明确的 PROTOCOL_VIOLATION：daemon 回了个坏信封，客户端要响亮。
+ *
+ * 🔴 病因码走 `normalizeWireCode`（轮 4 / W-2）：这里曾经写 `rec.code as StructuredError["code"]`
+ * ——类型断言，而注释却宣称"结构收窄"。对端（新版本 daemon / 坏帧）给了 `"toString"` 这类
+ * 原型链键时，信封里就会出现一个**不在** `FailureCauseCode` 联合里的码；虽然 `errorFromWire`
+ * 会在下一跳把它塌成 UNKNOWN，但"信封自己就违反自己的类型"是多一层静默。归一只有一个入口，
+ * 这里复用它，不写第二份判据。
  */
 function readStructuredError(value: unknown): StructuredError {
 	if (typeof value === "object" && value !== null) {
 		const rec = value as Record<string, unknown>;
 		if (typeof rec.code === "string" && typeof rec.message === "string") {
 			return {
-				code: rec.code as StructuredError["code"],
+				code: normalizeWireCode(rec.code),
 				message: rec.message,
 				...(typeof rec.status === "number" ? { status: rec.status } : {}),
 				...(typeof rec.hint === "string" ? { hint: rec.hint } : {}),

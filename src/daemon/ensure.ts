@@ -1,5 +1,4 @@
 import { type ChildProcess, spawn as nodeSpawn } from "node:child_process";
-import { createHash } from "node:crypto";
 /**
  * JIT daemon 启动（pi-onedev#173；决议 #166 §1/§2）。
  *
@@ -19,6 +18,7 @@ import * as path from "node:path";
 import { disconnectedError } from "../protocol/errors.js";
 import { PROTOCOL_MAJOR } from "../protocol/limits.js";
 import type { HelloAck } from "../protocol/messages.js";
+import { inflightKey } from "./ensure-key.js";
 import { resolveDaemonEntry } from "./entry.js";
 import { errnoCode, insecureError } from "./fs-errors.js";
 import { readLockOwner } from "./lock.js";
@@ -89,45 +89,6 @@ function peerOf(
 		instanceId: state?.instanceId ?? "",
 		protocolMajor: state?.protocolMajor ?? -1,
 	};
-}
-
-/**
- * 进程内 single-flight 的键：**所有**决定"要起哪个 daemon"的输入都必须进键。
- *
- * 🔴 病史（轮 2 / W-2）：键只有 `socketPath|replaceIncompatible` 时，两个调用方要不同的
- * `daemonEnv`（PI_ONEDEV_IDLE_MS / PI_VAULT_BIN / PI_ONEDEV_TOKEN…）或不同入口，却共用一个
- * promise ⇒ 后者的环境被前者静默决定。这是"去重"变成"串味"的经典形态。
- * 键里的 daemonEnv 按键名排序，避免同一组环境因书写顺序不同被当成两次启动。
- *
- * 🔴 第二个漏掉的通道（轮 3 / P2-2）：`opts.env`。它既是本进程解析路径用的环境，也是
- * **daemon 子进程继承的整套环境**（spawnDaemon 里 `opts.env ?? process.env`）——两个调用方用
- * 同 socket、不同 `PI_ONEDEV_TOKEN`/`PI_ONEDEV_IDLE_MS` 时仍共用一个 promise，后者的环境被
- * 前者静默决定。现在整套 env 进键。**取摘要而不是原文**：键会在内存里活到 promise 完成，
- * 不该把 token 原文塞进一个可能被调试器展开的字符串。
- */
-function inflightKey(socketPath: string, opts: EnsureDaemonOptions): string {
-	const env = opts.daemonEnv;
-	const envKey =
-		env === undefined
-			? null
-			: Object.keys(env)
-					.sort()
-					.map((k) => [k, env[k]] as const);
-	return JSON.stringify([
-		socketPath,
-		opts.replaceIncompatible === true,
-		opts.entryPath ?? null,
-		envKey ?? null,
-		opts.env === undefined ? null : envDigest(opts.env),
-	]);
-}
-
-/** 整套环境变量的稳定摘要（键排序 ⇒ 同一组环境恒得同一个值）。 */
-function envDigest(env: NodeJS.ProcessEnv): string {
-	const entries = Object.keys(env)
-		.sort()
-		.map((key) => [key, env[key] ?? null] as const);
-	return createHash("sha256").update(JSON.stringify(entries)).digest("hex").slice(0, 16);
 }
 
 export async function ensureDaemon(opts: EnsureDaemonOptions = {}): Promise<EnsureDaemonResult> {
