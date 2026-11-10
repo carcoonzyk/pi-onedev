@@ -168,13 +168,13 @@ describe("guard: W4 传输接线的全域 census（pi-onedev#174）", () => {
 		expect(store).toBeDefined();
 		// 注入形态：new DirectOneDevClient(account, transport) —— 第二个实参是传输端口。
 		expect(store?.text).toMatch(/new DirectOneDevClient\(\{[^)]*\}, transport\)/);
-		// Direct 路径（Pi 宿主内）**不传**传输端口：宿主全局 fetch 维持现状。
-		// 🔴 pi-onedev#175：直连构造点从 tool-runtime.ts 收口到 client-factory.ts（唯一工厂），
-		// 判据（第二个实参缺席）逐字不变，只是换到事实所在文件。
+		// Pi 宿主内**没有** Direct 构造点：pi-onedev#175 轮 6 删掉 env 开关后，工厂恒返回 UDS
+		// （于是"Pi 侧直连不得带池"升格成"Pi 侧根本没有直连构造"，比原来的实参判据更强）。
+		// 池端口只由 daemon 的会话仓库注入，Pi 侧没有任何机会带池。
 		const factory = SOURCES.find((f) => f.rel === "src/client-factory.ts");
-		const directArgs = /new DirectOneDevClient\(([^)]*)\)/.exec(factory?.text ?? "");
-		// 实参**恰好一个**（账号）：transport 端口是 daemon 侧的注入物，Pi 侧直连不得带池。
-		expect(directArgs?.[1]).toBe("account");
+		expect(factory).toBeDefined();
+		expect(factory?.text).not.toMatch(/new DirectOneDevClient[(]/);
+		expect(filesMatching("new UdsOneDevClient[(]")).toEqual(["src/client-factory.ts"]);
 	});
 
 	it("package.json 精确钉 undici 8.10.2；版本矩阵脚本装同版本并自证", () => {

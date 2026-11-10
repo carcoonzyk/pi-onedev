@@ -1,30 +1,31 @@
 /**
- * 守卫：业务回归住在**真 UDS**上，而不是"全局钉 Direct + 另写一套远程矩阵"
- * （pi-onedev#175 轮 3 立项；轮 5 收口 reviewer R4 的 P1-1(b) / P2-1）。
+ * 守卫：业务回归住在**真 UDS** 上（pi-onedev#175 轮 3 立项；轮 6 定稿）。
  *
  * ---------------------------------------------------------------------------
- * 病史
+ * 病史与终点
  * ---------------------------------------------------------------------------
- * 轮 1/2 给全部既有业务用例钉了 PI_ONEDEV_TRANSPORT="direct"，再用一套"远程路径矩阵"
- * 替代 UDS 业务回归。#165 §4 / 规划 §W5 明确排除这个形态（"不为远程路径复制第二套业务断言"），
- * 轮 3 已迁回真 UDS。此后三轮的阻断全部落在**判据本身**：
- *   - R3/P1-2：includes("direct") 大小写敏感、只认两种写法 ⇒ Object.assign 形态逃逸；
- *   - R4/P1-1(b)：源码取值文本的大小写敏感判据与生产 transportKind()（trim+toLowerCase）
- *     不同源 ⇒ vi.stubEnv("PI_ONEDEV_TRANSPORT","DIRECT") 在功能上是 direct 却算"非 direct"；
- *   - R4/P2-1：消费者 census 判的是**模块说明符存在性** ⇒ 保留 import、删掉
- *     installBusinessEnv({server}) 仍 7/7 绿，而该文件会去读宿主机配置拉真 daemon。
+ * 轮 1/2 给全部既有业务用例钉了 `PI_ONEDEV_TRANSPORT="direct"`。轮 3 迁回真 UDS 之后，
+ * 轮 3/4/5 一直在**加判据**去守"没人再把传输钉回 direct"：
+ *   includes("direct") → 大小写走生产谓词 → 等价写法（ElementAccess/assign/defineProperty/
+ *   Reflect.set/stubEnv 对象重载/整对象替换）→ Proxy 运行时闸门 + afterEach 结账。
+ * reviewer 每轮换一种等价写法就绕过（别名接收者、命名空间自授权、钉了再复原……）。
+ * **判据由写法决定，就永远有下一种写法** —— 这是四轮 mutation_probes_passed: false 的根因。
  *
- * 轮 5 的两处换判据（不是再加一种语法分支）：
- *   ① 取值分类**只走生产谓词**（classifyTransportLiteral → transportKind）；
- *   ② 消费者判据改成**同文件内的接线调用**（identifierCallSites 的 CallExpression）。
- * 运行时那一层（任何接收者/任何时机的写入记账）在 transport-pin-gate 守卫 + test/setup.ts。
+ * 轮 6 不再加判据，而是把被守的机制删掉：`src/client-factory.ts` 不再读
+ * PI_ONEDEV_TRANSPORT（工厂恒返回 UDS）。于是本文件只剩三条**不依赖拼写**的判据：
+ *
+ *  1. **消费者 census**：调用 `.execute(` 的文件必须**真的调用**了装环境的原语
+ *     （AST 的 CallExpression，不是"import 过"）；
+ *  2. **构造点计数**：业务面上出现 `new DirectOneDevClient(` 就红，且白名单
+ *     `EXPLICIT_DIRECT_FILES` 双向对账（多一条 / 少一条都红）。旋钮没了之后，显式构造
+ *     是拿到 Direct 的**唯一**途径，所以这条守得住（判据是 AST 节点计数，不是拼写）；
+ *  3. **行为**：业务函数经 `makeClient()` 默认 UDS 真的打到假上游
+ *     （daemon socket 出现 + 上游收到请求 + 客户端不是 Direct 实例）。
  *
  * 🔴 变异自证（可编译破坏 → 精确红 → 原子还原，日志见证据目录）：
- *   - test/setup.ts 加回 process.env.PI_ONEDEV_TRANSPORT = "direct" ⇒ 用例 1 红；
- *   - test/claim.test.ts 加一处 new DirectOneDevClient( ⇒ 用例 4 红并点名文件；
- *   - 矩阵 CALLS 每工具 2 条 ⇒ 用例 7 红；
- *   - 业务文件加 vi.stubEnv("PI_ONEDEV_TRANSPORT","DIRECT") ⇒ 用例 5 红（生产谓词认大小写）；
- *   - 保留 import、删掉 installBusinessEnv(...) ⇒ 用例 3 点名该文件（接线调用判据）。
+ *   - 删掉某业务文件的 `installBusinessEnv({server})`（保留 import）⇒ 用例 1 点名该文件；
+ *   - 在业务文件里加一处 `new DirectOneDevClient(` ⇒ 用例 2 红并点名文件；
+ *   - 矩阵 CALLS 每工具 2 条 ⇒ 用例 4 红。
  */
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -34,7 +35,6 @@ import { businessSocketPath, withUdsClient } from "../support/business-runtime-f
 import { startFakeIssues } from "../support/fake-issues-server.js";
 import {
 	arrayLiteralElements,
-	envKeySites,
 	identifierCallSites,
 	methodCallSites,
 	newExpressionCounts,
@@ -42,12 +42,10 @@ import {
 	stringLiteralMentions,
 	tsFilesUnder,
 } from "../support/source-census.js";
-import { classifyTransportLiteral } from "../support/transport-pin-gate.js";
 import {
 	BUSINESS_ENV_INSTALLERS,
 	DIST_ENTRY_WHITELIST,
 	EXPLICIT_DIRECT_FILES,
-	EXPLICIT_DIRECT_SWITCH_FILES,
 } from "../support/transport-whitelists.js";
 
 // 🔴 reviewer R3 / W-5：探针与被测链路必须同图。客户端来自 dist（生产加载的那份），
@@ -61,7 +59,6 @@ const { readyIssues } = (await import("../../dist/ready.js")) as typeof import(
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const TEST_DIR = path.join(ROOT, "test");
-const SETUP = path.join(TEST_DIR, "setup.ts");
 
 const testFiles = (): Array<{ rel: string; text: string }> =>
 	tsFilesUnder(TEST_DIR).map((file) => ({ rel: repoRel(ROOT, file.rel), text: file.text }));
@@ -69,21 +66,16 @@ const testFiles = (): Array<{ rel: string; text: string }> =>
 /**
  * 该文件是否**真的调用了**装业务环境的原语（不是"import 过"）。
  *
- * 🔴 reviewer R4 / P2-1：旧版 importsBusinessEnv 判的是模块说明符存在性，于是
- * "保留 import、删掉 installBusinessEnv({server})" 可以静默通过 —— 而该文件随后会
- * loadConfig() 读宿主机 ~/.config/pi-onedev/config.json 并拉起真 daemon 打真 OneDev。
- * 判据现在是 AST 的 CallExpression（注释/字符串里的同名文本不算调用）。
+ * 🔴 reviewer R4 / P2-1：旧版判的是模块说明符存在性，于是"保留 import、删掉
+ * `installBusinessEnv({server})`"可以静默通过 —— 而该文件随后会 loadConfig() 读宿主机
+ * `~/.config/pi-onedev/config.json` 并拉起真 daemon 打真 OneDev。判据现在是 AST 的
+ * CallExpression（注释/字符串里的同名文本不算调用）。
  */
 function hasEnvInstallerCall(file: { text: string }): boolean {
 	return identifierCallSites([file], BUSINESS_ENV_INSTALLERS).length > 0;
 }
 
-/**
- * 工具消费者 census：**真的调用** obj.execute(…)，却没有装业务运行环境的文件。
- *
- * 为什么这条判据必要（reviewer R3 / P2-1）：漏装环境时 loadConfig() 会读宿主机
- * 配置并拉起真实 daemon 打真实 OneDev —— 既不红也不是"零 daemon"，等于把测试挂到生产上。
- */
+/** 工具消费者 census：**真的调用** obj.execute(…)，却没有装业务运行环境的文件。 */
 function executorFilesWithoutEnv(files: Array<{ rel: string; text: string }>): string[] {
 	return files
 		.filter((file) => methodCallSites([file], "execute").length > 0 && !hasEnvInstallerCall(file))
@@ -100,57 +92,7 @@ function distEntryFilesWithoutEnv(files: Array<{ rel: string; text: string }>): 
 		.map((file) => file.rel);
 }
 
-describe("guard: 业务回归跑在真 UDS 上（pi-onedev#175 轮 5）", () => {
-	it("test/setup.ts 不再有全局传输 pin（默认恢复生产 UDS）", () => {
-		const setup = testFiles().filter((f) => f.rel === "test/setup.ts");
-		expect(setup, "找不到 test/setup.ts").toHaveLength(1);
-		const pins = envKeySites(setup, "PI_ONEDEV_TRANSPORT");
-		expect(
-			pins.map((p) => `${p.rel}:${String(p.line)} = ${p.value}`),
-			"test/setup.ts 又给全局钉了传输（业务用例会绕开生产默认 UDS）"
-		).toEqual([]);
-		// 正控：同一判据在同一份文件上确实能看见赋值（否则"空集"可能只是判据坏了）。
-		expect(
-			envKeySites(
-				[{ rel: SETUP, text: 'process.env.PI_ONEDEV_TRANSPORT = "direct";' }],
-				"PI_ONEDEV_TRANSPORT"
-			)
-		).toHaveLength(1);
-	});
-
-	it("pin 的等价写法一并计入（ElementAccess / Object.assign / defineProperty / Reflect.set / stubEnv 对象重载）", () => {
-		// 🔴 reviewer R3 / P1-2：判据不能由写法决定（这一层是静态清点；运行时那一层在
-		// setup.ts 的 beforeEach/afterEach + transport-pin-gate 守卫上，与写法无关）。
-		const probes: Array<[string, string]> = [
-			["element-access", 'process.env["PI_ONEDEV_TRANSPORT"] = "direct";'],
-			["object-assign", 'Object.assign(process.env, { PI_ONEDEV_TRANSPORT: "direct" });'],
-			[
-				"define-property",
-				'Object.defineProperty(process.env, "PI_ONEDEV_TRANSPORT", { value: "direct" });',
-			],
-			["reflect-set", 'Reflect.set(process.env, "PI_ONEDEV_TRANSPORT", "direct");'],
-			["stub-env-object", 'vi.stubEnv({ PI_ONEDEV_TRANSPORT: "direct" });'],
-			["whole-env", 'process.env = { ...process.env, PI_ONEDEV_TRANSPORT: "direct" };'],
-		];
-		for (const [label, text] of probes) {
-			const hits = envKeySites([{ rel: `probe-${label}.ts`, text }], "PI_ONEDEV_TRANSPORT");
-			expect(
-				hits.map((h) => h.value),
-				`${label} 写法逃出了 census（该 pin 会被静默当成默认 UDS）`
-			).toHaveLength(1);
-		}
-		// 负控：目标不是 process.env / 不是这个键 / 只是注释或字符串 ⇒ 一律不计。
-		const negatives = [
-			'Object.assign(otherEnv, { PI_ONEDEV_TRANSPORT: "direct" });',
-			'process.env["PI_ONEDEV_CONFIG_FILE"] = "/x";',
-			'// Object.assign(process.env, { PI_ONEDEV_TRANSPORT: "direct" });',
-			'const s = "Object.assign(process.env, { PI_ONEDEV_TRANSPORT: X })";',
-		];
-		for (const text of negatives) {
-			expect(envKeySites([{ rel: "probe-neg.ts", text }], "PI_ONEDEV_TRANSPORT")).toEqual([]);
-		}
-	});
-
+describe("guard: 业务回归跑在真 UDS 上（pi-onedev#175 轮 6）", () => {
 	it("工具消费者 census：每个 .execute( 调用点都**调用了**环境原语（缺口 0）", () => {
 		const files = testFiles();
 		const executors = files.filter((file) => methodCallSites([file], "execute").length > 0);
@@ -269,42 +211,6 @@ describe("guard: 业务回归跑在真 UDS 上（pi-onedev#175 轮 5）", () => 
 			"DirectOneDevClient"
 		);
 		expect(noise).toEqual({});
-	});
-
-	it("显式 direct 开关只在差分/守卫文件里，且取值**按生产谓词**判定（DIRECT 也算 direct）", () => {
-		const sites = testFiles()
-			.filter((f) => f.rel !== "test/setup.ts")
-			.flatMap((f) =>
-				envKeySites([f], "PI_ONEDEV_TRANSPORT").map((hit) => ({ ...hit, rel: f.rel }))
-			);
-		// 🔴 reviewer R4 / P1-1(b)：判据不得由取值拼写决定 —— 结论来自生产 transportKind()。
-		// 非字面量表达式（如差分探针的 transport === "direct" ? ... : ...）归 "unproven"，
-		// 同样必须落在白名单里才能出现（"不知道"不能当成"不是 direct"）。
-		const pins = sites.filter((s) => classifyTransportLiteral(s.value) !== "uds");
-		const unexpected = pins.filter((s) => !(s.rel in EXPLICIT_DIRECT_SWITCH_FILES));
-		expect(
-			unexpected.map((s) => `${s.rel}:${String(s.line)} = ${s.value}`),
-			"这些文件在业务/注册面上显式切到了 Direct（或写了无法静态求证的取值）"
-		).toEqual([]);
-
-		// 🔴 正控（reviewer R4 / M-5）：生产语义上就是 direct 的取值必须被算成 direct。
-		expect(classifyTransportLiteral('"DIRECT"'), '"DIRECT" 必须按生产谓词算 direct').toBe("direct");
-		expect(classifyTransportLiteral('"Direct"')).toBe("direct");
-		expect(classifyTransportLiteral('""')).toBe("uds");
-		expect(classifyTransportLiteral('"dial-up"')).toBe("invalid");
-
-		// 业务夹具只能是"空字符串 = 生产默认"，它不得成为第二个 direct 开关。
-		const fixture = sites.filter((s) => s.rel === "test/support/business-runtime-fixture.ts");
-		expect(fixture.map((s) => s.value)).toEqual(['""']);
-		expect(fixture.map((s) => classifyTransportLiteral(s.value))).toEqual(["uds"]);
-
-		// 白名单本身不得过期（点名了却不再需要 ⇒ 说明有人偷偷放宽了判据）。
-		for (const rel of Object.keys(EXPLICIT_DIRECT_SWITCH_FILES)) {
-			expect(
-				pins.some((s) => s.rel === rel),
-				`${rel} 已无 direct 开关，白名单过期`
-			).toBe(true);
-		}
 	});
 
 	it(

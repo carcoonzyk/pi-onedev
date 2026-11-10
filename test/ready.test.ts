@@ -21,6 +21,15 @@ import type { EvalIssue, EvalLink } from "./support/issue-query-eval.js";
 
 type Client = InstanceType<typeof import("../dist/client.js")["DirectOneDevClient"]>;
 
+// 传输归属判据（pi-onedev#175 轮 6）：业务档自己证明它拿到的是真 UDS 客户端。
+// 与客户端的类型引用分开取值：`instanceof` 需要**类**，而不是类型别名。
+const { UdsOneDevClient } = (await import("../dist/uds/client.js")) as {
+	UdsOneDevClient: new (...args: never[]) => object;
+};
+const { DirectOneDevClient } = (await import("../dist/client.js")) as {
+	DirectOneDevClient: new (...args: never[]) => object;
+};
+
 const readyUrl = new URL("../dist/ready.js", import.meta.url).pathname;
 const { readyIssues, hasSubIssueChildren, SPEC_SUB_ISSUES } = await import(readyUrl);
 type ReadyIssue = import("../dist/ready.js").ReadyIssue;
@@ -256,5 +265,20 @@ describe("wayfinder map exclusion and leaf-only frontier (pi-onedev#32 / #153)",
 		} finally {
 			await srv.close();
 		}
+	});
+
+	// pi-onedev#175 轮 6：代表性业务档自证传输归属 —— 夹具给的是 makeClient() 的产物，
+	// 而工厂已无 env 开关（恒 UDS）。这条断言不靠语法：它看的是**实例与真实往返**。
+	it("传输归属：业务客户端是真 UDS（不是 Direct），且请求真的打到假上游", async () => {
+		const world = { issues: [issue(10, 1)], links: [] as EvalLink[] };
+		await withServer(world, async (cli, requests) => {
+			expect(cli, "业务用例拿到了 Direct 客户端 —— 业务回归离开了生产默认 UDS").not.toBeInstanceOf(
+				DirectOneDevClient
+			);
+			expect(cli).toBeInstanceOf(UdsOneDevClient);
+			const r = await readyIssues(cli, { project: PROJECT });
+			expect(r.readyCount).toBe(1);
+			expect(requests.length, "业务调用没有打到假上游（没走 UDS 链路）").toBeGreaterThan(0);
+		});
 	});
 });

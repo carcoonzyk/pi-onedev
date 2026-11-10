@@ -5,8 +5,12 @@
  * 为什么单独成文件
  * ---------------------------------------------------------------------------
  * 这些清单原先住在 `test/guards/business-uds-transport.guard.test.ts`（380 行、5 类职责，
- * reviewer R4 / W-4 已点到尺寸与职责过载）。轮 5 把它们抽成数据模块，于是**同一份**清单
- * 同时被两条守卫消费（业务 UDS 守卫 + 传输 pin 闸门守卫），不会出现"第二份白名单"。
+ * reviewer R4 / W-4 已点到尺寸与职责过载）。轮 5 把它们抽成数据模块，于是守卫读的是**数据**
+ * 而不是散落在用例里的字面量，不会出现"第二份白名单"。
+ *
+ * 轮 6：`EXPLICIT_DIRECT_SWITCH_FILES`（允许 pin PI_ONEDEV_TRANSPORT 的文件）随
+ * `transport-pin-gate` 一并删除 —— 那个 env 开关已经从 `src/client-factory.ts` 里删掉了，
+ * 于是"谁能拧这个旋钮"不再是一个需要白名单的问题。
  *
  * 纪律：每个条目都必须带**可核对**的理由；守卫对清单做**双向对账**（点名了却没发生 ⇒ 红，
  * 发生了却没点名 ⇒ 红）。往这里加条目 = 放宽判据，必须能在工单里解释。
@@ -35,19 +39,6 @@ export const EXPLICIT_DIRECT_FILES: Record<string, string> = {
 	"test/guards/paging-signal.guard.test.ts": "分页取消在 Direct/UDS 两条传输上的落脚点",
 	"test/guards/pagination-live.guard.test.ts":
 		"活体分页互证（PI_ONEDEV_LIVE=1 才跑；对本机真实 OneDev 用产物客户端）",
-};
-
-/**
- * 允许把 `PI_ONEDEV_TRANSPORT` 显式设成 direct 的文件（差分/默认值守卫）。
- *
- * 轮 5 起这张表有**第二个消费者**：`transport-pin-gate` 的运行时闸门只对这些文件放行
- * （它们是"显式开关"的断言对象本身），其余任何文件在任何时机写 direct 都会被闸门记账。
- */
-export const EXPLICIT_DIRECT_SWITCH_FILES: Record<string, string> = {
-	"test/tool-transport-matrix.test.ts": "Direct/UDS 薄差分探针（显式切换，非业务回归）",
-	"test/guards/transport-defaults.guard.test.ts": "默认值与显式回退开关的守卫本体",
-	"test/guards/transport-pin-gate.guard.test.ts":
-		"闸门自证：逐种写法验证写入即记账，写完立即 drain 并复原（不改变生产默认）",
 };
 
 /**
@@ -86,5 +77,5 @@ export const DIST_ENTRY_WHITELIST: Record<string, string> = {
 	"test/guards/ready-blocking-filter.guard.test.ts":
 		"环境由 startFakeIssues() 间接装（fake-issues-server 内部经 startBusinessClient）；本文件断言 ready 的阻塞轴，不执行工具",
 	"test/tool-transport-matrix.test.ts":
-		"薄差分探针：自建 sandbox + writeConfig + 逐用例 stubEnv 装环境（不经业务夹具）",
+		"薄传输探针：自建 sandbox + writeConfig 装环境（不经业务夹具）",
 };

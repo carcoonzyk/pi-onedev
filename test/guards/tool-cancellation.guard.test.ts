@@ -72,7 +72,6 @@ async function startWorld(prefix: string): Promise<World> {
 	vi.stubEnv("PI_ONEDEV_CONFIG_FILE", sandbox.configPath);
 	vi.stubEnv("PI_ONEDEV_SOCKET_PATH", sandbox.socketPath);
 	vi.stubEnv("PI_ONEDEV_TOKEN", "");
-	vi.stubEnv("PI_ONEDEV_TRANSPORT", "");
 	return {
 		sandbox,
 		requests: fake.requests,

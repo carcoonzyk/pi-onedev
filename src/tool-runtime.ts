@@ -2,10 +2,11 @@
  * 工具执行的**横切运行时**（pi-onedev#45 从 929 行的 `src/index.ts` 拆出）。
  *
  * 三件事，全部与"具体哪个工具"无关：
- * 1. `makeClient` —— **唯一**的客户端入口（pi-onedev#175）：默认经 `client-factory` 返回
- *    UDS 客户端（JIT daemon；凭证只在 daemon 侧解析），`PI_ONEDEV_TRANSPORT=direct` 才是
- *    显式开发/回退。账号解析链（显式 account > PI_ONEDEV_TOKEN env > defaultAccount；
- *    token 优先于 vaultKey，vaultKey 经 pi-vault-rust 现取即用、不落盘）在工厂的 Direct 分支。
+ * 1. `makeClient` —— **唯一**的客户端入口（pi-onedev#175）：经 `client-factory` 返回
+ *    UDS 客户端（JIT daemon；凭证只在 daemon 侧解析）。**没有传输开关**（轮 6 删除了
+ *    `PI_ONEDEV_TRANSPORT`）：工厂恒返回 UDS，Direct 只能显式 `new DirectOneDevClient(...)`。
+ *    账号解析链（显式 account > PI_ONEDEV_TOKEN env > defaultAccount；token 优先于
+ *    vaultKey，vaultKey 经 pi-vault-rust 现取即用、不落盘）在工厂与 daemon 会话侧。
  * 2. `run` —— 把任何 throw 统一转成 vNext 结构化错误信封 `{status,code,message,hint?}`
  *    （裸字符串会让调用方去 parse prose 才能分支）。
  * 3. `stateConfig` —— 读 closedStates/reopenState（默认值 + 校验在 readStateConfig）。

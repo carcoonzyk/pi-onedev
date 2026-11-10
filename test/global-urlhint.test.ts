@@ -179,8 +179,4 @@ describe("onedev_issues tool surface (R2 #15/#13)", () => {
 		const parsed = JSON.parse(out.content[0].text) as { fields?: Record<string, unknown> };
 		expect(parsed.fields).toEqual(FIELDS);
 	});
-
-	it("cleanup env ⟶ 生产默认传输仍是 UDS（没有残留的 direct 覆盖）", () => {
-		expect(process.env.PI_ONEDEV_TRANSPORT ?? "").toBe("");
-	});
 });

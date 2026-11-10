@@ -101,8 +101,7 @@ export function installBusinessEnv(opts: BusinessAccountOptions): string {
 	vi.stubEnv("PI_ONEDEV_SOCKET_PATH", box.socketPath);
 	vi.stubEnv("PI_ONEDEV_TOKEN", "");
 	vi.stubEnv("PI_ONEDEV_SERVER", "");
-	// 生产默认（空字符串 = 不设变量）⇒ UDS；显式 direct 只允许在差分/适配器守卫里出现。
-	vi.stubEnv("PI_ONEDEV_TRANSPORT", "");
+	// 轮 6：传输没有 env 旋钮（工厂恒 UDS），故这里也不再 stub PI_ONEDEV_TRANSPORT。
 	vi.stubEnv("PI_ONEDEV_DAEMON_LOG", box.logPath);
 	for (const [key, value] of Object.entries(opts.extraEnv ?? {})) vi.stubEnv(key, value);
 	return configPath;

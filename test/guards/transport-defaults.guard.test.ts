@@ -2,8 +2,10 @@
  * 守卫：传输默认值与"禁止静默回退"（pi-onedev#175；决议 #165 / 规划 §W5）。
  *
  * 三条判据：
- *  1. **默认 = UDS**：`makeClient()` 返回 `UdsOneDevClient`（经 JIT daemon 建连）；
- *     `PI_ONEDEV_TRANSPORT=direct` 是**显式**开发/回退开关，未知取值响亮报错（不静默当 uds）。
+ *  1. **恒 = UDS**（轮 6）：`makeClient()` 返回 `UdsOneDevClient`（经 JIT daemon 建连）。
+ *     `PI_ONEDEV_TRANSPORT` 这个 env 开关已从工厂删除 —— 设什么取值都**不再有效果**，
+ *     所以"业务用例把传输钉成 direct"在语义上不可能发生（不是被禁止，是没有旋钮）。
+ *     Direct 只能由显式 `new DirectOneDevClient(...)` 构造（差分/适配器/故障注入）。
  *  2. **无静默回退**：daemon 不可用（这里是运行时目录是 symlink ⇒ DAEMON_SOCKET_INSECURE）
  *     必须原样抛出 `DAEMON_*`；假上游必须收到 **0** 个请求 —— 证明没有任何 `catch → Direct`。
  *     另加**census**：Pi 侧客户端构造只允许 `client-factory.ts` 一处；daemon 侧唯一合法的
@@ -28,7 +30,6 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync } from "n
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { transportKind } from "../../src/client-factory.js";
 import { DirectOneDevClient } from "../../src/client.js";
 import { OneDevError } from "../../src/runtime/error.js";
 import { makeClient } from "../../src/tool-runtime.js";
@@ -45,18 +46,11 @@ import {
 import { moduleSpecifiers } from "../support/module-specifiers.js";
 import { fallbackInCatchSites, newExpressionCounts } from "../support/source-census.js";
 import { collectToolExecutors } from "../support/tool-surface-snapshot.js";
-import { allowExplicitTransportSwitch } from "../support/transport-pin-gate.js";
 
 const ENTRY = new URL("../../dist/index.js", import.meta.url).href;
 const SRC = path.resolve(import.meta.dirname, "../../src");
 
 const boxes: Sandbox[] = [];
-// 🔴 显式 opt-out（pi-onedev#175 轮 5）：本文件是"显式 direct 开关"的断言对象本身，
-// 所以它写 PI_ONEDEV_TRANSPORT=direct / "dial-up" 是**被测行为**，不是绕开生产默认。
-// 作用域 = 本文件的每个用例（setup 的 afterEach 会复位）；白名单与调用点双向对账见
-// test/guards/transport-pin-gate.guard.test.ts。
-beforeEach(() => allowExplicitTransportSwitch("默认值守卫：显式 direct 是断言对象"));
-
 afterEach(() => {
 	vi.unstubAllEnvs();
 	for (const box of boxes.splice(0)) cleanupSandbox(box);
@@ -69,16 +63,15 @@ function sandbox(prefix: string): Sandbox {
 }
 
 /**
- * 把环境指向沙箱。`transport` 缺省为 **uds**（空字符串 = 不设变量 = 生产默认）。
- * 全局夹具 `test/setup.ts` **不再**给业务用例钉 direct（轮 3 已删除，且 setup 的
- * `beforeAll` 会拒绝任何全局 direct）；这里的显式 `stubEnv` 只是把 daemon 路径与
- * 凭证关进本用例的 sandbox，不是"覆盖一个全局 pin"。
+ * 把环境指向沙箱（配置 + socket + 清空 env token）。
+ *
+ * 轮 6 起传输没有 env 旋钮：`makeClient()` 恒返回 UDS，故这里也不 stub
+ * `PI_ONEDEV_TRANSPORT`（那个键在生产里已无人读取）。
  */
-function pointEnvAt(box: Sandbox, transport = ""): void {
+function pointEnvAt(box: Sandbox): void {
 	vi.stubEnv("PI_ONEDEV_CONFIG_FILE", box.configPath);
 	vi.stubEnv("PI_ONEDEV_SOCKET_PATH", box.socketPath);
 	vi.stubEnv("PI_ONEDEV_TOKEN", "");
-	vi.stubEnv("PI_ONEDEV_TRANSPORT", transport);
 }
 
 function causeCode(err: unknown): string | undefined {
@@ -132,7 +125,7 @@ function srcSources(): Array<{ rel: string; text: string }> {
 }
 
 describe("guard: 传输默认值 = UDS，direct 只允许显式（pi-onedev#175）", () => {
-	it("默认 makeClient() ⇒ UdsOneDevClient；显式 direct ⇒ DirectOneDevClient", async () => {
+	it("makeClient() 恒返回 UdsOneDevClient（真 daemon）", async () => {
 		const box = sandbox("w5-td-default-");
 		const fake = await startFakeOneDev(() => ({ status: 200, body: [] }));
 		writeConfig(box.configPath, { work: { server: fake.base, token: "tok-td" } }, "work");
@@ -147,29 +140,44 @@ describe("guard: 传输默认值 = UDS，direct 只允许显式（pi-onedev#175�
 			(uds as unknown as { close(): void }).close();
 		}
 
-		vi.stubEnv("PI_ONEDEV_TRANSPORT", "direct");
-		const direct = await makeClient(undefined);
-		try {
-			expect(direct).toBeInstanceOf(DirectOneDevClient);
-		} finally {
-			(direct as unknown as { dispose(): void }).dispose();
-		}
+		// 轮 6：Direct 不再经工厂取得（env 开关已删）。显式构造那条路径由 14 个差分/适配器
+		// 文件覆盖（EXPLICIT_DIRECT_FILES 的构造点计数守卫），这里不重复造第二个构造点。
 		await fake.close();
 	});
 
-	it("未知传输取值 ⇒ 结构化 CONFIG_INVALID，不静默当 uds、也不启动 daemon", () => {
-		const box = sandbox("w5-td-unknown-");
-		writeConfig(box.configPath, { work: { server: "http://127.0.0.1:9", token: "tok-x" } }, "work");
-		pointEnvAt(box, "dial-up");
-		expect(() => transportKind()).toThrowError(OneDevError);
-		try {
-			transportKind();
-		} catch (err) {
-			expect(causeCode(err)).toBe("CONFIG_INVALID");
-			expect((err as Error).message).toContain("PI_ONEDEV_TRANSPORT");
+	it("PI_ONEDEV_TRANSPORT 在语义上已不存在：设成 direct（任意大小写/任意取值）仍返回 UdsOneDevClient", async () => {
+		const box = sandbox("w5-td-noknob-");
+		const fake = await startFakeOneDev(() => ({ status: 200, body: [] }));
+		writeConfig(box.configPath, { work: { server: fake.base, token: "tok-noknob" } }, "work");
+		pointEnvAt(box);
+
+		// 轮 6 的换向：不是"禁止把 env 钉成 direct"，而是**这个旋钮被删掉了**。
+		// 因此判据是行为层的：无论写什么取值（合法 direct / 大写 / 空白包裹 / 曾经的非法值），
+		// 工厂都只返回 UDS 客户端，且请求真的经 daemon 打到上游。
+		const values = ["direct", "DIRECT", " Direct\n", "dial-up"];
+		for (const value of values) {
+			vi.stubEnv("PI_ONEDEV_TRANSPORT", value);
+			const cli = await makeClient(undefined);
+			try {
+				expect(
+					cli,
+					`PI_ONEDEV_TRANSPORT=${JSON.stringify(value)} 又把工厂切到了 Direct —— env 开关长回来了`
+				).not.toBeInstanceOf(DirectOneDevClient);
+				expect(cli).toBeInstanceOf(UdsOneDevClient);
+				await cli.get("/issues", { offset: 0, count: 1 });
+			} finally {
+				// 收尾对两种实现都安全：这样"红"只会来自上面的断言，不会来自 teardown 的形状差异。
+				const closable = cli as unknown as { close?: () => void; dispose?: () => void };
+				closable.close?.();
+				closable.dispose?.();
+			}
 		}
-		expect(existsSync(box.socketPath)).toBe(false);
-		expect(existsSync(box.lockPath)).toBe(false);
+		expect(socketExists(box), "UDS 客户端没有真的建连").toBe(true);
+		expect(
+			fake.requests.length,
+			"请求没有经 daemon 打到上游（每个取值都该有一次真实往返）"
+		).toBeGreaterThanOrEqual(values.length);
+		await fake.close();
 	});
 });
 
@@ -186,7 +194,6 @@ describe("guard: daemon 不可用 ⇒ DAEMON_* 向上抛，禁止 catch→Direct
 		vi.stubEnv("PI_ONEDEV_CONFIG_FILE", box.configPath);
 		vi.stubEnv("PI_ONEDEV_TOKEN", "");
 		vi.stubEnv("PI_ONEDEV_SOCKET_PATH", path.join(link, "daemon.sock"));
-		vi.stubEnv("PI_ONEDEV_TRANSPORT", "");
 
 		const err = await makeClient(undefined).catch((e: unknown) => e);
 		expect(err).toBeInstanceOf(OneDevError);
@@ -202,8 +209,9 @@ describe("guard: daemon 不可用 ⇒ DAEMON_* 向上抛，禁止 catch→Direct
 		//    🔴 判据是**出现次数**（AST NewExpression 计数），不是"哪些文件包含过这个前缀"：
 		//    同一文件里第二处构造必须让计数变 2（reviewer R2 的变异 M-2 正是被按文件去重吃掉）。
 		const sources = srcSources();
+		//    轮 6：Pi 侧**零** Direct 构造（工厂恒 UDS，env 开关已删）。Pi 侧要 Direct 只能显式
+		//    new，而 test/ 的那批显式构造由 business-uds 守卫按出现次数双向对账。
 		expect(newExpressionCounts(sources, "DirectOneDevClient")).toEqual({
-			"client-factory.ts": 1,
 			"sessions/store.ts": 1,
 		});
 		expect(newExpressionCounts(sources, "UdsOneDevClient")).toEqual({ "client-factory.ts": 1 });
@@ -232,14 +240,6 @@ describe("guard: daemon 不可用 ⇒ DAEMON_* 向上抛，禁止 catch→Direct
 		const sessionImporters = importersOfModule("sessions");
 		expect(sessionImporters).toEqual(["daemon/diagnostics.ts", "daemon/runtime.ts"]);
 		expect(sessionImporters.every((f) => f.startsWith("daemon/"))).toBe(true);
-
-		// ④ 工厂里唯一的直连入口就是显式开关那一行（不是"某个分支里恰好也 new 了一个"）。
-		const source = readFileSync(path.join(SRC, "client-factory.ts"), "utf8");
-		expect(source).toContain('if (transportKind() === "direct") return directClient(account);');
-		const start = source.indexOf("async function directClient");
-		expect(start).toBeGreaterThan(0);
-		const end = source.indexOf("\n}", start);
-		expect(source.slice(start, end)).toContain("new DirectOneDevClient(");
 
 		// ⑤ 全 src（含 daemon/sessions）任何文件都不得把 Direct 构造写进 catch（静默回退的形态）。
 		//    两种缩写都要抓：直接 `new DirectOneDevClient(` 与经 `directClient(...)` 转发
@@ -285,7 +285,6 @@ describe("guard: 零-op 预检不启动 daemon（零 HTTP / 零 vault / 零 spaw
 		vi.stubEnv("PI_ONEDEV_CONFIG_FILE", box.configPath);
 		vi.stubEnv("PI_ONEDEV_TOKEN", "");
 		vi.stubEnv("PI_ONEDEV_SOCKET_PATH", path.join(link, "daemon.sock"));
-		vi.stubEnv("PI_ONEDEV_TRANSPORT", "");
 		vi.stubEnv("PI_VAULT_BIN", vault.bin);
 		return vault;
 	}
