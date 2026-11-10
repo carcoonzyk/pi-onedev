@@ -41,9 +41,15 @@ if (!Array.isArray(EXPECTED_ONEDEV_TOOLS) || EXPECTED_ONEDEV_TOOLS.length === 0)
 
 /** 收集注册面：只实现本插件真正调用到的成员，其余一律缺失（缺失即意外使用）。 */
 const defs = [];
+const commands = [];
 const fakeApi = {
 	registerTool(def) {
 		defs.push(def);
+	},
+	// 这一行同时是一份**声明**：本插件对宿主扩展 API 的依赖恰好是这两个成员。
+	// pi-onedev#176 起 `/onedev-doctor` 是 registerCommand 注册的**用户命令**（不是工具）。
+	registerCommand(name, options) {
+		commands.push({ name, options });
 	},
 };
 
@@ -51,6 +57,17 @@ mod.default(fakeApi);
 
 const names = defs.map((d) => d.name);
 const diff = diffToolSurface(names);
+
+// 用户命令面也核一次（#176）：恰好一个 onedev-doctor，且它没有混进工具面。
+const commandNames = commands.map((c) => c.name);
+if (commandNames.length !== 1 || commandNames[0] !== "onedev-doctor") {
+	console.error(`✗ 用户命令面不一致：期望 ["onedev-doctor"]，实际 ${JSON.stringify(commandNames)}`);
+	process.exit(1);
+}
+if (typeof commands[0].options?.handler !== "function") {
+	console.error("✗ /onedev-doctor 缺少 handler（命令不可执行）");
+	process.exit(1);
+}
 
 // 名单之外，label / execute 缺失也要抓——它们是工具可用的前提。
 const incomplete = defs.filter(
@@ -64,5 +81,7 @@ if (!toolSurfaceOk(diff) || incomplete.length > 0) {
 	process.exit(1);
 }
 
-console.log(`TOOL SURFACE: GREEN (${names.length} 个工具，与名单精确一致：${names.join(", ")})`);
+console.log(
+	`TOOL SURFACE: GREEN (${names.length} 个工具，与名单精确一致：${names.join(", ")}) + 1 个用户命令（${commandNames[0]}）`
+);
 process.exit(0);
