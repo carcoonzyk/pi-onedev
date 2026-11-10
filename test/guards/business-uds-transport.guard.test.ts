@@ -12,20 +12,28 @@
  * **判据由写法决定，就永远有下一种写法** —— 这是四轮 mutation_probes_passed: false 的根因。
  *
  * 轮 6 不再加判据，而是把被守的机制删掉：`src/client-factory.ts` 不再读
- * PI_ONEDEV_TRANSPORT（工厂恒返回 UDS）。于是本文件只剩三条**不依赖拼写**的判据：
+ * PI_ONEDEV_TRANSPORT（工厂恒返回 UDS）。
+ *
+ * 🔴 轮 7：本文件的**构造点静态 census 已删除**（第 5 次拼写逃逸：
+ * `P1:direct-construction-census-spelling-escape`）。它现在住在**运行时**：
+ * `test/setup.ts` 的 `afterEach` 结算 `src/runtime/direct-construction-census.ts` 的构造计数，
+ * 判据 `test/support/direct-construction-judge.ts`，守卫
+ * `test/guards/direct-construction.guard.test.ts`。别名 / 命名空间 / 动态 import 都过构造函数，
+ * 于是"数构造点"不再需要认识任何拼写。本文件只留**行为与接线**判据：
  *
  *  1. **消费者 census**：调用 `.execute(` 的文件必须**真的调用**了装环境的原语
  *     （AST 的 CallExpression，不是"import 过"）；
- *  2. **构造点计数**：业务面上出现 `new DirectOneDevClient(` 就红，且白名单
- *     `EXPLICIT_DIRECT_FILES` 双向对账（多一条 / 少一条都红）。旋钮没了之后，显式构造
- *     是拿到 Direct 的**唯一**途径，所以这条守得住（判据是 AST 节点计数，不是拼写）；
- *  3. **行为**：业务函数经 `makeClient()` 默认 UDS 真的打到假上游
- *     （daemon socket 出现 + 上游收到请求 + 客户端不是 Direct 实例）。
+ *  2. **行为**：业务函数经 `makeClient()` 默认 UDS 真的打到假上游
+ *     （daemon socket 出现 + 上游收到请求 + 客户端不是 Direct 实例）；
+ *  3. **夹具接线**：四条 `fake-*-server` 必须经 `startBusinessClient({ server: … })` 建客户端
+ *     （业务用例的 cli 就是它给的；绕开它就没有真 UDS）；
+ *  4. **矩阵薄探针**：每个工具最多 1 条代表调用（不养第二套业务断言）。
  *
  * 🔴 变异自证（可编译破坏 → 精确红 → 原子还原，日志见证据目录）：
  *   - 删掉某业务文件的 `installBusinessEnv({server})`（保留 import）⇒ 用例 1 点名该文件；
- *   - 在业务文件里加一处 `new DirectOneDevClient(` ⇒ 用例 2 红并点名文件；
- *   - 矩阵 CALLS 每工具 2 条 ⇒ 用例 4 红。
+ *   - 矩阵 CALLS 每工具 2 条 ⇒ 用例 4 红；
+ *   - （构造轴）业务文件构造 Direct ⇒ 现在的红点是 `test/setup.ts` 的 afterEach 结算，
+ *     见 `test/guards/direct-construction.guard.test.ts` 的变异自证。
  */
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -37,16 +45,11 @@ import {
 	arrayLiteralElements,
 	identifierCallSites,
 	methodCallSites,
-	newExpressionCounts,
 	repoRel,
 	stringLiteralMentions,
 	tsFilesUnder,
 } from "../support/source-census.js";
-import {
-	BUSINESS_ENV_INSTALLERS,
-	DIST_ENTRY_WHITELIST,
-	EXPLICIT_DIRECT_FILES,
-} from "../support/transport-whitelists.js";
+import { BUSINESS_ENV_INSTALLERS, DIST_ENTRY_WHITELIST } from "../support/transport-whitelists.js";
 
 // 🔴 reviewer R3 / W-5：探针与被测链路必须同图。客户端来自 dist（生产加载的那份），
 // 业务函数也必须来自 dist —— src 的类型只作编译期引用（运行时不加载第二个模块图）。
@@ -166,53 +169,6 @@ describe("guard: 业务回归跑在真 UDS 上（pi-onedev#175 轮 6）", () => 
 		}
 	});
 
-	it("显式 Direct 构造只出现在点名文件里（按出现次数，不是按文件）", () => {
-		const counts = newExpressionCounts(testFiles(), "DirectOneDevClient");
-		const unexpected = Object.entries(counts).filter(([rel]) => !(rel in EXPLICIT_DIRECT_FILES));
-		expect(
-			unexpected,
-			"这些文件在业务/注册面上直接构造了 Direct 客户端（应改用 business-runtime-fixture 的真 UDS）"
-		).toEqual([]);
-		// 白名单双向对账：点名了却不再构造 ⇒ 过期（有人偷偷放宽了判据）；没点名却构造 ⇒ 上面已红。
-		expect(Object.keys(counts).sort(), "显式 Direct 构造点清单与白名单必须逐条相等").toEqual(
-			Object.keys(EXPLICIT_DIRECT_FILES).sort()
-		);
-		// 假上游夹具本身必须走真实 UDS 客户端（业务用例的 cli 就是它给的）。
-		for (const rel of [
-			"test/support/fake-issue-server.ts",
-			"test/support/fake-issues-server.ts",
-			"test/support/fake-act-server.ts",
-			"test/support/fake-links-server.ts",
-		]) {
-			const file = testFiles().find((f) => f.rel === rel);
-			expect(file, `缺少 ${rel}`).toBeDefined();
-			expect(file?.text).toContain("startBusinessClient({ server:");
-		}
-
-		// 正控：同一文件两处构造 ⇒ 计数 2（R2 的 M-2 正是被"按文件去重"吃掉的）。
-		const twice = newExpressionCounts(
-			[
-				{
-					rel: "probe.ts",
-					text: "const a = new DirectOneDevClient(x);\nconst b = new DirectOneDevClient(y);\n",
-				},
-			],
-			"DirectOneDevClient"
-		);
-		expect(twice["probe.ts"]).toBe(2);
-		// 负控：注释/字符串里的同名文本不是构造点。
-		const noise = newExpressionCounts(
-			[
-				{
-					rel: "probe.ts",
-					text: '// new DirectOneDevClient(x) 只是注释\nconst s = "new DirectOneDevClient(y)";\n',
-				},
-			],
-			"DirectOneDevClient"
-		);
-		expect(noise).toEqual({});
-	});
-
 	it(
 		"业务函数经 makeClient 默认 UDS 真的打到假上游（socket + 请求 + 非 Direct 实例）",
 		{ timeout: 60_000 },
@@ -240,6 +196,23 @@ describe("guard: 业务回归跑在真 UDS 上（pi-onedev#175 轮 6）", () => 
 			}
 		}
 	);
+
+	it("四条假上游夹具都经 startBusinessClient 装真 UDS 客户端", () => {
+		const files = testFiles();
+		for (const rel of [
+			"test/support/fake-issue-server.ts",
+			"test/support/fake-issues-server.ts",
+			"test/support/fake-act-server.ts",
+			"test/support/fake-links-server.ts",
+		]) {
+			const file = files.find((f) => f.rel === rel);
+			expect(file, `缺少 ${rel}`).toBeDefined();
+			expect(
+				file?.text,
+				`${rel} 没走 startBusinessClient（业务用例会拿不到真 UDS 客户端）`
+			).toContain("startBusinessClient({ server:");
+		}
+	});
 
 	it("传输矩阵退化为薄探针：每个工具最多 1 条代表调用", () => {
 		const matrix = testFiles().filter((f) => f.rel === "test/tool-transport-matrix.test.ts");

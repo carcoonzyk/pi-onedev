@@ -141,7 +141,7 @@ describe("guard: 传输默认值 = UDS，direct 只允许显式（pi-onedev#175�
 		}
 
 		// 轮 6：Direct 不再经工厂取得（env 开关已删）。显式构造那条路径由 14 个差分/适配器
-		// 文件覆盖（EXPLICIT_DIRECT_FILES 的构造点计数守卫），这里不重复造第二个构造点。
+		// 文件覆盖（test/ 侧的运行时构造结算守卫），这里不重复造第二个构造点。
 		await fake.close();
 	});
 

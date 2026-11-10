@@ -38,6 +38,7 @@ import type {
 	ReadOptions,
 	RequestOptions,
 } from "./runtime/contract.js";
+import { noteDirectConstruction } from "./runtime/direct-construction-census.js";
 import { OneDevError } from "./runtime/error.js";
 import { configInvalidCause, httpStatusCause } from "./runtime/failure.js";
 import { assertCleanStringBody } from "./runtime/http-wire.js";
@@ -86,6 +87,9 @@ export class DirectOneDevClient implements OneDevClientContract {
 	private readonly meFlight: SingleFlight<User>;
 
 	constructor(account: ResolvedAccount, transport?: HttpTransport) {
+		// 🔴 运行时构造计数（pi-onedev#175 轮 7）：任何形态的 Direct 构造都在这里经过，
+		// 于是"业务用例不得直接构造 Direct"的判据不再依赖拼写。见 runtime/direct-construction-census.ts。
+		noteDirectConstruction();
 		let parsed: URL;
 		try {
 			parsed = new URL(account.server);

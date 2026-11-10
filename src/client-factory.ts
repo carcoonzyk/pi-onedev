@@ -8,8 +8,10 @@
  *  1. **没有传输开关**（轮 6）：`PI_ONEDEV_TRANSPORT` 这个旋钮已被删除 —— 本文件恒返回 UDS。
  *     于是"业务用例不得把传输钉成 direct"不再靠静态分析去追等价写法（别名 / 动态 env /
  *     动态 import 每堵一种就开另一种，r1–r5 四连逃逸），而是**没有旋钮可拧**：Direct 只能由
- *     显式 `new DirectOneDevClient(...)` 构造（差分/适配器/故障注入），那条路径在 test/ 由
- *     `EXPLICIT_DIRECT_FILES` 的 **AST 构造点计数 + 双向对账**守卫。
+ *     显式 `new DirectOneDevClient(...)` 构造（差分/适配器/故障注入）。那条路径由**运行时**
+ *     守卫把守（轮 7）：构造函数记账（`runtime/direct-construction-census.ts`）+
+ *     `test/setup.ts` 的 afterEach 结算，白名单是 `EXPLICIT_DIRECT_FILES`——
+ *     判据是"谁真的构造了"，不是"源码里怎么写"，所以别名/命名空间/动态 import 都逃不掉。
  *  2. **禁止静默回退**：daemon 不可达/不兼容/本地不安全一律向上抛结构化 `DAEMON_*`。
  *     本文件没有任何 `catch` —— 没有可回退的路径，也就没有可被悄悄打开的回退开关。
  *  3. **UDS 路径不解析凭证**：这里只构造无 token 的账号描述；vault 只由 daemon 会话调用

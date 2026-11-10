@@ -152,7 +152,7 @@ describe("传输探针：四工具经真 UDS 各跑一条代表调用（pi-onede
 			(udsClient as unknown as { close(): void }).close();
 		}
 		// 显式构造（`new DirectOneDevClient(...)`）的路径由 14 个差分/适配器文件覆盖
-		// （EXPLICIT_DIRECT_FILES 的构造点计数守卫）；这里只钉工厂的唯一产出。
+		// （test/ 侧的运行时构造结算守卫）；这里只钉工厂的唯一产出。
 	});
 
 	it(
