@@ -15,6 +15,7 @@ import {
 	type Sandbox,
 	cleanupSandbox,
 	collectChildJson,
+	daemonLogEvents,
 	daemonPid,
 	ensureDaemonChild,
 	ensureDaemonInProcess,
@@ -88,7 +89,7 @@ describe("JIT 单实例：跨进程启动竞态（#166 §1）", () => {
 
 describe("陈旧 socket：只有持锁 daemon 可以回收（#166 §1/§3）", () => {
 	it(
-		"预置指向死进程的 socket ⇒ 持锁 daemon 回收并重建（新 inode）",
+		"预置指向死进程的 socket ⇒ 持锁 daemon 回收并重建（replacedStale 事实）",
 		{ timeout: 30_000 },
 		async () => {
 			const sb = makeSandbox("w3-jit-stale-");
@@ -104,7 +105,18 @@ describe("陈旧 socket：只有持锁 daemon 可以回收（#166 §1/§3）", (
 
 			const started = await ensureDaemonInProcess(sb);
 			expect(started.spawned).toBe(true);
-			expect(socketIno(sb)).not.toBe(staleIno);
+			// 🔴 判据换**强**（pi-onedev#176 施工期实测的 flake，不是本票引入）：
+			// 旧断言是"新 inode 号 ≠ 旧 inode 号"，但内核在 unlink 后**复用刚释放的 inode 号**
+			// （实测约 1/5 概率假红）。号码不同可以是巧合；真正的不变量是"持锁 daemon 自己
+			// 记录了它回收了陈旧 socket"（replacedStale=true）+ 当前路径确实是 socket。
+			// 这条比号码比较更强：它判的是 daemon 的动作事实，而不是文件系统的分配序号。
+			const startedEvent = daemonLogEvents(sb).find((e) => e.event === "daemon-started");
+			expect(
+				startedEvent?.replacedStale,
+				`持锁 daemon 必须记录 replacedStale=true（实际事件：${JSON.stringify(startedEvent)}）`
+			).toBe(true);
+			expect(staleIno).not.toBeNull();
+			expect(socketIno(sb)).not.toBeNull();
 			expect(lstatSync(sb.socketPath).isSocket()).toBe(true);
 
 			const cli = new UdsOneDevClient({

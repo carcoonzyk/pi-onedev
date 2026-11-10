@@ -210,6 +210,24 @@ function daemonEnvFor(
 	return { PI_ONEDEV_DAEMON_LOG: sandbox.logPath, ...extra };
 }
 
+/**
+ * 读 daemon 的 JSONL 诊断日志（事件面证据）。
+ *
+ * 为什么要一个公共入口：daemon 是 detached + stdio:"ignore" 的，它自己的动作事实
+ * （replacedStale / drained / socketRemoved…）只写在这份日志里；多处各写一份解析就会
+ * 各错一版。缺失/损坏 ⇒ 空数组（调用方据此判红，而不是抛错）。
+ */
+export function daemonLogEvents(sandbox: Sandbox): Array<Record<string, unknown>> {
+	try {
+		return readFileSync(sandbox.logPath, "utf8")
+			.split("\n")
+			.filter((line) => line.length > 0)
+			.map((line) => JSON.parse(line) as Record<string, unknown>);
+	} catch {
+		return [];
+	}
+}
+
 export function readStateFile(sandbox: Sandbox): Record<string, unknown> | null {
 	try {
 		return JSON.parse(readFileSync(sandbox.statePath, "utf8")) as Record<string, unknown>;
