@@ -138,6 +138,11 @@ describe("doctor 验收矩阵（pi-onedev#176）", () => {
 		expect(itemOf(report, "daemon.hello").detail).toContain("doctor 的标准 JIT 路径");
 		expect(report.notes.join("\n")).toContain("doctor 的标准 JIT 路径");
 		expect(itemOf(report, "upstream.me").status).toBe("PASS");
+		// 三项协议观测都真的读到了（删掉 gather-probe 里的 readObservation ⇒ 这里 FAIL）。
+		expect(itemOf(report, "protocol.violations").status).toBe("PASS");
+		expect(itemOf(report, "protocol.evicted-overflowed").status).toBe("PASS");
+		// me 缓存年龄来自客户端自己的写入时刻（删掉 meCacheStamp ⇒ 变成"me 缓存=无"）。
+		expect(itemOf(report, "account.session").detail).toContain("me 缓存年龄=");
 		expect(report.summary.verdict).toBe("HEALTHY");
 		assertAllItemsPresent(report);
 		assertNoCanary(report);
@@ -289,6 +294,9 @@ describe("doctor 验收矩阵（pi-onedev#176）", () => {
 		expect(upstream.detail).toContain("401");
 		expect(itemOf(report, "account.credential").status).toBe("FAIL");
 		expect(itemOf(report, "account.credential").detail).toContain("401");
+		// 最近错误的**阶段与尝试次数**来自结构化病因（删掉 lastAuth.phase/attempts ⇒ 这里没有 code/phase）。
+		expect(itemOf(report, "runtime.recent-error").detail).toContain("code=HTTP_STATUS");
+		expect(itemOf(report, "runtime.recent-error").detail).toContain("phase=response");
 		expect(report.summary.verdict).toBe("UNHEALTHY");
 		// 会话级 single-flight 刷新：首发 401 ⇒ 重取凭证再试一次 ⇒ 至少 2 次上游请求。
 		await waitFor(() => srv.requests.length >= 2, 5000, "401 单刷重试");
