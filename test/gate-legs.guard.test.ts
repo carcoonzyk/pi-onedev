@@ -140,26 +140,38 @@ describe("guard: gate.sh 腿接线（pi-onedev#45 / #46）", () => {
 		expect(r.out).toContain("GUARD INVENTORY: GREEN");
 	});
 
-	it("🔴 反证 · 7 条腿逐条注入失败，每条都必须传播（腿被 `|| true` 阉割 ⇒ 红）", () => {
-		// 逐腿收集问题而不是首错即抛：一次跑完 7 条，让缺陷清单完整可读。
-		const problems: string[] = [];
-		for (const [i, leg] of REQUIRED_LEGS.entries()) {
-			const r = probeGate(`run ${leg}`);
-			const codes = summaryCodes(r.out);
-			if (r.status === 0) problems.push(`${leg}: 该腿判红却 gate exit 0（失败被吞掉）`);
-			if (!r.out.includes("GATE: HAS RED")) problems.push(`${leg}: 未打印 GATE: HAS RED`);
-			if (codes[leg] !== undefined && codes[leg] === "0")
-				problems.push(`${leg}: 汇总表记 0（腿自身已失败 ⇒ || true 家族把退出码吃掉了）`);
-			if (codes[leg] === undefined) problems.push(`${leg}: 汇总表缺少该腿的退出码行`);
-			// 首错即停：该腿之后一条都不许派发（`|| true` 会让后续腿照跑）。
-			const expected = REQUIRED_LEGS.slice(0, i + 1).map((l) => `run ${l}`);
-			if (r.dispatched.join(",") !== expected.join(","))
-				problems.push(
-					`${leg}: 首错即停失效（实际派发 ${JSON.stringify(r.dispatched)}，期望 ${JSON.stringify(expected)}）`
-				);
-		}
-		expect(problems, `腿失败传播缺陷：\n${problems.join("\n")}`).toEqual([]);
-	});
+	// 🔴 超时预算是**负载预算**，不是语义边界（pi-onedev#172 轮 3）。
+	//
+	// 本条在**一次 `it`** 里 spawn `gate.sh` 7 次（每条腿一次注入），单跑约 3.4s；它第一次
+	// 合入时正赶上 `test` 腿 83 files / 769 tests 的并行负载，于是 3/3 次被 vitest 的默认
+	// 5000ms 判成 `Test timed out in 5000ms` —— 门禁因此非确定（单文件复跑 1× PASS）。
+	// 判别力来自「7 条腿逐条注入 + 汇总表逐腿退出码 + 首错即停」，不来自它跑得多快：
+	// 用例数量增长（本仓正单向增长）不该让它假红。故显式抬到 60s；子进程自己也已有
+	// 120s 预算，两层都**不改变**任何断言语义。
+	it(
+		"🔴 反证 · 7 条腿逐条注入失败，每条都必须传播（腿被 `|| true` 阉割 ⇒ 红）",
+		() => {
+			// 逐腿收集问题而不是首错即抛：一次跑完 7 条，让缺陷清单完整可读。
+			const problems: string[] = [];
+			for (const [i, leg] of REQUIRED_LEGS.entries()) {
+				const r = probeGate(`run ${leg}`);
+				const codes = summaryCodes(r.out);
+				if (r.status === 0) problems.push(`${leg}: 该腿判红却 gate exit 0（失败被吞掉）`);
+				if (!r.out.includes("GATE: HAS RED")) problems.push(`${leg}: 未打印 GATE: HAS RED`);
+				if (codes[leg] !== undefined && codes[leg] === "0")
+					problems.push(`${leg}: 汇总表记 0（腿自身已失败 ⇒ || true 家族把退出码吃掉了）`);
+				if (codes[leg] === undefined) problems.push(`${leg}: 汇总表缺少该腿的退出码行`);
+				// 首错即停：该腿之后一条都不许派发（`|| true` 会让后续腿照跑）。
+				const expected = REQUIRED_LEGS.slice(0, i + 1).map((l) => `run ${l}`);
+				if (r.dispatched.join(",") !== expected.join(","))
+					problems.push(
+						`${leg}: 首错即停失效（实际派发 ${JSON.stringify(r.dispatched)}，期望 ${JSON.stringify(expected)}）`
+					);
+			}
+			expect(problems, `腿失败传播缺陷：\n${problems.join("\n")}`).toEqual([]);
+		},
+		{ timeout: 60_000 }
+	);
 
 	it("每条腿在 package.json 里都有对应脚本（悬空腿名 ⇒ 门禁跑到即报错）", () => {
 		for (const leg of REQUIRED_LEGS) {
