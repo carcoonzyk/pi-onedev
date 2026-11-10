@@ -33,6 +33,7 @@
 
 import type { ListCompleteness } from "../list-envelope.js";
 import type { User } from "../types.js";
+import type { PoolStats } from "./transport.js";
 
 /** 受约束的 HTTP 方法面（客户端只允许这四种，见 http-wire.ts 的路径护栏）。 */
 export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
@@ -182,6 +183,14 @@ export interface ClientMetricsSnapshot {
 	me: MeStats;
 	queue: QueueStats;
 	connections: ConnectionStats;
+	/**
+	 * 本代 scoped 连接池的真实事实（pi-onedev#174）。
+	 *
+	 * 🔴 只在 daemon 路径（每代注入一份池）出现：Direct 路径没有池，字段缺席而不是「全 0」——
+	 * 两者必须可区分（「没测量」≠「测到 0」）。queue 三值在有池时取自这里，因此
+	 * waiting/maxWaiting/waitMsTotal 是**真值**，不是 W1 的恒 0 接线位。
+	 */
+	pool?: PoolStats;
 }
 
 /**

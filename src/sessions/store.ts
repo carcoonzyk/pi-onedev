@@ -18,9 +18,11 @@
  *     等待；刷新 = 重新解析凭证 + 新一代；每条请求最多重试**一次**（重试路径不再刷新）。
  */
 import { DirectOneDevClient } from "../client.js";
+import { type PoolOptions, createPool } from "../daemon/pool.js";
 import { type SecretSink, createSecretSink } from "../daemon/secrets.js";
 import { accountScopeKey, accountSessionKey } from "../protocol/account.js";
 import type { AccountDescriptor } from "../protocol/messages.js";
+import type { HttpTransport } from "../runtime/transport.js";
 import type { ResolvedAccount } from "../types.js";
 import { type VaultFetcher, resolveCredential } from "../vault.js";
 import { credentialMaterialFingerprint, identityFingerprint } from "./identity.js";
@@ -44,12 +46,25 @@ export class SessionStore {
 	private readonly env: NodeJS.ProcessEnv;
 	private readonly fetcher: VaultFetcher | undefined;
 	private readonly now: () => number;
+	/** 每代传输端口的工厂（pi-onedev#174）：真正的 `createPool()`，或测试注入的受控池。 */
+	private readonly transportFactory: (ctx: {
+		generation: number;
+		account: ResolvedAccount;
+	}) => HttpTransport;
 
 	constructor(opts: SessionStoreOptions = {}) {
 		this.env = opts.env ?? process.env;
 		this.fetcher = opts.fetcher;
 		this.now = opts.now ?? Date.now;
 		this.secrets = opts.secrets ?? createSecretSink();
+		const poolOptions: PoolOptions | undefined = opts.poolOptions;
+		this.transportFactory =
+			opts.transport ??
+			(() =>
+				createPool({
+					env: this.env,
+					...(poolOptions === undefined ? {} : poolOptions),
+				}));
 	}
 
 	/** 每次 RPC 的准入：重读配置 → 判定代际 → 借出该代的 client（并在 finally 归还）。 */
@@ -169,6 +184,8 @@ export class SessionStore {
 				retiredGenerations: this.retiredCount(scope),
 				me: { ...metrics.me },
 				credentialResolutions: metrics.credentialResolutions,
+				queue: { ...metrics.queue },
+				...(metrics.pool === undefined ? {} : { pool: { ...metrics.pool } }),
 				lastAuth: scope.lastAuth,
 			};
 		});
@@ -179,13 +196,24 @@ export class SessionStore {
 		return this.secrets.all();
 	}
 
-	/** 进程收尾：释放全部 client 的计量订阅（引用计数归零才会真的退订 diagnostics）。 */
-	disposeAll(): void {
+	/**
+	 * 进程收尾：释放全部 client 的计量订阅 + **关闭每一代的 scoped 池**（pi-onedev#174）。
+	 *
+	 * 🔴 从同步 dispose 改为幂等异步清理（裁决 A 的落地要求）：agent.close() 是异步的，
+	 * 同步"调用即忘"会让 daemon 在自己的 shutdown 里假装清理完成。close() 本身幂等且不抛，
+	 * 关闭失败由池的 onEvent 留诊断。
+	 */
+	async disposeAll(): Promise<void> {
+		const closes: Array<Promise<void>> = [];
 		for (const scope of this.scopes.values()) {
-			for (const gen of scope.generations.values()) gen.client.dispose();
+			for (const gen of scope.generations.values()) {
+				gen.client.dispose();
+				closes.push(this.retireTransport(gen));
+			}
 			scope.generations.clear();
 		}
 		this.scopes.clear();
+		await Promise.all(closes);
 	}
 
 	/** 作用域首建的单飞（并发首次准入共用同一次凭证解析与同一个 client）。 */
@@ -239,7 +267,9 @@ export class SessionStore {
 		// 🔴 凭证只在**换代**时解析（不轮询 vault）：vault 故障保留病因码（CREDENTIAL_LOCKED 等）。
 		const credential = await resolveCredential(resolved.account, this.fetcher);
 		this.secrets.add(credential);
-		const client = new DirectOneDevClient({ ...resolved.account, token: credential });
+		// 🔴 每代一份 scoped 池（agent 仅归 generation 所有）：活动/队列/真实建连/重试都归本代。
+		const transport = this.transportFactory({ generation, account: resolved.account });
+		const client = new DirectOneDevClient({ ...resolved.account, token: credential }, transport);
 		return {
 			generation,
 			sessionKey: accountSessionKey(resolved.descriptor),
@@ -249,6 +279,7 @@ export class SessionStore {
 			),
 			descriptor: resolved.descriptor,
 			client,
+			transport,
 			inFlight: 0,
 			retired: false,
 		};
@@ -282,5 +313,19 @@ export class SessionStore {
 		if (!scope.generations.has(gen.generation)) return;
 		gen.client.dispose();
 		scope.generations.delete(gen.generation);
+		// 旧代排空后的唯一回收点（决议 #168 §3）：先摘引用（幂等，重复调用返回同一 promise），
+		// 再关闭该代池。close 是 no-throw 契约；这里的 catch 只防**注入端口违约**把进程带崩，
+		// 生产池的关闭失败由它自己的 onEvent 留诊断（不静默）。
+		void this.retireTransport(gen).catch(() => {});
+	}
+
+	/**
+	 * 幂等异步回收一个代际的传输端口：先摘引用再关（并发的 disposeIfDrained/disposeAll
+	 * 不会重复关；第二次拿到 undefined 直接 resolve）。
+	 */
+	private retireTransport(gen: GenerationState): Promise<void> {
+		const transport = gen.transport;
+		gen.transport = undefined;
+		return transport === undefined ? Promise.resolve() : transport.close();
 	}
 }

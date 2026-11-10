@@ -190,7 +190,9 @@ export async function startDaemon(opts: StartDaemonOptions): Promise<RunningDaem
 			};
 		}
 		writeState("stopped");
-		store.disposeAll();
+		// W4（#174）：每代的 scoped 池是异步回收的，shutdown 必须真的等它关完
+		// （同步"调用即忘"会让 daemon 在自己的退出路径上假装清理完成）。
+		await store.disposeAll();
 		log("daemon-stopped", { ...report, pid: process.pid });
 		resolveStopped(report);
 		return report;

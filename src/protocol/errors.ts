@@ -65,6 +65,10 @@ const ZERO_ATTEMPT: ReadonlySet<FailureCauseCode> = new Set<FailureCauseCode>([
 	"CREDENTIAL_UNAVAILABLE",
 	"DAEMON_INCOMPATIBLE",
 	"DAEMON_ENV_MISMATCH",
+	// pi-onedev#174：准入被拒（队列满 / 等待预算超时）时请求**一次都没发出去**。
+	// 把它算成 1 次尝试会让 doctor 把「本地背压」误读成「上游打了一次」——
+	// 所以 RUNTIME_BUSY 的 attempts 恒 0，与 CONFIG_INVALID 同档。
+	"RUNTIME_BUSY",
 ]);
 
 /** 病因码 → 工具层信封 ErrorCode（两套面，别混：信封是给调用方分支的稳定面）。 */

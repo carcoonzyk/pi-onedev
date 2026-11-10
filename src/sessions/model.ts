@@ -8,6 +8,8 @@
 import type { DirectOneDevClient } from "../client.js";
 import type { SecretSink } from "../daemon/secrets.js";
 import type { AccountDescriptor } from "../protocol/messages.js";
+import type { HttpTransport } from "../runtime/transport.js";
+import type { ResolvedAccount } from "../types.js";
 import type { VaultFetcher } from "../vault.js";
 
 export interface GenerationState {
@@ -16,6 +18,11 @@ export interface GenerationState {
 	fingerprint: string;
 	descriptor: AccountDescriptor;
 	client: DirectOneDevClient;
+	/**
+	 * 本代 scoped 连接池（pi-onedev#174；裁决 A「agent 仅归 generation 所有」）。
+	 * 代际回收时由 store 关闭；关闭后本代不再接新请求（池自己回 RUNTIME_BUSY）。
+	 */
+	transport?: HttpTransport;
 	inFlight: number;
 	retired: boolean;
 }
@@ -49,6 +56,13 @@ export interface SessionStoreOptions {
 	 * 错误脱敏与状态快照过滤。缺省自建（纯单测用）。
 	 */
 	secrets?: SecretSink;
+	/**
+	 * 每代传输端口的注入点（pi-onedev#174）。缺省 = 真 `createPool()`（每代一份 scoped 池）；
+	 * 测试用它注入受控池参数或替身，生产路径不传。
+	 */
+	transport?: (ctx: { generation: number; account: ResolvedAccount }) => HttpTransport;
+	/** 传给默认 `createPool()` 的参数（连接/活动/队列/超时/重试；都有安全上限）。 */
+	poolOptions?: import("../daemon/pool.js").PoolOptions;
 }
 
 /** FIFO 互斥量：`tail` 是"当前持有者放行后会 resolve"的链。 */

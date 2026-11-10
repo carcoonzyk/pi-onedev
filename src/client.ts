@@ -39,13 +39,22 @@ import type {
 	RequestOptions,
 } from "./runtime/contract.js";
 import { OneDevError } from "./runtime/error.js";
-import { classifyTransportCause, configInvalidCause, httpStatusCause } from "./runtime/failure.js";
+import { configInvalidCause, httpStatusCause } from "./runtime/failure.js";
 import { assertCleanStringBody } from "./runtime/http-wire.js";
 import { buildApiUrl } from "./runtime/http-wire.js";
 import { asFetchBody, encodeRequestBody } from "./runtime/http-wire.js";
 import { sanitize, sanitizeCredential } from "./runtime/http-wire.js";
+import { type SingleFlight, createSingleFlight } from "./runtime/me-flight.js";
 import { type ClientMetrics, acquireClientMetrics } from "./runtime/metrics.js";
 import { PAGE_SIZE, pagedThrough } from "./runtime/paging.js";
+import { wrapTransportFailure } from "./runtime/transport-failure.js";
+import {
+	type HttpTransport,
+	type TransportInit,
+	type TransportResponse,
+	asTransportResponse,
+	attemptsOf,
+} from "./runtime/transport.js";
 import type { ResolvedAccount, User } from "./types.js";
 
 // 兼容再导出：~50 处 `import { OneDevError } from "./client.js"` 保持不动。
@@ -67,8 +76,16 @@ export class DirectOneDevClient implements OneDevClientContract {
 	private meCache: User | null = null;
 	/** 计量句柄（进程级事实的 per-account 视图；持有建连观测的引用计数）。 */
 	private readonly metrics: ClientMetrics;
+	/**
+	 * 可选传输端口（pi-onedev#174）。**Direct 路径不传** ⇒ 仍用宿主全局 fetch（裁决 A：
+	 * 不改宿主 dispatcher）；daemon 的每一代注入一份 scoped 池，于是限流/重试/真实建连
+	 * 归该代所有。
+	 */
+	private readonly transport: HttpTransport | undefined;
+	/** me 的 single-flight（按本客户端实例 = 按账号代际合并）。 */
+	private readonly meFlight: SingleFlight<User>;
 
-	constructor(account: ResolvedAccount) {
+	constructor(account: ResolvedAccount, transport?: HttpTransport) {
 		let parsed: URL;
 		try {
 			parsed = new URL(account.server);
@@ -86,7 +103,11 @@ export class DirectOneDevClient implements OneDevClientContract {
 		this.server = `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, "")}`;
 		this.accountName = account.login ?? account.name;
 		this.credential = account.token;
+		this.transport = transport;
 		this.metrics = acquireClientMetrics(this.server, this.accountName);
+		this.meFlight = createSingleFlight<User>((signal) => this.loadMe(signal), {
+			onAbort: (reason) => this.abortedMe(reason),
+		});
 	}
 
 	/** Base64 user:password pair for HTTP Basic (username arbitrary per OneDev). */
@@ -111,39 +132,47 @@ export class DirectOneDevClient implements OneDevClientContract {
 	async request(method: HttpMethod, path: string, opts: RequestOptions = {}): Promise<unknown> {
 		if (typeof opts.body === "string") assertCleanStringBody(opts.body);
 		const requestUrl = buildApiUrl(this.server, path, opts.query);
-		const payload = opts.body === undefined ? undefined : asFetchBody(encodeRequestBody(opts.body));
+		const payload = opts.body === undefined ? undefined : encodeRequestBody(opts.body);
+		const headers = this.headers(opts.body !== undefined, opts.contentType);
 		const started = performance.now();
-		let res: Response;
+		let res: TransportResponse;
 		try {
-			res = await fetch(requestUrl, {
+			// 🔴 取消链的**终点**（pi-onedev#172 轮 2 / P1-1）：契约里的 `RequestOptions.signal`
+			// 必须真的交给传输层。轮 1 把 signal 写进契约与注释却漏了这一行，于是 UDS 的
+			// `cancel{requestId}` 到 AbortController 就断了，取消在 HTTP 层根本不存在。
+			// 未传 signal 的调用方行为完全不变（字段为 undefined 时 fetch 语义等同不传）。
+			//
+			// pi-onedev#174：有无 transport 只差**谁来发**（宿主 fetch / 该代的 scoped 池），
+			// 请求形状、路径护栏、错误归一与脱敏都是同一份——Direct 与 daemon 不会分裂成两套。
+			const init: TransportInit = {
 				method,
-				headers: this.headers(opts.body !== undefined, opts.contentType),
-				body: payload,
-				// 🔴 取消链的**终点**（pi-onedev#172 轮 2 / P1-1）：契约里的 `RequestOptions.signal`
-				// 必须真的交给 fetch。轮 1 把 signal 写进契约与注释却漏了这一行，于是 UDS 的
-				// `cancel{requestId}` 到 AbortController 就断了，取消在 HTTP 层根本不存在，
-				// 而且没有任何用例会发现（当时的取消用例只到自建替身 handler）。
-				// 未传 signal 的调用方行为完全不变（字段为 undefined 时 fetch 语义等同不传）。
+				headers,
+				...(payload === undefined ? {} : { body: payload }),
 				signal: opts.signal,
-			});
+			};
+			res = this.transport
+				? await this.transport.fetch(requestUrl, init)
+				: asTransportResponse(
+						await fetch(requestUrl, {
+							method,
+							headers,
+							body: payload === undefined ? undefined : asFetchBody(payload),
+							signal: opts.signal,
+						})
+					);
 		} catch (err) {
 			// 真实调用点记账：这次传输**尝试**发生了（无论成功与否，都是一次上游尝试）。
 			this.metrics.recordRequest(method, performance.now() - started);
-			const msg = err instanceof Error ? err.message : String(err);
-			// 🔴 结构化病因：解开 fetch 的 cause 链后再脱敏（病因消息同样不许含 token）。
-			// attempts 恒为 1 = 本轮真的只尝试了一次（没有重试，W4 才引入有界重试）。
-			const cause = classifyTransportCause(err, {
-				attempts: 1,
-				redact: (text) => this.mask(text),
+			// 🔴 结构化病因：解开 / 保留 cause 链后再脱敏（病因消息同样不许含 token）。
+			// 池已归因的失败（RUNTIME_BUSY、重试耗尽）保留自己的 attempts；裸 fetch 失败记 1。
+			throw wrapTransportFailure(err, {
+				method,
+				url: requestUrl,
+				mask: (text) => this.mask(text),
 			});
-			throw new OneDevError(
-				this.mask(`request failed (${method} ${requestUrl}): ${msg}`),
-				undefined,
-				false,
-				{ cause }
-			);
 		}
 		this.metrics.recordRequest(method, performance.now() - started);
+		const attempts = attemptsOf(res);
 		const text = opts.binary ? "" : await res.text();
 		if (!res.ok) {
 			// Binary endpoints may still answer errors with a plain-text body.
@@ -152,8 +181,9 @@ export class DirectOneDevClient implements OneDevClientContract {
 				.slice(0, 300);
 			const snippet = errSnippet || res.statusText;
 			// 有响应 ⇒ 病因恒为 response/HTTP_STATUS（不是网络故障，别混为一谈）。
+			// attempts 是**真实**尝试数（GET 有界重试时会 >1，写请求恒 1）。
 			const statusCause = httpStatusCause(res.status, snippet, {
-				attempts: 1,
+				attempts,
 				redact: (text) => this.mask(text),
 			});
 			if (res.status === 401)
@@ -256,24 +286,60 @@ export class DirectOneDevClient implements OneDevClientContract {
 			this.metrics.recordMeCacheHit();
 			return this.meCache;
 		}
-		// 🔴 尝试 vs 成功分开记（pi-onedev#171 轮 2 / P2-5）：轮 1 只在 await 之前自增
-		// 一个计数，于是它计的是"尝试"，W4 验收项「失败不缓存」无法用它区分
-		// （失败也会 +1）。现在：失败 ⇒ attempts 涨而 ok 不涨、cacheHits 不动。
+		// 🔴 pi-onedev#174：**先 single-flight，再消耗 HTTP 配额**（决议 #168 §1/§3）。
+		// 同一代的 N 个并发订阅者合并成一次上游请求；成功只写本代缓存，失败不缓存。
+		return this.meFlight.call(signal);
+	}
+
+	/**
+	 * 共享上游那一次身份请求（**每代至多一次在飞**）。
+	 *
+	 * 🔴 尝试 vs 成功分开记（pi-onedev#171 轮 2 / P2-5）：失败 ⇒ attempts 涨而 ok 不涨、
+	 * cacheHits 不动——「失败不缓存」必须能被计数区分。记账点在共享执行体里，所以 N 个
+	 * 订阅者共享同一次尝试（不是每人记一次）。
+	 *
+	 * 🔴 用**实例箭头字段**而不是原型方法：契约守卫
+	 * （test/runtime-contract.test.ts）钉住「原型方法集合 == 契约方法集合」，私有实现细节
+	 * 不该出现在原型面上；写成方法会让那条守卫因为一个内部 helper 而红。
+	 */
+	private readonly loadMe = async (signal: AbortSignal): Promise<User> => {
 		this.metrics.recordMeAttempt();
 		// `request` 的返回类型是 unknown（wire 面）；身份端点的形状由调用方收窄（与 get<User> 同）。
-		const u = (await this.request(
-			"GET",
-			"/users/me",
-			signal === undefined ? {} : { signal }
-		)) as User;
+		const u = (await this.request("GET", "/users/me", { signal })) as User;
 		this.meCache = u;
 		this.metrics.recordMeOk();
 		return u;
-	}
+	};
 
-	/** 本账号的计量快照（进程级事实的 per-account 视图；JSON 可序列化）。 */
+	/** 单个订阅者取消：只影响它自己（共享上游是否取消由订阅计数决定，见 me-flight.ts）。 */
+	private readonly abortedMe = (reason: unknown): OneDevError => {
+		void reason;
+		const message = this.mask("request cancelled: me subscription aborted");
+		return new OneDevError(message, undefined, false, {
+			cause: {
+				code: "CANCELLED",
+				phase: "request",
+				message,
+				attempts: 0,
+			},
+		});
+	};
+
+	/**
+	 * 本账号的计量快照（进程级事实的 per-account 视图；JSON 可序列化）。
+	 *
+	 * pi-onedev#174：有 scoped 池时，队列三值（waiting/maxWaiting/waitMsTotal）与真实建连
+	 * 归**本代**，不再是"进程级恒 0"。没有池（Direct 路径）时形状与 W1 完全一致。
+	 */
 	metricsSnapshot(): ClientMetricsSnapshot {
-		return this.metrics.snapshot();
+		const base = this.metrics.snapshot();
+		const pool = this.transport?.stats();
+		if (pool === undefined) return base;
+		return {
+			...base,
+			queue: { waiting: pool.waiting, maxWaiting: pool.maxWaiting, waitMsTotal: pool.waitMsTotal },
+			pool,
+		};
 	}
 
 	/**

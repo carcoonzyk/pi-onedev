@@ -50,6 +50,17 @@ CORE="@earendil-works/pi-agent-core"
 # 让"宿主提供的 typebox"在沙箱里可预期、可自证（src/index.ts:14 是运行时 import）。
 TYPEBOX_PIN="1.3.27"
 
+# 🔴 pi-onedev#174：W4 起本仓有了**真实依赖** undici（每代 scoped 连接池）。
+#
+# 为什么钉死 8.10.2 而不是 ^8：Pi 宿主自带的也是 8.10.2
+# （@earendil-works/pi-coding-agent/node_modules/undici，实测同版本）。跟随 semver 漂移会让
+# daemon 的 agent/fetch 与宿主那份变成不同小版本——而裁决 A 明令 agent 与 fetch 必须同属
+# 一份包实例，跨实例传 dispatcher 是禁止的。钉死 = 双实例也同版本，行为不分歧。
+#
+# 沙箱必须显式装它：层③ 编译的是**本仓真实 src/**（src/daemon/pool.ts 运行时 import
+# 'undici'），沙箱里没有它就会以 TS2307 假红，两个版本各红一次 ⇒ 矩阵失去鉴别力。
+UNDICI_PIN="8.10.2"
+
 VERSIONS=("$@")
 if [ "${#VERSIONS[@]}" -eq 0 ]; then VERSIONS=(0.99.2 1.0.0); fi
 
@@ -109,7 +120,7 @@ for V in "${VERSIONS[@]}"; do
 	# --- 装包到沙箱（绝不写宿主全局 prefix / 本仓 node_modules）---
 	# pi-agent-core 顶层安装是层②的**前提**（嵌套依赖时 TS exports 解析不参与）。
 	if ! "${SCRUB[@]}" npm install --prefix "$SANDBOX" --no-audit --no-fund --silent \
-		"${PKG}@${V}" "${CORE}@${V}" "typebox@${TYPEBOX_PIN}" typescript "@types/node" >/dev/null 2>&1; then
+		"${PKG}@${V}" "${CORE}@${V}" "typebox@${TYPEBOX_PIN}" "undici@${UNDICI_PIN}" typescript "@types/node" >/dev/null 2>&1; then
 		note_red "npm install ${PKG}@${V} 到沙箱失败"
 		fail=1
 		continue
@@ -131,6 +142,16 @@ for V in "${VERSIONS[@]}"; do
 		continue
 	fi
 	note_green "typebox 版本自证：沙箱实装 = $INSTALLED_TB（与 0.99.2 / 1.0.0 宿主内建版本一致）"
+
+	# 🔴 undici 版本自证（pi-onedev#174）：层③ 编译真实 src/ 需要它；装成别的版本就等于
+	# 用 A 版本的类型检查 B 版本的运行时调用面（签名漂移会漏检 ⇒ 假绿）。
+	INSTALLED_UNDICI="$("${SCRUB[@]}" node -p "require('${SANDBOX}/node_modules/undici/package.json').version" 2>/dev/null)"
+	if [ "$INSTALLED_UNDICI" != "$UNDICI_PIN" ]; then
+		note_red "undici 版本自证失败：期望 $UNDICI_PIN，实装 '$INSTALLED_UNDICI'（层③ 会以此版本编真实 src/）"
+		fail=1
+		continue
+	fi
+	note_green "undici 版本自证：沙箱实装 = $INSTALLED_UNDICI（与本仓 dependencies 精确钉一致）"
 
 	# 🔴 tsc 走显式路径，且缺失即判红（不靠 npx / 裸 tsc，避免 PATH 前置换版本）。
 	TSC="$SANDBOX/node_modules/.bin/tsc"

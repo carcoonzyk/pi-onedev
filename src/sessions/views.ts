@@ -7,6 +7,9 @@
  * 🔴 全部字段**非秘密**：没有 token、没有 Authorization、没有 vaultKey 值、没有可逆指纹。
  * `sessionKey` / `scopeKey` 是 sha256 前 16/24 hex，只用于"这是哪一代"的比对。
  */
+import type { QueueStats } from "../runtime/contract.js";
+import type { PoolStats } from "../runtime/transport.js";
+
 export interface SessionSnapshot {
 	sessionKey: string;
 	scopeKey: string;
@@ -19,6 +22,10 @@ export interface SessionSnapshot {
 	retiredGenerations: number;
 	me: { upstreamAttempts: number; upstreamOk: number; cacheHits: number };
 	credentialResolutions: number;
+	/** 本代有界队列的真实事实（pi-onedev#174；Direct 路径恒 0 且没有 pool）。 */
+	queue: QueueStats;
+	/** 本代 scoped 池的事实（建连/上游尝试/重试/背压拒绝）；Direct 路径缺席。 */
+	pool?: PoolStats;
 	lastAuth: { ok: boolean; at: number; code?: string } | null;
 }
 
