@@ -8,7 +8,7 @@ import http from "node:http";
 import { afterAll, describe, expect, it } from "vitest";
 
 process.env.PI_ONEDEV_SERVER = ""; // filled per-server below via makeCli
-const { OneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
+const { DirectOneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
 const { briefGlobalIssues } = await import(new URL("../dist/issues.js", import.meta.url).pathname);
 const { default: register } = await import(new URL("../dist/index.js", import.meta.url).pathname);
 
@@ -78,7 +78,7 @@ function makeMock(opts: { projectsFail?: boolean; fieldsFail?: boolean } = {}) {
 }
 
 function makeCli(base: string) {
-	return new OneDevClient({ name: "tester", server: base, token: "mock-token-abcdef123456" });
+	return new DirectOneDevClient({ name: "tester", server: base, token: "mock-token-abcdef123456" });
 }
 
 describe("briefGlobalIssues (#15)", () => {

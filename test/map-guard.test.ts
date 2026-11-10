@@ -9,7 +9,7 @@
 import http from "node:http";
 import { describe, expect, it } from "vitest";
 
-const { OneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
+const { DirectOneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
 const issuesOps = await import(new URL("../dist/issues.js", import.meta.url).pathname);
 const mapGuardOps = await import(new URL("../dist/map-guard.js", import.meta.url).pathname);
 
@@ -182,12 +182,12 @@ function createMockServer(): MockEnv {
 }
 
 async function withMockServer(
-	fn: (cli: InstanceType<typeof OneDevClient>, env: MockEnv) => Promise<void>
+	fn: (cli: InstanceType<typeof DirectOneDevClient>, env: MockEnv) => Promise<void>
 ): Promise<void> {
 	const env = createMockServer();
 	await new Promise<void>((resolve) => env.server.listen(0, resolve));
 	const port = (env.server.address() as { port: number }).port;
-	const cli = new OneDevClient({ server: `http://127.0.0.1:${port}`, token: "test-token" });
+	const cli = new DirectOneDevClient({ server: `http://127.0.0.1:${port}`, token: "test-token" });
 	try {
 		await fn(cli, env);
 	} finally {

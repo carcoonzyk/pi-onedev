@@ -13,7 +13,8 @@
  * 参数 schema 的横切工厂在 ./tool-params.ts；各工具实现在 ./tools/*.ts。
  */
 
-import { OneDevClient } from "./client.js";
+import { DirectOneDevClient } from "./client.js";
+import type { OneDevClient } from "./client.js";
 import { type StateConfig, loadConfig, readStateConfig, resolveAccount } from "./config.js";
 import { errorEnvelope } from "./errors.js";
 import { resolveCredential } from "./vault.js";
@@ -34,7 +35,7 @@ export async function makeClient(account: string | undefined): Promise<OneDevCli
 		const secret = await resolveCredential(acc);
 		acc = { ...acc, token: secret };
 	}
-	return new OneDevClient(acc);
+	return new DirectOneDevClient(acc);
 }
 
 /** Run an op and convert any throw into the structured vNext error envelope. */

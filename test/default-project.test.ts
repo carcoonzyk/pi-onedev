@@ -12,7 +12,7 @@
 import http from "node:http";
 import { describe, expect, it } from "vitest";
 
-const { OneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
+const { DirectOneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
 const { default: register } = await import(new URL("../dist/index.js", import.meta.url).pathname);
 const { addComment, listComments } = await import(
 	new URL("../dist/comments.js", import.meta.url).pathname
@@ -117,12 +117,14 @@ function makeMock() {
 	});
 }
 
-async function withMock<T>(fn: (cli: InstanceType<typeof OneDevClient>) => Promise<T>): Promise<T> {
+async function withMock<T>(
+	fn: (cli: InstanceType<typeof DirectOneDevClient>) => Promise<T>
+): Promise<T> {
 	const { server } = await makeMock();
 	try {
 		const address = server.address();
 		if (address === null || typeof address === "string") throw new Error("mock not ready");
-		const cli = new OneDevClient({
+		const cli = new DirectOneDevClient({
 			name: "tester",
 			server: `http://127.0.0.1:${address.port}`,
 			token: "mock-token-abcdef123456",

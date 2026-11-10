@@ -21,7 +21,7 @@ import { describe, expect, it } from "vitest";
 const { default: register } = await import(
 	new URL("../../dist/index.js", import.meta.url).pathname
 );
-const { OneDevClient, PAGE_SIZE } = await import(
+const { DirectOneDevClient, PAGE_SIZE } = await import(
 	new URL("../../dist/client.js", import.meta.url).pathname
 );
 const { ONEDEV_MAX_PAGE_SIZE, listIssuesDetailed } = await import(
@@ -43,7 +43,9 @@ describe("Regression Guard: Pagination Decoupling (#39)", () => {
 		const totalAvailable = 300;
 		const calls: RequestRecord[] = [];
 
-		const cli = Object.create(OneDevClient.prototype) as InstanceType<typeof OneDevClient>;
+		const cli = Object.create(DirectOneDevClient.prototype) as InstanceType<
+			typeof DirectOneDevClient
+		>;
 		cli.get = (async (path: string, query?: Record<string, unknown>) => {
 			calls.push({ path, query });
 			const count = Number(query?.count ?? 0);
@@ -84,7 +86,9 @@ describe("Regression Guard: Pagination Decoupling (#39)", () => {
 		const totalAvailable = 235;
 		const calls: RequestRecord[] = [];
 
-		const cli = Object.create(OneDevClient.prototype) as InstanceType<typeof OneDevClient>;
+		const cli = Object.create(DirectOneDevClient.prototype) as InstanceType<
+			typeof DirectOneDevClient
+		>;
 		cli.get = (async (path: string, query?: Record<string, unknown>) => {
 			calls.push({ path, query });
 			const count = Number(query?.count ?? 0);
@@ -111,7 +115,9 @@ describe("Regression Guard: Pagination Decoupling (#39)", () => {
 		const totalAvailable = 100;
 		const calls: RequestRecord[] = [];
 
-		const cli = Object.create(OneDevClient.prototype) as InstanceType<typeof OneDevClient>;
+		const cli = Object.create(DirectOneDevClient.prototype) as InstanceType<
+			typeof DirectOneDevClient
+		>;
 		cli.get = (async (path: string, query?: Record<string, unknown>) => {
 			calls.push({ path, query });
 			const count = Number(query?.count ?? 0);
@@ -144,7 +150,9 @@ describe("Regression Guard: Pagination Decoupling (#39)", () => {
 		const totalAvailable = 101;
 		const calls: RequestRecord[] = [];
 
-		const cli = Object.create(OneDevClient.prototype) as InstanceType<typeof OneDevClient>;
+		const cli = Object.create(DirectOneDevClient.prototype) as InstanceType<
+			typeof DirectOneDevClient
+		>;
 		cli.get = (async (path: string, query?: Record<string, unknown>) => {
 			calls.push({ path, query });
 			const count = Number(query?.count ?? 0);
@@ -176,7 +184,9 @@ describe("Regression Guard: Pagination Decoupling (#39)", () => {
 	it("anomaly boundary (#41): truncates via slice when server returns more items than requested limit", async () => {
 		const calls: RequestRecord[] = [];
 
-		const cli = Object.create(OneDevClient.prototype) as InstanceType<typeof OneDevClient>;
+		const cli = Object.create(DirectOneDevClient.prototype) as InstanceType<
+			typeof DirectOneDevClient
+		>;
 		cli.get = (async (path: string, query?: Record<string, unknown>) => {
 			calls.push({ path, query });
 			const count = Number(query?.count ?? 0);
@@ -199,7 +209,9 @@ describe("Regression Guard: Pagination Decoupling (#39)", () => {
 	it("anomaly boundary (#41): returns empty array immediately when server returns empty or non-array", async () => {
 		const calls: RequestRecord[] = [];
 
-		const cli = Object.create(OneDevClient.prototype) as InstanceType<typeof OneDevClient>;
+		const cli = Object.create(DirectOneDevClient.prototype) as InstanceType<
+			typeof DirectOneDevClient
+		>;
 		cli.get = (async (path: string, query?: Record<string, unknown>) => {
 			calls.push({ path, query });
 			return [];

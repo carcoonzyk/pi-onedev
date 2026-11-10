@@ -102,9 +102,11 @@ async function withMock<T>(fn: (base: string) => Promise<T>): Promise<T> {
 /** 直接建一个指向 mock 的真实 client（ops 层测试用）。 */
 async function withClient<T>(fn: (cli: unknown) => Promise<T>): Promise<T> {
 	const mock = await startMock();
-	const { OneDevClient } = await import(new URL("../../dist/client.js", import.meta.url).pathname);
+	const { DirectOneDevClient } = await import(
+		new URL("../../dist/client.js", import.meta.url).pathname
+	);
 	try {
-		const cli = new OneDevClient({
+		const cli = new DirectOneDevClient({
 			name: "tester",
 			server: mock.base,
 			token: "mock-token-abcdef123456",

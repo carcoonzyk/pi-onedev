@@ -12,7 +12,7 @@
  *   node scripts/verify-pagination-e2e.mjs
  */
 import assert from "node:assert/strict";
-import { OneDevClient } from "../dist/client.js";
+import { DirectOneDevClient } from "../dist/client.js";
 import { resolveAccount } from "../dist/config.js";
 import { listIssuesDetailed } from "../dist/issues.js";
 import { resolveCredential } from "../dist/vault.js";
@@ -23,7 +23,7 @@ async function makeLiveClient() {
 		const secret = await resolveCredential(acc);
 		acc = { ...acc, token: secret };
 	}
-	return new OneDevClient(acc);
+	return new DirectOneDevClient(acc);
 }
 
 console.log("=== Live Pagination E2E Verification (#41) ===");

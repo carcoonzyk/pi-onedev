@@ -33,7 +33,9 @@ import { describe, expect, it } from "vitest";
 const mapGuardUrl = new URL("../../dist/map-guard.js", import.meta.url).pathname;
 const { isWayfinderMap } = await import(mapGuardUrl);
 const { closeIssue } = await import(new URL("../../dist/issues.js", import.meta.url).pathname);
-const { OneDevClient } = await import(new URL("../../dist/client.js", import.meta.url).pathname);
+const { DirectOneDevClient } = await import(
+	new URL("../../dist/client.js", import.meta.url).pathname
+);
 
 /** 真实地图标题（`pi-onedev#84`）：正文里**没有** wayfinder 字样。 */
 const REAL_MAP_TITLE = "pi-onedev issue 域能力收敛：从「能用」到「无旁路可用」";
@@ -153,11 +155,14 @@ function startServer(issues: MockIssue[], links: MockLink[]): Promise<MockWorld>
 async function withServer<T>(
 	issues: MockIssue[],
 	links: MockLink[],
-	fn: (cli: InstanceType<typeof OneDevClient>, world: MockWorld) => Promise<T>
+	fn: (cli: InstanceType<typeof DirectOneDevClient>, world: MockWorld) => Promise<T>
 ): Promise<T> {
 	const world = await startServer(issues, links);
 	const addr = world.server.address() as { port: number };
-	const cli = new OneDevClient({ server: `http://127.0.0.1:${addr.port}`, token: "guard-token" });
+	const cli = new DirectOneDevClient({
+		server: `http://127.0.0.1:${addr.port}`,
+		token: "guard-token",
+	});
 	try {
 		return await fn(cli, world);
 	} finally {

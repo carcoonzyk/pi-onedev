@@ -38,7 +38,7 @@
 import { describe, expect, it } from "vitest";
 
 const dist = new URL("../../dist/", import.meta.url).pathname;
-const { OneDevClient } = await import(`${dist}client.js`);
+const { DirectOneDevClient } = await import(`${dist}client.js`);
 const { resolveAccount } = await import(`${dist}config.js`);
 const { listIssuesDetailed } = await import(`${dist}issues.js`);
 const { resolveCredential } = await import(`${dist}vault.js`);
@@ -50,7 +50,7 @@ const PAGE = 100;
 /** 本守卫固定抓 **2 整页**（代码常量）。改成非整页 ⇒ 分批请求里出现 `count ≠ PAGE` ⇒ 红。 */
 const LIMIT = PAGE * 2;
 
-let liveCli: InstanceType<typeof OneDevClient> | null = null;
+let liveCli: InstanceType<typeof DirectOneDevClient> | null = null;
 
 try {
 	let acc = resolveAccount(undefined);
@@ -58,7 +58,7 @@ try {
 		const vaultToken = await resolveCredential(acc);
 		acc = { ...acc, token: vaultToken };
 	}
-	const cli = new OneDevClient(acc);
+	const cli = new DirectOneDevClient(acc);
 	// Quick connectivity probe
 	await cli.get("/users/me");
 	liveCli = cli;
@@ -78,7 +78,7 @@ describe.runIf(Boolean(liveCli))("Live E2E: Real OneDev Pagination (#41)", () =>
 		if (!liveCli) return;
 		const targetCli = liveCli;
 		const calls: { path: string; query?: Record<string, unknown> }[] = [];
-		const cli = Object.create(targetCli) as InstanceType<typeof OneDevClient>;
+		const cli = Object.create(targetCli) as InstanceType<typeof DirectOneDevClient>;
 		const origGet = targetCli.get.bind(targetCli);
 		cli.get = (async (path: string, query?: Record<string, unknown>) => {
 			calls.push({ path, query });
@@ -129,7 +129,7 @@ describe.runIf(Boolean(liveCli))("Live E2E: Real OneDev Pagination (#41)", () =>
 
 		// ⑥ 两条独立代码路径逐页互证：页数从**已取回数据集**推导（不写死 2 页），
 		//    故外盘票量增长不会假红，而任一页的错位都会点名该页。
-		const plain = Object.create(targetCli) as InstanceType<typeof OneDevClient>;
+		const plain = Object.create(targetCli) as InstanceType<typeof DirectOneDevClient>;
 		for (let offset = 0; offset < total; offset += PAGE) {
 			const window = await listIssuesDetailed(plain, { project: PROJECT, offset, limit: PAGE });
 			expect(

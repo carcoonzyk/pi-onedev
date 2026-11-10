@@ -9,7 +9,7 @@
 import http from "node:http";
 import { describe, expect, it } from "vitest";
 
-const { OneDevClient, OneDevError } = await import(
+const { DirectOneDevClient, OneDevError } = await import(
 	new URL("../dist/client.js", import.meta.url).pathname
 );
 const { createIssuesBatch } = await import(new URL("../dist/issues.js", import.meta.url).pathname);
@@ -23,7 +23,7 @@ describe("batch error translation (#14)", () => {
 			true
 		);
 		const batch = await createIssuesBatch(
-			{} as InstanceType<typeof OneDevClient>,
+			{} as InstanceType<typeof DirectOneDevClient>,
 			undefined,
 			[{ title: "a", project: "nope/nope" }],
 			async () => {
@@ -37,7 +37,7 @@ describe("batch error translation (#14)", () => {
 
 	it("translates plain Errors once in createIssuesBatch (control)", async () => {
 		const batch = await createIssuesBatch(
-			{} as InstanceType<typeof OneDevClient>,
+			{} as InstanceType<typeof DirectOneDevClient>,
 			undefined,
 			[{ title: "a", project: "x/y" }],
 			async () => {
@@ -61,7 +61,7 @@ describe("batch error translation (#14)", () => {
 		try {
 			const address = server.address();
 			if (address === null || typeof address === "string") throw new Error("mock not ready");
-			const cli = new OneDevClient({
+			const cli = new DirectOneDevClient({
 				name: "tester",
 				server: `http://127.0.0.1:${address.port}`,
 				token: "mock-token-abcdef123456",

@@ -10,7 +10,7 @@
 import http from "node:http";
 import { describe, expect, it } from "vitest";
 
-type Client = InstanceType<typeof import("../dist/client.js")["OneDevClient"]>;
+type Client = InstanceType<typeof import("../dist/client.js")["DirectOneDevClient"]>;
 /** Minimal local shape (dist has no .d.ts); mirrors issues.ts TransitionResult. */
 type TransitionResult = {
 	ref: string;
@@ -25,7 +25,7 @@ type TransitionResult = {
 	noop?: boolean;
 };
 
-const { OneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
+const { DirectOneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
 const issuesOps = await import(new URL("../dist/issues.js", import.meta.url).pathname);
 
 /** Mutable mock issue (internal id 10, number 3, project demo/proj). */
@@ -98,7 +98,7 @@ async function withMock<T>(
 	try {
 		const address = m.server.address();
 		if (address === null || typeof address === "string") throw new Error("mock not ready");
-		const cli = new OneDevClient({
+		const cli = new DirectOneDevClient({
 			name: "tester",
 			server: `http://127.0.0.1:${address.port}`,
 			token: "mock-token-abcdef123456",

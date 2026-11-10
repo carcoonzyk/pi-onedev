@@ -181,7 +181,13 @@ export async function withFoolproof<T>(fn: () => Promise<T>): Promise<T> {
 		// vNext: carry the stable ErrorCode on the wrapped error so batch items
 		// and tool envelopes expose {code} without re-parsing the message.
 		const status = err instanceof OneDevError ? err.status : undefined;
-		throw new OneDevError(msg, status, true, { code: classifyErrorCode(err) });
+		// pi-onedev#171：结构化病因必须跟着翻译层走完，否则 doctor/诊断在
+		// `withFoolproof` 这一层就把 cause 弄丢了。
+		const cause = err instanceof OneDevError ? err.cause : undefined;
+		throw new OneDevError(msg, status, true, {
+			code: classifyErrorCode(err),
+			...(cause ? { cause } : {}),
+		});
 	}
 }
 

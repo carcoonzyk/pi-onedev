@@ -9,7 +9,7 @@
  * Contract: string bodies go out raw; object bodies are JSON-encoded.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OneDevClient } from "../src/client.js";
+import { DirectOneDevClient } from "../src/client.js";
 import type { ResolvedAccount } from "../src/types.js";
 
 // pi-lens-ignore: ast-grep:hardcoded-url
@@ -32,7 +32,7 @@ afterEach(() => {
 
 describe("request body encoding (wf-G1 regression)", () => {
 	it("sends string bodies verbatim — no JSON quoting, no escaped newlines", async () => {
-		const cli = new OneDevClient(account);
+		const cli = new DirectOneDevClient(account);
 		const markdown = "## Destination\n\n- 中文条目\n```ts\ncode\n```\n";
 		fetchMock.mockResolvedValueOnce(okResponse(""));
 		await cli.post("/issues/1/description", markdown);
@@ -43,7 +43,7 @@ describe("request body encoding (wf-G1 regression)", () => {
 	});
 
 	it("JSON-encodes object bodies (structured endpoints keep working)", async () => {
-		const cli = new OneDevClient(account);
+		const cli = new DirectOneDevClient(account);
 		fetchMock.mockResolvedValueOnce(okResponse("42"));
 		await cli.post("/issues", { projectId: 11, title: "t" });
 		const [, init] = fetchMock.mock.calls[0];

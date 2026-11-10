@@ -9,13 +9,13 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { OneDevClient } from "../src/client.js";
+import { DirectOneDevClient } from "../src/client.js";
 import { closeBatch, decompose, getTree } from "../src/codemode.js";
 import register from "../src/index.js";
 import { ONEDEV_PROTOCOL_SECTION } from "../src/protocol.js";
 
 let server: http.Server;
-let client: OneDevClient;
+let client: DirectOneDevClient;
 
 const PROJECTS = [{ id: 1, path: "my-proj", name: "my-proj" }];
 let nextIssueId = 200;
@@ -128,7 +128,7 @@ beforeAll(async () => {
 
 	await new Promise<void>((resolve) => server.listen(0, resolve));
 	const port = (server.address() as AddressInfo).port;
-	client = new OneDevClient({
+	client = new DirectOneDevClient({
 		name: "mock",
 		server: `http://127.0.0.1:${port}`,
 		token: "token",

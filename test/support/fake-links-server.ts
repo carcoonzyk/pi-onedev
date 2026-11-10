@@ -19,7 +19,7 @@
  */
 import http from "node:http";
 
-import { OneDevClient } from "../../dist/client.js";
+import { DirectOneDevClient } from "../../dist/client.js";
 import {
 	type EvalIssue,
 	type EvalLink,
@@ -49,7 +49,7 @@ interface FakeLinksRequest {
 }
 
 export interface FakeLinksServer {
-	cli: OneDevClient;
+	cli: DirectOneDevClient;
 	/** 活着的工单表（就地改 `state` 即可模拟状态流转，供 peerState 对账反证）。 */
 	issues: EvalIssue[];
 	/** 活着的 link 表（服务端真相；测试直接读以做精确计数）。 */
@@ -205,7 +205,7 @@ export async function startFakeLinksServer(opts: FakeLinksOptions): Promise<Fake
 		});
 	});
 
-	const cli = new OneDevClient({
+	const cli = new DirectOneDevClient({
 		name: "fixture",
 		server: `http://127.0.0.1:${port}`,
 		token: "fixture-token-0123456789",

@@ -9,7 +9,7 @@
  * WIRE_HYGIENE before it can reach the server. Normal markdown passes as-is.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OneDevClient, OneDevError } from "../src/client.js";
+import { DirectOneDevClient, OneDevError } from "../src/client.js";
 import type { ResolvedAccount } from "../src/types.js";
 
 // pi-lens-ignore: ast-grep:hardcoded-url
@@ -32,7 +32,7 @@ afterEach(() => {
 
 describe("WIRE_HYGIENE guard (vNext B)", () => {
 	it("refuses a quote-led body carrying literal \\n BEFORE the wire, coded WIRE_HYGIENE", async () => {
-		const cli = new OneDevClient(account);
+		const cli = new DirectOneDevClient(account);
 		const corrupted = '"{\\n  \\"a\\": 1}\\n"'; // starts with " AND carries literal \n
 		let caught: unknown;
 		try {
@@ -49,7 +49,7 @@ describe("WIRE_HYGIENE guard (vNext B)", () => {
 	});
 
 	it("leading whitespace does not smuggle the corrupted shape past the guard", async () => {
-		const cli = new OneDevClient(account);
+		const cli = new DirectOneDevClient(account);
 		await expect(cli.post("/issues/1/description", '\t"{\\n}"')).rejects.toMatchObject({
 			code: "WIRE_HYGIENE",
 		});
@@ -57,7 +57,7 @@ describe("WIRE_HYGIENE guard (vNext B)", () => {
 	});
 
 	it("lets a quoted-only string through when there is no literal \\n downstream", async () => {
-		const cli = new OneDevClient(account);
+		const cli = new DirectOneDevClient(account);
 		const body = '"just a quoted scalar"';
 		fetchMock.mockResolvedValueOnce(okResponse(""));
 		await cli.post("/issues/1/description", body);
@@ -66,7 +66,7 @@ describe("WIRE_HYGIENE guard (vNext B)", () => {
 	});
 
 	it("lets literal \\n markdown through when the body does not open with a quote", async () => {
-		const cli = new OneDevClient(account);
+		const cli = new DirectOneDevClient(account);
 		const body = "step one\\nstep two"; // literal backslash-n, no leading quote
 		fetchMock.mockResolvedValueOnce(okResponse(""));
 		await cli.post("/issues/1/title", body);
@@ -75,7 +75,7 @@ describe("WIRE_HYGIENE guard (vNext B)", () => {
 	});
 
 	it("normal multiline markdown passes verbatim (guard contrast case)", async () => {
-		const cli = new OneDevClient(account);
+		const cli = new DirectOneDevClient(account);
 		const markdown = '## 标题\n\n- 引用 ">" 开头也行\n```ts\ncode\\nnot needed\n```\n';
 		fetchMock.mockResolvedValueOnce(okResponse(""));
 		await cli.post("/issues/2/description", markdown);
@@ -84,7 +84,7 @@ describe("WIRE_HYGIENE guard (vNext B)", () => {
 	});
 
 	it("object bodies are never intercepted, even with quote/\\n inside values", async () => {
-		const cli = new OneDevClient(account);
+		const cli = new DirectOneDevClient(account);
 		const payload = { state: '"Closed"\\n', fields: {} };
 		fetchMock.mockResolvedValueOnce(okResponse(""));
 		await cli.post("/issues/10/state-transitions", payload);

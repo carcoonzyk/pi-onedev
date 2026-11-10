@@ -15,9 +15,9 @@
 import http from "node:http";
 import { describe, expect, it } from "vitest";
 
-type Client = InstanceType<typeof import("../dist/client.js")["OneDevClient"]>;
+type Client = InstanceType<typeof import("../dist/client.js")["DirectOneDevClient"]>;
 
-const { OneDevClient, OneDevError } = await import(
+const { DirectOneDevClient, OneDevError } = await import(
 	new URL("../dist/client.js", import.meta.url).pathname
 );
 const ops = await import(new URL("../dist/issues.js", import.meta.url).pathname);
@@ -145,7 +145,7 @@ async function withMock<T>(
 	try {
 		const address = m.server.address();
 		if (address === null || typeof address === "string") throw new Error("mock not ready");
-		const cli = new OneDevClient({
+		const cli = new DirectOneDevClient({
 			name: "tester",
 			server: `http://127.0.0.1:${address.port}`,
 			token: "mock-token-abcdef123456",

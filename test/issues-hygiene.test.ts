@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-type Client = InstanceType<typeof import("../dist/client.js")["OneDevClient"]>;
+type Client = InstanceType<typeof import("../dist/client.js")["DirectOneDevClient"]>;
 
 const { createIssue } = await import(new URL("../dist/issues.js", import.meta.url).pathname);
 

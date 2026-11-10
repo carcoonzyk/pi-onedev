@@ -19,7 +19,7 @@ import { describe, expect, it } from "vitest";
 import { startFakeIssues } from "./support/fake-issues-server.js";
 import type { EvalIssue, EvalLink } from "./support/issue-query-eval.js";
 
-type Client = InstanceType<typeof import("../dist/client.js")["OneDevClient"]>;
+type Client = InstanceType<typeof import("../dist/client.js")["DirectOneDevClient"]>;
 
 const readyUrl = new URL("../dist/ready.js", import.meta.url).pathname;
 const { readyIssues, hasSubIssueChildren, SPEC_SUB_ISSUES } = await import(readyUrl);

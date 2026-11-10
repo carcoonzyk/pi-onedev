@@ -149,7 +149,7 @@ async function loadDist() {
 		load("format.js"),
 	]);
 	return {
-		OneDevClient: client.OneDevClient,
+		DirectOneDevClient: client.DirectOneDevClient,
 		resolveAccount: config.resolveAccount,
 		loadConfig: config.loadConfig,
 		readStateConfig: config.readStateConfig,
@@ -200,7 +200,7 @@ async function main(argv) {
 	} catch (err) {
 		return refuse("NO_CREDENTIAL", errorText(err));
 	}
-	const cli = new dist.OneDevClient(account);
+	const cli = new dist.DirectOneDevClient(account);
 	try {
 		await cli.get("/users/me");
 	} catch (err) {

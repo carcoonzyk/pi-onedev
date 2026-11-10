@@ -1,5 +1,5 @@
 /**
- * HTTP layer for the OneDev REST API (~api).
+ * HTTP layer for the OneDev REST API (~api) — the **Direct** implementation.
  *
  * Conventions ported from pi-gitea-rust's client:
  * - The PAT travels as the HTTP Basic password (username is arbitrary); it
@@ -13,148 +13,56 @@
  * server (validated http/https at construction); request paths are restricted
  * to a safe character set and must stay on the configured origin, so tool
  * parameters can never redirect a call elsewhere.
+ *
+ * ---------------------------------------------------------------------------
+ * pi-onedev#171 分层（本文件只做「Direct 传输 + 实现类」，其余各归其位）
+ * ---------------------------------------------------------------------------
+ *   ./runtime/contract.js   —— 统一契约 `OneDevClientContract` + 传输面类型（纯类型）
+ *   ./runtime/error.js      —— `OneDevError`（+ 可选结构化 cause）
+ *   ./runtime/http-wire.js  —— 路径护栏 / 正文编码 / 纯函数 wire 成形
+ *   ./runtime/failure.js    —— 传输失败的病因分类
+ *   ./runtime/metrics.js    —— 计量（真实建连、请求、延迟、凭证、me）
+ *
+ * 本文件把类改名为 `DirectOneDevClient`，并 `export type OneDevClient =
+ * OneDevClientContract`：30+ 业务模块的 `cli: OneDevClient` 一行都不用改，但
+ * **类型位置真的从实现变成了契约**（W2 的 UDS 客户端可被同一批模块消费）。
  */
 
-import { type ListCompleteness, listCompleteness } from "./list-envelope.js";
+import { listCompleteness } from "./list-envelope.js";
+import type {
+	ClientMetricsSnapshot,
+	ErrorCode,
+	HttpMethod,
+	OneDevClientContract,
+	PagedResult,
+	Query,
+	RequestOptions,
+} from "./runtime/contract.js";
+import { OneDevError } from "./runtime/error.js";
+import { classifyTransportCause, httpStatusCause } from "./runtime/failure.js";
+import { assertCleanStringBody } from "./runtime/http-wire.js";
+import { buildApiUrl } from "./runtime/http-wire.js";
+import { asFetchBody, encodeRequestBody } from "./runtime/http-wire.js";
+import { sanitize } from "./runtime/http-wire.js";
+import { type ClientMetrics, acquireClientMetrics } from "./runtime/metrics.js";
 import type { ResolvedAccount, User } from "./types.js";
 
-/** 一次分页拉取的结果 + 完整性事实（pi-onedev#112）。 */
-export interface PagedResult<T> {
-	items: T[];
-	/** 分页器**观察到**的取尽事实（短页/空页）；
-	 * "没证明取尽" ≠ "还有"，转成响应字段只能走 {@link listCompleteness}。 */
-	exhausted: boolean;
-	completeness: ListCompleteness;
-}
+// 兼容再导出：~50 处 `import { OneDevError } from "./client.js"` 保持不动。
+export { OneDevError } from "./runtime/error.js";
+export type { ClientMetricsSnapshot, ErrorCode, HttpMethod, PagedResult, Query, RequestOptions };
+export { encodeRequestBody, sanitize };
 
-/**
- * Stable machine-readable error classification (wayfinder vNext contract).
- * Surfaced in every tool-layer error envelope so callers can branch without
- * parsing Chinese prose:
- * - AUTH / NOT_FOUND / VALIDATION / STATE_TRANSITION / CONFLICT / UPSTREAM map
- *   from HTTP status (see errors.ts errorCodeFromStatus)
- * - REF_AMBIGUOUS: bare/ambiguous issue ref cannot be uniquely located
- * - WIRE_HYGIENE: request body rejected client-side (corruption guard, B)
- * - UNKNOWN: everything else
- */
-export type ErrorCode =
-	| "AUTH"
-	| "NOT_FOUND"
-	| "REF_AMBIGUOUS"
-	| "VALIDATION"
-	| "STATE_TRANSITION"
-	| "CONFLICT"
-	| "WIRE_HYGIENE"
-	| "UPSTREAM"
-	| "UNKNOWN";
-
-export class OneDevError extends Error {
-	readonly status: number | undefined;
-	/** R2 #14: true when `message` is already foolproof-translated — batch paths must not run translateError again. */
-	readonly translated: boolean;
-	/** vNext: machine-readable classification (optional; derived from status at envelope time when absent). */
-	readonly code?: ErrorCode;
-	/** vNext: actionable follow-up hint, surfaced alongside message in tool envelopes. */
-	readonly hint?: string;
-
-	constructor(
-		message: string,
-		status?: number,
-		translated = false,
-		opts?: { code?: ErrorCode; hint?: string }
-	) {
-		super(message);
-		this.name = "OneDevError";
-		this.status = status;
-		this.translated = translated;
-		this.code = opts?.code;
-		this.hint = opts?.hint;
-	}
-}
-
-/**
- * Encode a request body for the wire.
- *
- * Scalar endpoints (POST /issues/{id}/title|/description) store the request
- * body VERBATIM — JSON.stringify-ing a string would double-encode it (literal
- * \\n sequences plus wrapping quotes corrupted stored markdown; wayfinder wf-G1).
- * String bodies therefore go out as-is; object bodies are JSON-encoded.
- */
-export function encodeRequestBody(body: unknown): string | Uint8Array {
-	if (typeof body === "string") return body;
-	// 二进制端点（附件上传）：原始字节**直通**，绝不 JSON/base64 包装。
-	if (body instanceof Uint8Array) return body;
-	return JSON.stringify(body);
-}
-
-/**
- * 字节体 → fetch 的 `BodyInit`（**仅类型桥接，不做任何编码转换**）。
- * lib 的 `BodyInit` 联合要求 `Uint8Array<ArrayBuffer>`，而 Node 的 `Buffer` 是
- * `Uint8Array<ArrayBufferLike>`（成员含 SharedArrayBuffer）——运行时完全合法。
- */
-function asFetchBody(payload: string | Uint8Array): BodyInit {
-	// SAFETY: fetch 在运行时接受 Uint8Array 作请求体；此处只桥接 lib 类型，字节不变。
-	return payload as unknown as BodyInit;
-}
-
-/**
- * B (vNext): reject string bodies shaped like double-encoded JSON.
- *
- * The wf-G1 corruption incident stored literal `\n` sequences plus wrapping
- * quotes on scalar endpoints. Text-hygiene fixes the common escape forms
- * upstream; a body that STILL starts with a quote AND carries a literal
- * backslash-n sequence downstream of that is treated as re-corrupted wire
- * input and refused before it can reach the server.
- */
-const DOUBLE_ENCODED_BODY_RE = /^\s*"/;
-
-function assertCleanStringBody(body: string): void {
-	if (DOUBLE_ENCODED_BODY_RE.test(body) && body.includes("\\n")) {
-		throw new OneDevError(
-			"blocked corrupted string body: double-encoded JSON shape detected",
-			undefined,
-			true,
-			{
-				code: "WIRE_HYGIENE",
-				hint: "字符串体疑似二次 JSON 编码（历史腐蚀形态），已拒发；请检查调用方是否重复序列化",
-			}
-		);
-	}
-}
-
-/** Replace every occurrence of each secret with ***. */
-export function sanitize(text: string, secrets: string[]): string {
-	let out = text;
-	for (const s of secrets) {
-		if (s.length >= 8) out = out.split(s).join("***");
-	}
-	return out;
-}
-
-export interface RequestOptions {
-	query?: Record<string, string | number | undefined>;
-	body?: unknown;
-	/** Return the body as ArrayBuffer instead of decoded text (binary endpoints, e.g. build log streams). */
-	binary?: boolean;
-	/**
-	 * 覆盖请求 `content-type`。默认 `application/json`（仅当有 body 时）。
-	 * 需要精确头的端点必须显式给：附件上传是 `application/octet-stream`
-	 * （`IssueResource.uploadAttachment` 的 `@Consumes`，发 json 会 415）。
-	 */
-	contentType?: string;
-}
-
+/** 分页批大小（服务端上限 100；见 issues/query.ts 的 ONEDEV_MAX_PAGE_SIZE）。 */
 export const PAGE_SIZE = 100;
 
-/** Path segments we ever build: alnum, dash, dot, underscore, tilde, slash, percent. */
-const SAFE_PATH_RE = /^\/[A-Za-z0-9\-._~/%]*$/;
-
-export class OneDevClient {
+export class DirectOneDevClient implements OneDevClientContract {
 	readonly server: string;
 	readonly accountName: string;
 	/** The PAT, held only for the Basic password position and output masking. */
 	private readonly credential: string;
 	private meCache: User | null = null;
+	/** 计量句柄（进程级事实的 per-account 视图；持有建连观测的引用计数）。 */
+	private readonly metrics: ClientMetrics;
 
 	constructor(account: ResolvedAccount) {
 		let parsed: URL;
@@ -170,6 +78,7 @@ export class OneDevClient {
 		this.server = `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, "")}`;
 		this.accountName = account.login ?? account.name;
 		this.credential = account.token;
+		this.metrics = acquireClientMetrics(this.server, this.accountName);
 	}
 
 	/** Base64 user:password pair for HTTP Basic (username arbitrary per OneDev). */
@@ -190,35 +99,11 @@ export class OneDevClient {
 		return sanitize(text, [this.credential]);
 	}
 
-	private url(path: string, query?: Record<string, string | number | undefined>): string {
-		const rel = path.startsWith("/") ? path : `/${path}`;
-		if (!SAFE_PATH_RE.test(rel) || rel.includes(".."))
-			throw new OneDevError(`blocked unsafe API path: ${JSON.stringify(rel.slice(0, 80))}`);
-		const base = `${this.server}/~api${rel}`;
-		if (!query || Object.keys(query).length === 0) return base;
-		const sp = new URLSearchParams();
-		for (const [k, v] of Object.entries(query)) {
-			if (v !== undefined) sp.set(k, String(v));
-		}
-		const full = `${base}?${sp.toString()}`;
-		// Defense in depth: final URL must stay on the configured origin.
-		let parsedFull: URL;
-		let parsedBase: URL;
-		try {
-			parsedFull = new URL(full);
-			parsedBase = new URL(this.server);
-		} catch {
-			throw new OneDevError("blocked outbound URL: unparseable URL");
-		}
-		if (parsedFull.origin !== parsedBase.origin)
-			throw new OneDevError("blocked outbound URL: origin mismatch");
-		return full;
-	}
-
-	async request(method: string, path: string, opts: RequestOptions = {}): Promise<unknown> {
+	async request(method: HttpMethod, path: string, opts: RequestOptions = {}): Promise<unknown> {
 		if (typeof opts.body === "string") assertCleanStringBody(opts.body);
-		const requestUrl = this.url(path, opts.query);
+		const requestUrl = buildApiUrl(this.server, path, opts.query);
 		const payload = opts.body === undefined ? undefined : asFetchBody(encodeRequestBody(opts.body));
+		const started = performance.now();
 		let res: Response;
 		try {
 			res = await fetch(requestUrl, {
@@ -227,9 +112,23 @@ export class OneDevClient {
 				body: payload,
 			});
 		} catch (err) {
+			// 真实调用点记账：这次传输**尝试**发生了（无论成功与否，都是一次上游尝试）。
+			this.metrics.recordRequest(method, performance.now() - started);
 			const msg = err instanceof Error ? err.message : String(err);
-			throw new OneDevError(this.mask(`request failed (${method} ${requestUrl}): ${msg}`));
+			// 🔴 结构化病因：解开 fetch 的 cause 链后再脱敏（病因消息同样不许含 token）。
+			// attempts 恒为 1 = 本轮真的只尝试了一次（没有重试，W4 才引入有界重试）。
+			const cause = classifyTransportCause(err, {
+				attempts: 1,
+				redact: (text) => this.mask(text),
+			});
+			throw new OneDevError(
+				this.mask(`request failed (${method} ${requestUrl}): ${msg}`),
+				undefined,
+				false,
+				{ cause }
+			);
 		}
+		this.metrics.recordRequest(method, performance.now() - started);
 		const text = opts.binary ? "" : await res.text();
 		if (!res.ok) {
 			// Binary endpoints may still answer errors with a plain-text body.
@@ -237,12 +136,21 @@ export class OneDevClient {
 				.replace(/\s+/g, " ")
 				.slice(0, 300);
 			const snippet = errSnippet || res.statusText;
+			// 有响应 ⇒ 病因恒为 response/HTTP_STATUS（不是网络故障，别混为一谈）。
+			const statusCause = httpStatusCause(res.status, snippet, {
+				attempts: 1,
+				redact: (text) => this.mask(text),
+			});
 			if (res.status === 401)
 				throw new OneDevError(
 					`HTTP 401: unauthorized — PAT missing/expired or wrong account ("${this.accountName}" @ ${this.server}). ${snippet}`,
-					401
+					401,
+					false,
+					{ cause: statusCause }
 				);
-			throw new OneDevError(`HTTP ${res.status}: ${snippet}`, res.status);
+			throw new OneDevError(`HTTP ${res.status}: ${snippet}`, res.status, false, {
+				cause: statusCause,
+			});
 		}
 		if (opts.binary) return res.arrayBuffer();
 		if (!text || text.length === 0) return undefined;
@@ -254,15 +162,11 @@ export class OneDevClient {
 		}
 	}
 
-	get<T = unknown>(path: string, query?: Record<string, string | number | undefined>): Promise<T> {
+	get<T = unknown>(path: string, query?: Query): Promise<T> {
 		return this.request("GET", path, { query }) as Promise<T>;
 	}
 
-	post(
-		path: string,
-		body?: unknown,
-		query?: Record<string, string | number | undefined>
-	): Promise<unknown> {
+	post(path: string, body?: unknown, query?: Query): Promise<unknown> {
 		return this.request("POST", path, { body, query });
 	}
 
@@ -286,7 +190,7 @@ export class OneDevClient {
 	 */
 	async getPagedResult<T>(
 		path: string,
-		query: Record<string, string | number | undefined> = {},
+		query: Query = {},
 		limit?: number
 	): Promise<PagedResult<T>> {
 		const out: T[] = [];
@@ -323,19 +227,39 @@ export class OneDevClient {
 	 * Bare-array form of {@link getPagedResult} (kept for the call sites that only
 	 * need the rows: ready/拓扑/项目列表).
 	 */
-	async getPaged<T>(
-		path: string,
-		query: Record<string, string | number | undefined> = {},
-		limit?: number
-	): Promise<T[]> {
+	async getPaged<T>(path: string, query: Query = {}, limit?: number): Promise<T[]> {
 		return (await this.getPagedResult<T>(path, query, limit)).items;
 	}
 
 	/** Current authenticated user (cached). */
 	async me(): Promise<User> {
-		if (this.meCache) return this.meCache;
+		if (this.meCache) {
+			// 缓存命中是**另一本账**：命中不能冒充一次上游身份请求。
+			this.metrics.recordMeCacheHit();
+			return this.meCache;
+		}
+		this.metrics.recordMeUpstream();
 		const u = await this.get<User>("/users/me");
 		this.meCache = u;
 		return u;
 	}
+
+	/** 本账号的计量快照（进程级事实的 per-account 视图；JSON 可序列化）。 */
+	metricsSnapshot(): ClientMetricsSnapshot {
+		return this.metrics.snapshot();
+	}
+
+	/**
+	 * 释放进程级计量订阅（引用计数 -1，归零即真的退订 diagnostics）。
+	 * 契约成员之外的生命周期方法：UDS 客户端不需要它，故不进 OneDevClientContract。
+	 */
+	dispose(): void {
+		this.metrics.dispose();
+	}
 }
+
+/**
+ * 业务侧唯一可见的「客户端」类型 = **契约**（不是实现类）。
+ * 于是 30+ 模块的 `cli: OneDevClient` 在类型上真的指向端口，W2 只要满足契约即可接入。
+ */
+export type OneDevClient = OneDevClientContract;

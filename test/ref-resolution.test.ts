@@ -16,7 +16,7 @@
 import http from "node:http";
 import { describe, expect, it } from "vitest";
 
-const { OneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
+const { DirectOneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
 const { closeIssue, resolveIssue } = await import(
 	new URL("../dist/issues.js", import.meta.url).pathname
 );
@@ -102,14 +102,14 @@ function makeMock(state: MockState): Promise<{ server: http.Server }> {
 }
 
 async function withMock<T>(
-	fn: (cli: InstanceType<typeof OneDevClient>, state: MockState) => Promise<T>
+	fn: (cli: InstanceType<typeof DirectOneDevClient>, state: MockState) => Promise<T>
 ): Promise<T> {
 	const state: MockState = { idLookups: [], projectLookups: [] };
 	const { server } = await makeMock(state);
 	try {
 		const address = server.address();
 		if (address === null || typeof address === "string") throw new Error("mock server not ready");
-		const cli = new OneDevClient({
+		const cli = new DirectOneDevClient({
 			name: "tester",
 			server: `http://127.0.0.1:${address.port}`,
 			token: "mock-token-abcdef123456",

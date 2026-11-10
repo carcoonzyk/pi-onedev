@@ -1,0 +1,109 @@
+/**
+ * Wire 成形层（pi-onedev#171 从 `src/client.ts` 抽出）：请求路径护栏、正文编码与
+ * Basic 头之外的一切**纯函数**。
+ *
+ * 抽出的理由：这些函数的判据（`SAFE_PATH_RE`、二次编码护栏、二进制直通）是
+ * **跨实现共享的安全面**——W2 的 UDS 客户端在 daemon 侧仍要执行同一套护栏，
+ * 若它们长在 Direct 实现类里，就只能复制一份（复制即分裂）。
+ *
+ * 🔴 兼容红线：**报错文案逐字不变**。`test/wire-hygiene.test.ts` 钉住
+ * `blocked corrupted string body`，`errors.ts` 的翻译层钉住
+ * `blocked unsafe API path` / `blocked outbound URL: origin mismatch`。
+ */
+
+import type { Query } from "./contract.js";
+import { OneDevError } from "./error.js";
+
+/** Path segments we ever build: alnum, dash, dot, underscore, tilde, slash, percent. */
+const SAFE_PATH_RE = /^\/[A-Za-z0-9\-._~/%]*$/;
+
+/**
+ * Encode a request body for the wire.
+ *
+ * Scalar endpoints (POST /issues/{id}/title|/description) store the request
+ * body VERBATIM — JSON.stringify-ing a string would double-encode it (literal
+ * \\n sequences plus wrapping quotes corrupted stored markdown; wayfinder wf-G1).
+ * String bodies therefore go out as-is; object bodies are JSON-encoded.
+ */
+export function encodeRequestBody(body: unknown): string | Uint8Array {
+	if (typeof body === "string") return body;
+	// 二进制端点（附件上传）：原始字节**直通**，绝不 JSON/base64 包装。
+	if (body instanceof Uint8Array) return body;
+	return JSON.stringify(body);
+}
+
+/**
+ * 字节体 → fetch 的 `BodyInit`（**仅类型桥接，不做任何编码转换**）。
+ * lib 的 `BodyInit` 联合要求 `Uint8Array<ArrayBuffer>`，而 Node 的 `Buffer` 是
+ * `Uint8Array<ArrayBufferLike>`（成员含 SharedArrayBuffer）——运行时完全合法。
+ */
+export function asFetchBody(payload: string | Uint8Array): BodyInit {
+	// SAFETY: fetch 在运行时接受 Uint8Array 作请求体；此处只桥接 lib 类型，字节不变。
+	return payload as unknown as BodyInit;
+}
+
+/**
+ * B (vNext): reject string bodies shaped like double-encoded JSON.
+ *
+ * The wf-G1 corruption incident stored literal `\n` sequences plus wrapping
+ * quotes on scalar endpoints. Text-hygiene fixes the common escape forms
+ * upstream; a body that STILL starts with a quote AND carries a literal
+ * backslash-n sequence downstream of that is treated as re-corrupted wire
+ * input and refused before it can reach the server.
+ */
+const DOUBLE_ENCODED_BODY_RE = /^\s*"/;
+
+export function assertCleanStringBody(body: string): void {
+	if (DOUBLE_ENCODED_BODY_RE.test(body) && body.includes("\\n")) {
+		throw new OneDevError(
+			"blocked corrupted string body: double-encoded JSON shape detected",
+			undefined,
+			true,
+			{
+				code: "WIRE_HYGIENE",
+				hint: "字符串体疑似二次 JSON 编码（历史腐蚀形态），已拒发；请检查调用方是否重复序列化",
+			}
+		);
+	}
+}
+
+/**
+ * 构造 `server + /~api + path[?query]`，并在两处拦下越界：
+ *   1. 路径只能是安全字符集里的相对路径（`..` 一律拒）；
+ *   2. 最终 URL 的 origin 必须与配置的 server 一致（纵深防御）。
+ *
+ * 这是**唯一**的 URL 拼装点：任何业务模块都不能自己拼 URL（否则护栏有旁路）。
+ */
+export function buildApiUrl(server: string, path: string, query?: Query): string {
+	const rel = path.startsWith("/") ? path : `/${path}`;
+	if (!SAFE_PATH_RE.test(rel) || rel.includes(".."))
+		throw new OneDevError(`blocked unsafe API path: ${JSON.stringify(rel.slice(0, 80))}`);
+	const base = `${server}/~api${rel}`;
+	if (!query || Object.keys(query).length === 0) return base;
+	const sp = new URLSearchParams();
+	for (const [k, v] of Object.entries(query)) {
+		if (v !== undefined) sp.set(k, String(v));
+	}
+	const full = `${base}?${sp.toString()}`;
+	// Defense in depth: final URL must stay on the configured origin.
+	let parsedFull: URL;
+	let parsedBase: URL;
+	try {
+		parsedFull = new URL(full);
+		parsedBase = new URL(server);
+	} catch {
+		throw new OneDevError("blocked outbound URL: unparseable URL");
+	}
+	if (parsedFull.origin !== parsedBase.origin)
+		throw new OneDevError("blocked outbound URL: origin mismatch");
+	return full;
+}
+
+/** Replace every occurrence of each secret with ***. */
+export function sanitize(text: string, secrets: string[]): string {
+	let out = text;
+	for (const s of secrets) {
+		if (s.length >= 8) out = out.split(s).join("***");
+	}
+	return out;
+}

@@ -23,7 +23,7 @@
  */
 import http from "node:http";
 
-import { OneDevClient } from "../../dist/client.js";
+import { DirectOneDevClient } from "../../dist/client.js";
 import {
 	type EvalIssue,
 	type EvalLink,
@@ -114,7 +114,7 @@ export interface FakeIssueServerOptions {
 
 export interface FakeIssueServer {
 	base: string;
-	cli: OneDevClient;
+	cli: DirectOneDevClient;
 	requests: FakeIssueRequest[];
 	issues: FakeIssue[];
 	links: EvalLink[];
@@ -436,7 +436,7 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 	});
 
 	const base = `http://127.0.0.1:${port}`;
-	const cli = new OneDevClient({
+	const cli = new DirectOneDevClient({
 		name: "fixture",
 		server: base,
 		token: "fixture-token-0123456789",

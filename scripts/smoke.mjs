@@ -6,7 +6,7 @@
  *   ONEDEV_URL=https://host ONEDEV_TOKEN=<pat> node scripts/smoke.mjs [projectPath]
  * Credentials are read from the environment only — never logged.
  */
-import { OneDevClient } from "../dist/client.js";
+import { DirectOneDevClient } from "../dist/client.js";
 import { resolveAccount } from "../dist/config.js";
 import { whoami } from "../dist/context.js";
 import { listIssues } from "../dist/issues.js";
@@ -21,7 +21,7 @@ const acc = resolveAccount(undefined, {
 	},
 });
 
-const cli = new OneDevClient(acc);
+const cli = new DirectOneDevClient(acc);
 const out = {};
 
 out.whoami = await whoami(cli);

@@ -1,0 +1,48 @@
+/**
+ * 统一错误类型（pi-onedev#171 从 `src/client.ts` 抽出）。
+ *
+ * 为什么单独一层：`OneDevError` 被 ~50 处 import（`errors.ts` 的翻译层、工具层信封、
+ * 各业务模块的 details），它必须与 HTTP 传输实现解耦——W2 的 UDS 客户端也要抛同一个
+ * 类型，否则工具层信封与 `translateError` 会分裂成两套。分层顺序：
+ * `contract ← failure ← error ← http-wire ← client`。
+ *
+ * 🔴 兼容红线：**报错文案逐字不变**。`errorEnvelope()` 的输出仍是
+ * `{status, code, message, hint?}` 四键（`test/error-envelope.test.ts` 用 `toEqual` 钉死；
+ * 有 hint 才有 hint 键）。本轮唯一新增的是**可选** `cause`：它通过 `err.cause` 暴露，
+ * 供 W6 doctor / W2 结构化错误使用，**绝不进入信封**（信封是给调用方分支的稳定面）。
+ */
+
+import type { ErrorCode } from "./contract.js";
+import type { FailureCause } from "./failure.js";
+
+export interface OneDevErrorOptions {
+	code?: ErrorCode;
+	hint?: string;
+	/**
+	 * 结构化病因（决议 #168「错误保留结构化 cause：code、phase、脱敏 message、attempts」）。
+	 * 只挂在错误对象上，不进 `errorEnvelope()`——信封形状是对外契约，cause 是诊断面。
+	 */
+	cause?: FailureCause;
+}
+
+export class OneDevError extends Error {
+	readonly status: number | undefined;
+	/** R2 #14: true when `message` is already foolproof-translated — batch paths must not run translateError again. */
+	readonly translated: boolean;
+	/** vNext: machine-readable classification (optional; derived from status at envelope time when absent). */
+	readonly code?: ErrorCode;
+	/** vNext: actionable follow-up hint, surfaced alongside message in tool envelopes. */
+	readonly hint?: string;
+	/** pi-onedev#171: 结构化病因（可观测；不参与信封）。 */
+	readonly cause?: FailureCause;
+
+	constructor(message: string, status?: number, translated = false, opts?: OneDevErrorOptions) {
+		super(message);
+		this.name = "OneDevError";
+		this.status = status;
+		this.translated = translated;
+		this.code = opts?.code;
+		this.hint = opts?.hint;
+		if (opts?.cause) this.cause = opts.cause;
+	}
+}

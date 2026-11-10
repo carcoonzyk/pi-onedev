@@ -16,9 +16,9 @@
 import http from "node:http";
 import { describe, expect, it } from "vitest";
 
-type Client = InstanceType<typeof import("../dist/client.js")["OneDevClient"]>;
+type Client = InstanceType<typeof import("../dist/client.js")["DirectOneDevClient"]>;
 
-const { OneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
+const { DirectOneDevClient } = await import(new URL("../dist/client.js", import.meta.url).pathname);
 const buildsOps = await import(new URL("../dist/builds.js", import.meta.url).pathname);
 
 /** Frame builders mirroring BuildLogStreamResource#writeInt/writeStatus/writeEntry. */
@@ -89,7 +89,7 @@ describe("#補驗A parseBuildLogStream framing anchors", () => {
 		try {
 			const address = server.address();
 			if (address === null || typeof address === "string") throw new Error("mock not ready");
-			const cli = new OneDevClient({
+			const cli = new DirectOneDevClient({
 				name: "tester",
 				server: `http://127.0.0.1:${address.port}`,
 				token: "mock-token-abcdef123456",
@@ -113,7 +113,7 @@ describe("#補驗A parseBuildLogStream framing anchors", () => {
 		try {
 			const address = server.address();
 			if (address === null || typeof address === "string") throw new Error("mock not ready");
-			const cli = new OneDevClient({
+			const cli = new DirectOneDevClient({
 				name: "tester",
 				server: `http://127.0.0.1:${address.port}`,
 				token: "mock-token-abcdef123456",

@@ -142,14 +142,14 @@ describe("readyIssues wire encoding of titlePrefix/query (vNext E)", () => {
 	});
 
 	it("percent-encodes quotes/spaces/slashes; values stay qv-escaped after decoding", async () => {
-		const { OneDevClient } = await import("../src/client.js");
+		const { DirectOneDevClient } = await import("../src/client.js");
 		const { readyIssues } = await import("../src/ready.js");
 		fetchMock.mockResolvedValue({
 			ok: true,
 			status: 200,
 			text: async () => "[]", // zero rows -> no per-issue follow-up calls
 		});
-		const cli = new OneDevClient({
+		const cli = new DirectOneDevClient({
 			name: "test",
 			server: "https://onedev.example.test",
 			token: "0123456789abcdef",

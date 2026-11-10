@@ -33,7 +33,7 @@
  */
 import http from "node:http";
 
-import { OneDevClient } from "../../dist/client.js";
+import { DirectOneDevClient } from "../../dist/client.js";
 
 interface FakeActIssue {
 	id: number;
@@ -87,7 +87,7 @@ interface FakeActRequest {
 
 export interface FakeActServer {
 	base: string;
-	cli: OneDevClient;
+	cli: DirectOneDevClient;
 	requests: FakeActRequest[];
 	/** 上传端点收到的请求（字节级判据）。 */
 	uploads: { issueId: number; name: string; contentType: string | null; bytes: Buffer }[];
@@ -389,7 +389,7 @@ export async function startFakeActServer(opts: FakeActOptions): Promise<FakeActS
 	});
 
 	const base = `http://127.0.0.1:${port}`;
-	const cli = new OneDevClient({
+	const cli = new DirectOneDevClient({
 		name: "fixture",
 		server: base,
 		token: "fixture-token-0123456789",
