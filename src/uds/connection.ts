@@ -67,6 +67,10 @@ export class ProtocolConnection {
 	private readonly pending = new Map<string, PendingEntry>();
 	/** 已作废的 id（取消/超时）：它们的晚到响应必须静默丢弃，不算协议违规。 */
 	private readonly voided = new Set<string>();
+	/** 已被 FIFO 淘汰的 id 的序号水位（见 `evictedLateCount`）。 */
+	private evictedThrough = 0;
+	/** 淘汰窗口外晚到的合法帧数（不混进 `onViolation`）。 */
+	private lateAfterEviction = 0;
 	private readonly prefix = idPrefix();
 	private readonly decoder: FrameDecoder;
 	private seq = 0;
@@ -91,6 +95,11 @@ export class ProtocolConnection {
 	/** 当前保留的已作废 id 数量（长命连接的内存上界；W6 doctor 观测位）。 */
 	get voidedCount(): number {
 		return this.voided.size;
+	}
+
+	/** 淘汰窗口外晚到的合法帧计数（与 `protocolViolations` 分账；W6 doctor 观测位）。 */
+	get evictedLateCount(): number {
+		return this.lateAfterEviction;
 	}
 
 	/** 握手后拿到的 daemon instanceId（未握手为 undefined）。 */
@@ -224,6 +233,15 @@ export class ProtocolConnection {
 			// 取消给长命连接留下两条永不回收的短串；这里顺带让"第二个同 id 晚到帧"重新变成
 			// 可观测的协议违规（保留窗口是有语义的，不是黑名单）。
 			if (this.voided.delete(response.id)) return;
+			// 🔴 淘汰水位（pi-onedev#172 轮 3 / P2-2）：FIFO 淘汰掉的最老 id 仍可能**合法**晚到。
+			// 把它算成协议违规会让取消风暴下的 `protocolViolations` 虚高——W6 doctor 会因此
+			// 读到本来就存在的"协议违规"。故按 id 的单调序号判定"落在已淘汰窗口"，进独立计数：
+			// `protocolViolations` 恒只表示"真的不认识这个 id"。
+			const seq = this.seqOf(response.id);
+			if (seq !== undefined && seq <= this.evictedThrough) {
+				this.lateAfterEviction += 1;
+				return;
+			}
 			this.onViolation(`unknown response id ${JSON.stringify(response.id.slice(0, 32))}`);
 			return;
 		}
@@ -240,7 +258,21 @@ export class ProtocolConnection {
 			const oldest = this.voided.values().next();
 			if (oldest.done === true) break;
 			this.voided.delete(oldest.value);
+			// 淘汰即抬水位：水位以下的 id 后续晚到时指的是"保留窗口太小"，不是"陌生 id"。
+			const seq = this.seqOf(oldest.value);
+			if (seq !== undefined && seq > this.evictedThrough) this.evictedThrough = seq;
 		}
+	}
+
+	/**
+	 * 本连接 id 的单调序号（`<prefix>-<n>` 与 `<prefix>-<n>-cancel` 同属一个序列）。
+	 * 非本连接的 id ⇒ `undefined`（那是真正的"陌生 id"，必须计违规）。
+	 */
+	private seqOf(id: string): number | undefined {
+		const head = `${this.prefix}-`;
+		if (!id.startsWith(head)) return undefined;
+		const matched = /^(\d+)(?:-cancel)?$/.exec(id.slice(head.length))?.[1];
+		return matched === undefined ? undefined : Number(matched);
 	}
 
 	private violation(err: unknown): void {

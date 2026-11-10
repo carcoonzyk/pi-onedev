@@ -140,4 +140,45 @@ describe("guard: 已作废 id 的保留窗口（pi-onedev#172 / P2-3）", () => 
 		expect(conn.voidedCount).toBeLessThanOrEqual(VOIDED_ID_LIMIT);
 		expect(VOIDED_ID_LIMIT).toBeLessThan(cycles);
 	});
+
+	// 显式超时：300 次真实取消是**负载**（每次 2 次 RTT），不是语义边界；vitest 默认 5s 在
+	// 并行门禁负载下会让它假红（与 `gate-legs` 同源纪律，见 pi-onedev#172 轮 3）。
+	it(
+		"淘汰窗口外晚到的合法帧：不计协议违规，另记 evictedLate（轮 3 / P2-2）",
+		{ timeout: 60_000 },
+		async () => {
+			const peer = await startPeer("pi-onedev-w2-vd-evict-");
+			const violations: string[] = [];
+			const conn = await openConn(peer, (reason) => violations.push(reason));
+			// 刚好越过淘汰线：每次取消登记 2 个作废 id（原 id + cancelId），但 **cancelId 的 ack 一到
+			// 就被消费掉**，真正累积在窗口里的只有原 id ⇒ 必须 > 上限次取消才开始淘汰最老的。
+			const cycles = VOIDED_ID_LIMIT + 16;
+			for (let i = 0; i < cycles; i += 1) {
+				const ac = new AbortController();
+				const inflight = conn.call("request", requestPayload(), { signal: ac.signal });
+				await waitFor(() => peer.requestIds.length === i + 1);
+				ac.abort();
+				await inflight.catch(() => cancelledError());
+				await waitFor(() => peer.cancelAcks === i + 1);
+			}
+			expect(conn.voidedCount).toBeLessThanOrEqual(VOIDED_ID_LIMIT);
+
+			// 第 1 个请求的 id 早已被 FIFO 淘汰（300 次取消 = 600 个作废 id），但它的晚到响应
+			// 仍然是**合法**的：那不是"不认识的 id"，是保留窗口太小。判据必须是可观察计数。
+			const oldest = peer.requestIds[0] as string;
+			peer.sendLate(oldest);
+			// 两个候选结果都算"已记账"，于是红点落在**计数的最终值**上（而不是 waitFor 超时）：
+			// 缺陷态是 violations 涨、evictedLate 不动。
+			await waitFor(() => conn.evictedLateCount > 0 || violations.length > 0);
+			expect(conn.evictedLateCount, "淘汰水位内的晚到帧必须进独立计数").toBe(1);
+			expect(violations, `淘汰水位内的晚到帧被算成协议违规：${JSON.stringify(violations)}`).toEqual(
+				[]
+			);
+
+			// 域外同形反证：真不认识的 id 依旧计协议违规（"分账"不是"不再记账"）。
+			peer.sendLate("stranger-id");
+			await waitFor(() => violations.length === 1);
+			expect(conn.evictedLateCount).toBe(1);
+		}
+	);
 });
