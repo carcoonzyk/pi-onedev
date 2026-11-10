@@ -75,6 +75,14 @@ export interface RequestOptions {
 	 * （`IssueResource.uploadAttachment` 的 `@Consumes`，发 json 会 415）。
 	 */
 	contentType?: string;
+	/**
+	 * 调用方取消信号（pi-onedev#172；决议 #168「全链 AbortSignal」）。
+	 *
+	 * Direct 实现把它直接交给 fetch；UDS 实现把它翻成 `cancel{requestId}` 帧，
+	 * 由 daemon 侧该请求自己的 AbortController 打断下游 fetch。同一个信号只影响
+	 * **本次调用**——共享 me 的实现必须按订阅者引用计数，最后一个订阅者离开才取消上游。
+	 */
+	signal?: AbortSignal;
 }
 
 /** 一次分页拉取的结果 + 完整性事实（pi-onedev#112）。 */

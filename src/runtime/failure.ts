@@ -49,6 +49,16 @@ export type FailureCauseCode =
 	| "BODY_TIMEOUT"
 	| "CANCELLED"
 	| "HTTP_STATUS"
+	// pi-onedev#172（W2）：UDS 传输层的四个新病因。既有成员语义与取值一个不动；
+	// 追加而不是重命名，因为每一条都对应**不同的行动路线**：
+	//   DAEMON_DISCONNECTED  daemon 连接断了（可重连；写请求绝不自动重放）
+	//   DAEMON_INCOMPATIBLE  协议 major 不兼容（不许静默降级，需受控重载）
+	//   PROTOCOL_VIOLATION   帧/白名单/限额被违反（调用方或 daemon 的协议 bug）
+	//   RUNTIME_BUSY         运行时准入被拒（W4 的有界队列/连接池饱和）
+	| "DAEMON_DISCONNECTED"
+	| "DAEMON_INCOMPATIBLE"
+	| "PROTOCOL_VIOLATION"
+	| "RUNTIME_BUSY"
 	| "UNKNOWN";
 
 /**

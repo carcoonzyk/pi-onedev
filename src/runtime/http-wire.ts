@@ -74,10 +74,16 @@ export function assertCleanStringBody(body: string): void {
  *
  * 这是**唯一**的 URL 拼装点：任何业务模块都不能自己拼 URL（否则护栏有旁路）。
  */
-export function buildApiUrl(server: string, path: string, query?: Query): string {
+export function assertSafeApiPath(path: string): string {
 	const rel = path.startsWith("/") ? path : `/${path}`;
 	if (!SAFE_PATH_RE.test(rel) || rel.includes(".."))
 		throw new OneDevError(`blocked unsafe API path: ${JSON.stringify(rel.slice(0, 80))}`);
+	return rel;
+}
+
+export function buildApiUrl(server: string, path: string, query?: Query): string {
+	// 🔴 唯一路径判据（pi-onedev#172 起 UDS 入站白名单也必须走这里）：不在别处复制字符集。
+	const rel = assertSafeApiPath(path);
 	const base = `${server}/~api${rel}`;
 	if (!query || Object.keys(query).length === 0) return base;
 	const sp = new URLSearchParams();

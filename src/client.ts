@@ -28,7 +28,6 @@
  * **类型位置真的从实现变成了契约**（W2 的 UDS 客户端可被同一批模块消费）。
  */
 
-import { listCompleteness } from "./list-envelope.js";
 import type {
 	ClientMetricsSnapshot,
 	ErrorCode,
@@ -45,6 +44,7 @@ import { buildApiUrl } from "./runtime/http-wire.js";
 import { asFetchBody, encodeRequestBody } from "./runtime/http-wire.js";
 import { sanitize } from "./runtime/http-wire.js";
 import { type ClientMetrics, acquireClientMetrics } from "./runtime/metrics.js";
+import { PAGE_SIZE, pagedThrough } from "./runtime/paging.js";
 import type { ResolvedAccount, User } from "./types.js";
 
 // 兼容再导出：~50 处 `import { OneDevError } from "./client.js"` 保持不动。
@@ -52,8 +52,11 @@ export { OneDevError } from "./runtime/error.js";
 export type { ClientMetricsSnapshot, ErrorCode, HttpMethod, PagedResult, Query, RequestOptions };
 export { encodeRequestBody, sanitize };
 
-/** 分页批大小（服务端上限 100；见 issues/query.ts 的 ONEDEV_MAX_PAGE_SIZE）。 */
-export const PAGE_SIZE = 100;
+/**
+ * 分页批大小（服务端上限 100；见 issues/query.ts 的 ONEDEV_MAX_PAGE_SIZE）。
+ * 常量与循环的唯一家是 `runtime/paging.ts`：UDS 客户端 import 同一份，这里只做再导出
+ * （既有 import 面保持不动）。 */
+export { PAGE_SIZE };
 
 export class DirectOneDevClient implements OneDevClientContract {
 	readonly server: string;
@@ -190,41 +193,22 @@ export class DirectOneDevClient implements OneDevClientContract {
 	 * `exhausted` is a **fact about what we observed**: true ⇔ a short/empty batch
 	 * proved there is nothing after it. It is deliberately *not* named `truncated`:
 	 * "didn't prove exhaustion" and "there is more" are different claims, and only
-	 * {@link listCompleteness} is allowed to turn the fact into the response field.
+	 * `listCompleteness` is allowed to turn the fact into the response field.
+	 *
+	 * 🔴 pi-onedev#172：循环本体已抽到 `runtime/paging.ts` 的 `pagedThrough`，
+	 * Direct 与 UDS 共用同一份终止判据（UDS 侧只实现"取一页"）。
 	 */
 	async getPagedResult<T>(
 		path: string,
 		query: Query = {},
 		limit?: number
 	): Promise<PagedResult<T>> {
-		const out: T[] = [];
-		let offset = typeof query.offset === "number" ? query.offset : 0;
-		const start = offset;
-		const max = typeof limit === "number" ? limit : Number.POSITIVE_INFINITY;
-		let exhausted = false;
-		while (out.length < max) {
-			const count = Math.min(PAGE_SIZE, max - out.length);
-			const batch = await this.get<T[]>(path, { ...query, offset, count });
-			if (!Array.isArray(batch) || batch.length === 0) {
-				exhausted = true;
-				break;
-			}
-			out.push(...batch);
-			offset += batch.length;
-			// 🔴 反向约束（pi-onedev#112；`#97` 勘误已撤回“满页被钳制”的错误结论）：
-			// `batch.length < count` ⇔ **最后一页不满** ⇔ 服务端已经没有更多了。这是**正确**的
-			// 终止判据，**不是**截断缺陷：不要为了“取多一次”把它改成总是再问一页。
-			if (batch.length < count) {
-				exhausted = true;
-				break;
-			}
-		}
-		const items = out.length > max ? out.slice(0, max) : out;
-		return {
-			items,
-			exhausted,
-			completeness: listCompleteness({ start, returned: items.length, exhausted }),
-		};
+		const start = typeof query.offset === "number" ? query.offset : 0;
+		return pagedThrough<T>((offset, count) => this.get<T[]>(path, { ...query, offset, count }), {
+			start,
+			limit,
+			pageSize: PAGE_SIZE,
+		});
 	}
 
 	/**

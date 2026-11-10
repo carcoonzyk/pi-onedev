@@ -1,0 +1,135 @@
+/**
+ * UDS 协议线格式（pi-onedev#172）：请求/响应/握手 + 入站白名单校验。
+ *
+ * 请求帧：{ protocol:{major,minor}, id, op, payload }
+ * 响应帧：{ id, ok:true, result } / { id, ok:false, error:{code,message,status?,hint?} }
+ * fatal 帧：{ ok:false, fatal:true, error }——帧层已损坏、无法关联到 id 时的唯一出口。
+ *
+ * 🔴 入站校验是**白名单**：每个 op 只允许列出的 payload 字段，任何未知字段（例如
+ * headers / authorization / url）一律 PROTOCOL_VIOLATION。凭证永远不是 UDS 字段。
+ */
+import type { HttpMethod, Query } from "../runtime/contract.js";
+import type { StructuredError } from "./errors.js";
+
+export type Op =
+	| "hello"
+	| "session.describe"
+	| "me"
+	| "request"
+	| "cancel"
+	| "session.invalidate"
+	| "runtime.status";
+
+export const OPS: readonly Op[] = [
+	"hello",
+	"session.describe",
+	"me",
+	"request",
+	"cancel",
+	"session.invalidate",
+	"runtime.status",
+];
+
+export interface ProtocolVersion {
+	major: number;
+	minor: number;
+}
+
+export type AccountSelectionKind = "explicit" | "env" | "default";
+
+/** 账号选择上下文（显式 > 环境覆盖 > 默认账号；决议 #167）。 */
+export interface AccountSelection {
+	kind: AccountSelectionKind;
+	accountName: string;
+}
+
+/** 凭证**来源**，不是凭证本身：token 永不进入 UDS 字段。 */
+export interface AccountCredential {
+	kind: "token" | "vaultKey";
+	vaultKey?: string;
+}
+
+/** 每次 RPC 携带的无 token 规范化账号描述（daemon 据此派生会话键并重新校验配置）。 */
+export interface AccountDescriptor {
+	configPath: string;
+	selection: AccountSelection;
+	server: string;
+	login: string;
+	credential: AccountCredential;
+}
+
+/** 受约束的认证请求：只允许方法 + OneDev 相对 API 路径 + query + body。 */
+export interface RequestSpec {
+	method: HttpMethod;
+	path: string;
+	query?: Query;
+	body?: unknown;
+	/** 二进制请求体的显式 base64 字段（与 body 互斥）。 */
+	bodyBase64?: string;
+	contentType?: string;
+	/** true = 期望二进制响应（build log 等）。 */
+	binary?: boolean;
+}
+
+/** 请求帧信封（唯一成形点在 uds/connection.ts 的 send）。 */
+export interface RequestFrame {
+	protocol: ProtocolVersion;
+	id: string;
+	op: Op;
+	payload: Record<string, unknown>;
+}
+
+export interface HelloAck {
+	protocolMajor: number;
+	protocolMinor: number;
+	instanceId: string;
+	serverVersion: string;
+}
+
+export interface RequestResult {
+	body?: unknown;
+	/** 二进制响应的显式 base64 字段（解码上限由两侧共同执行）。 */
+	binaryBase64?: string;
+	contentType?: string;
+	status?: number;
+}
+
+/** 非秘密会话描述（doctor / 诊断消费；不含凭证）。 */
+export interface SessionDescription {
+	sessionKey: string;
+	account: AccountDescriptor;
+	protocolMajor: number;
+	protocolMinor: number;
+	capabilities: string[];
+}
+
+/** 校验后的请求（按 op 收窄，server 侧据此分派；不做业务处理）。 */
+export type ValidatedCall =
+	| { op: "hello"; id: string; clientVersion?: string }
+	| { op: "session.describe"; id: string; account: AccountDescriptor }
+	| { op: "me"; id: string; account: AccountDescriptor }
+	| { op: "request"; id: string; account: AccountDescriptor; spec: RequestSpec }
+	| { op: "cancel"; id: string; requestId: string }
+	| { op: "session.invalidate"; id: string; account: AccountDescriptor }
+	| { op: "runtime.status"; id: string };
+
+export type ResponseFrame =
+	| { ok: true; id: string; result: unknown }
+	| { ok: false; id: string; error: StructuredError }
+	| { ok: false; fatal: true; error: StructuredError };
+
+/** 服务端自身事实（instanceId / 版本 / 连接与活动请求数）：runtime.status 的必填骨架。 */
+export interface ServerFacts {
+	instanceId: string;
+	serverVersion: string;
+	protocolMajor: number;
+	protocolMinor: number;
+	uptimeMs: number;
+	connections: number;
+	activeRequests: number;
+}
+
+/** runtime.status 结果：服务端事实 + handler 自有明细（daemon 决定，骨架不编造）。 */
+export interface RuntimeStatus extends ServerFacts {
+	detail?: Record<string, unknown>;
+}

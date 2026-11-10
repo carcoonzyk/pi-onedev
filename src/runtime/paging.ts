@@ -1,0 +1,59 @@
+/**
+ * 共享分页循环（pi-onedev#172）：Direct 与 UDS **共用**这一份实现。
+ *
+ * 抽出的理由：分页的终止判据（短页/空页 = 已取尽）是业务断言级别的语义，复制第二份
+ * 就等于让 Direct 与 UDS 各自演化，"同构"就变成两套实现各自看起来都对。
+ * UDS 客户端只负责"取一页"，循环在这里。
+ *
+ * 判据逐字沿用 pi-onedev#171 的 Direct 实现（含 #112 的反向约束）：
+ *  - 空页 / 非数组 ⇒ 已取尽；
+ *  - `batch.length < count` ⇒ **最后一页不满** ⇒ 服务端没有更多了（正确终止判据，不是截断缺陷）；
+ *  - 服务端多给（batch > count）⇒ 由调用方的 limit 切片兜住，不无限增长。
+ */
+import { listCompleteness } from "../list-envelope.js";
+import type { PagedResult } from "./contract.js";
+
+/** 分页批大小（OneDev 服务端上限 100；见 issues/query.ts 的 ONEDEV_MAX_PAGE_SIZE）。 */
+export const PAGE_SIZE = 100;
+
+export type PagedFetch<T> = (offset: number, count: number) => Promise<T[]>;
+
+export interface PagingOptions {
+	/** 起始 offset（调用方 query.offset 的原值；用于完整性投影）。 */
+	start?: number;
+	/** 总条数上限；省略 = 取尽。 */
+	limit?: number;
+	/** 单批条数（= OneDev 服务端上限常量，调用方显式传入）。 */
+	pageSize: number;
+}
+
+export async function pagedThrough<T>(
+	fetchPage: PagedFetch<T>,
+	opts: PagingOptions
+): Promise<PagedResult<T>> {
+	const start = typeof opts.start === "number" ? opts.start : 0;
+	const max = typeof opts.limit === "number" ? opts.limit : Number.POSITIVE_INFINITY;
+	const out: T[] = [];
+	let offset = start;
+	let exhausted = false;
+	while (out.length < max) {
+		const count = Math.min(opts.pageSize, max - out.length);
+		const batch = await fetchPage(offset, count);
+		if (!Array.isArray(batch) || batch.length === 0) {
+			exhausted = true;
+			break;
+		}
+		out.push(...batch);
+		offset += batch.length;
+		if (batch.length < count) {
+			exhausted = true;
+			break;
+		}
+	}
+	const items = out.length > max ? out.slice(0, max) : out;
+	return {
+		items,
+		exhausted,
+		completeness: listCompleteness({ start, returned: items.length, exhausted }),
+	};
+}

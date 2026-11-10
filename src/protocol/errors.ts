@@ -1,0 +1,137 @@
+/**
+ * 协议结构化错误（pi-onedev#172）。
+ *
+ * wire 形状固定四键：{code, message, status?, hint?}。code 取 FailureCauseCode（病因码），
+ * 与工具层错误信封的 ErrorCode 是**两套面**：信封给调用方分支，病因给 doctor/诊断。
+ * 本模块只做三件纯函数事：造 OneDevError、OneDevError -> wire body（含脱敏）、
+ * wire body -> OneDevError。
+ *
+ * 🔴 病因码 → 阶段（phase）的映射只在这里定义：每加一个码必须显式说明它属于生命周期
+ * 的哪一段，否则 doctor 又会把不同行动路线塌缩成同一个数字。
+ */
+import type { ErrorCode } from "../runtime/contract.js";
+import { OneDevError } from "../runtime/error.js";
+import type { FailureCause, FailureCauseCode, FailurePhase } from "../runtime/failure.js";
+
+/** wire 上的结构化错误（四键上限，不多不少）。 */
+export interface StructuredError {
+	code: FailureCauseCode;
+	message: string;
+	status?: number;
+	hint?: string;
+}
+
+/**
+ * 病因码 → 生命周期阶段。
+ *  - DAEMON_DISCONNECTED：连接 daemon 失败/断开（connect）
+ *  - DAEMON_INCOMPATIBLE：握手阶段就拒绝（config，**一次请求都没发**）
+ *  - PROTOCOL_VIOLATION：帧/白名单/限额（decode）
+ *  - RUNTIME_BUSY：准入被拒（request，请求没有到达上游）
+ */
+const PHASE_OF: Record<FailureCauseCode, FailurePhase> = {
+	CONFIG_INVALID: "config",
+	CREDENTIAL_MISSING: "credential",
+	CREDENTIAL_LOCKED: "credential",
+	CREDENTIAL_UNAVAILABLE: "credential",
+	DNS_FAILURE: "connect",
+	CONNECT_TIMEOUT: "connect",
+	CONNECTION_REFUSED: "connect",
+	CONNECTION_RESET: "request",
+	TLS_FAILURE: "connect",
+	HEADERS_TIMEOUT: "response",
+	BODY_TIMEOUT: "body",
+	CANCELLED: "request",
+	HTTP_STATUS: "response",
+	DAEMON_DISCONNECTED: "connect",
+	DAEMON_INCOMPATIBLE: "config",
+	PROTOCOL_VIOLATION: "decode",
+	RUNTIME_BUSY: "request",
+	UNKNOWN: "connect",
+};
+
+/** 取消语义的固定文案：**取消不证明写操作未执行**（决议 #168）。 */
+const CANCELLED_MESSAGE =
+	"request cancelled; the daemon may already have executed the write — cancellation does not prove it was not executed";
+
+/** 没有任何传输尝试的病因（请求根本没发出去）。 */
+const ZERO_ATTEMPT: ReadonlySet<FailureCauseCode> = new Set<FailureCauseCode>([
+	"CONFIG_INVALID",
+	"CREDENTIAL_MISSING",
+	"CREDENTIAL_LOCKED",
+	"CREDENTIAL_UNAVAILABLE",
+	"DAEMON_INCOMPATIBLE",
+]);
+
+/** 病因码 → 工具层信封 ErrorCode（两套面，别混：信封是给调用方分支的稳定面）。 */
+function envelopeCode(code: FailureCauseCode, status: number | undefined): ErrorCode {
+	if (status === 401) return "AUTH";
+	if (status === 404) return "NOT_FOUND";
+	if (status === 409) return "CONFLICT";
+	if (status === 400 || status === 406 || status === 422) return "VALIDATION";
+	if (code === "CANCELLED") return "UNKNOWN";
+	return "UPSTREAM";
+}
+
+export interface ProtocolErrorOptions {
+	status?: number;
+	hint?: string;
+	/** 真实传输尝试次数（省略 = 1；握手前拒绝的病因恒 0）。 */
+	attempts?: number;
+}
+
+/** 造一个带结构化病因的 OneDevError（wire / 客户端 / 服务端共用同一个构造点）。 */
+export function protocolError(
+	code: FailureCauseCode,
+	message: string,
+	options: ProtocolErrorOptions = {}
+): OneDevError {
+	const attempts = options.attempts ?? (ZERO_ATTEMPT.has(code) ? 0 : 1);
+	const cause: FailureCause = { code, phase: PHASE_OF[code] ?? "connect", message, attempts };
+	return new OneDevError(message, options.status, false, {
+		code: envelopeCode(code, options.status),
+		...(options.hint === undefined ? {} : { hint: options.hint }),
+		cause,
+	});
+}
+
+export function cancelledError(message: string = CANCELLED_MESSAGE): OneDevError {
+	return protocolError("CANCELLED", message);
+}
+
+export function disconnectedError(detail?: string): OneDevError {
+	return protocolError(
+		"DAEMON_DISCONNECTED",
+		detail === undefined
+			? "onedev daemon connection closed"
+			: `onedev daemon connection closed: ${detail}`,
+		{ hint: "daemon 可能已重启；写请求不会被自动重放，请显式重试" }
+	);
+}
+
+/** OneDevError -> wire body。message/hint 一律过 redact（daemon 必须注入真实 mask）。 */
+export function serializeError(err: unknown, redact: (text: string) => string): StructuredError {
+	if (err instanceof OneDevError) {
+		const code: FailureCauseCode =
+			err.cause?.code ?? (err.status === undefined ? "UNKNOWN" : "HTTP_STATUS");
+		return {
+			code,
+			message: redact(err.message),
+			...(err.status === undefined ? {} : { status: err.status }),
+			...(err.hint === undefined ? {} : { hint: redact(err.hint) }),
+		};
+	}
+	const message =
+		err instanceof Error ? err.message : typeof err === "string" ? err : "daemon handler failed";
+	return { code: "UNKNOWN", message: redact(message) };
+}
+
+/** wire body -> OneDevError（未知病因码塌缩为 UNKNOWN，不因对端版本差异崩掉客户端）。 */
+export function errorFromWire(body: StructuredError): OneDevError {
+	const code: FailureCauseCode =
+		typeof body.code === "string" && body.code in PHASE_OF ? body.code : "UNKNOWN";
+	return protocolError(code, typeof body.message === "string" ? body.message : "daemon error", {
+		...(body.status === undefined ? {} : { status: body.status }),
+		...(body.hint === undefined ? {} : { hint: body.hint }),
+		attempts: 1,
+	});
+}

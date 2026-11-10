@@ -92,7 +92,8 @@ function newBucket(): Bucket {
 	};
 }
 
-function normalizeServer(server: string): string {
+/** 规范化 server 基址（protocol//host[/path]，去尾斜杠）：客户端与计量键必须算出同一个值。 */
+export function normalizeServer(server: string): string {
 	try {
 		const parsed = new URL(server);
 		return `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, "")}`;

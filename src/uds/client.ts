@@ -1,0 +1,245 @@
+/**
+ * 薄 UDS 客户端（pi-onedev#172）：只做 IPC + 编解码 + id 关联 + 取消，**零业务逻辑**。
+ *
+ * 三条刻意的边界：
+ *  1. **分页循环不在这里**（`runtime/paging.ts` 的 pagedThrough）：UDS 侧只提供"取一页"，
+ *     否则就是第二份分页实现，Direct/UDS 同构断言会变成"两套实现各自看起来都对"。
+ *  2. **不缓存 me**：身份缓存的 owner 是 daemon 的账号会话（决议 #167），客户端只是转发。
+ *     于是 `me()` 里 `me` 三本账（attempts/ok/cacheHits）保持 W1 形状的真实零（W3 接线）。
+ *  3. **不重试、不重放**：连接断了就以 DAEMON_DISCONNECTED 结束（写请求尤其），
+ *     下一次调用是一次**新**调用，由调用方决定。
+ *
+ * 计量口径（W2）：`requests`/`latencyMs` 记**客户端真实发出的 RPC**（request / me 两类，
+ * 每一条都对应 daemon 侧一次上游动作）；`credentialResolutions` 与 `me.upstream*` 恒 0 ——
+ * 那是 daemon 进程的事实，W3 通过 runtime.status / 会话描述接线，这里不编造数字。
+ * `connections.observed` 仍是 W1 的 undici 建连账（UDS 不产生 undici 连接）。
+ */
+import type * as net from "node:net";
+import { decodeBase64Binary, encodeBase64Binary } from "../protocol/binary.js";
+import { cancelledError, protocolError } from "../protocol/errors.js";
+import { type ProtocolLimits, defaultLimits } from "../protocol/limits.js";
+import type { AccountDescriptor, RequestResult, SessionDescription } from "../protocol/messages.js";
+import type {
+	ClientMetricsSnapshot,
+	HttpMethod,
+	OneDevClientContract,
+	PagedResult,
+	Query,
+	RequestOptions,
+} from "../runtime/contract.js";
+import { assertCleanStringBody, assertSafeApiPath, sanitize } from "../runtime/http-wire.js";
+import { type ClientMetrics, acquireClientMetrics, normalizeServer } from "../runtime/metrics.js";
+import { PAGE_SIZE, pagedThrough } from "../runtime/paging.js";
+import type { User } from "../types.js";
+import { type ConnectFn, ProtocolConnection } from "./connection.js";
+import type { RuntimeStatus } from "./server.js";
+
+export interface UdsClientOptions {
+	socketPath: string;
+	/** 无 token 的规范化账号描述：每次 RPC 携带（daemon 据此派生会话键并重校验配置）。 */
+	account: AccountDescriptor;
+	/** 连接入口（默认 net.connect(socketPath)）；W3 的 ensureDaemon 从这里接管。 */
+	connect?: ConnectFn;
+	limits?: Partial<ProtocolLimits>;
+}
+
+/** JSON 可序列化的业务结果（daemon 只能回 JSON；二进制单独走 ArrayBuffer）。 */
+type JsonResult = string | number | boolean | null | JsonResult[] | { [key: string]: JsonResult };
+
+export class UdsOneDevClient implements OneDevClientContract {
+	readonly server: string;
+	readonly accountName: string;
+	private readonly options: UdsClientOptions;
+	private readonly limits: ProtocolLimits;
+	private readonly metrics: ClientMetrics;
+	private conn: ProtocolConnection | null = null;
+	private connecting: Promise<ProtocolConnection> | null = null;
+	private violations = 0;
+
+	constructor(options: UdsClientOptions) {
+		this.options = options;
+		this.limits = { ...defaultLimits(), ...options.limits };
+		this.server = normalizeServer(options.account.server);
+		this.accountName = options.account.login;
+		this.metrics = acquireClientMetrics(this.server, this.accountName);
+	}
+
+	/** 客户端侧协议违规计数（未知 id 响应 / 畸形帧 / 超限帧）。 */
+	get protocolViolations(): number {
+		return this.violations;
+	}
+
+	/**
+	 * 脱敏：客户端**不持有 token**（token 只在 daemon），所以这里唯一可能需要在输出里
+	 * 抹掉的是 vaultKey 名字。身份字段（login / server）不是秘密，doctor 可以显示。
+	 */
+	mask(text: string): string {
+		const vaultKey = this.options.account.credential.vaultKey;
+		return vaultKey === undefined ? text : sanitize(text, [vaultKey]);
+	}
+
+	async request(method: HttpMethod, path: string, opts: RequestOptions = {}): Promise<unknown> {
+		// 早失败（与 Direct 同一个路径判据）；服务端仍会以同一判据再校验一次。
+		let safePath: string;
+		try {
+			safePath = assertSafeApiPath(path);
+		} catch {
+			throw protocolError(
+				"PROTOCOL_VIOLATION",
+				"blocked unsafe API path: request path failed the shared path guard"
+			);
+		}
+		// 保留 W1 的 WIRE_HYGIENE 分类：字符串体二次编码在**发出前**就拦住。
+		if (typeof opts.body === "string") assertCleanStringBody(opts.body);
+		const payload: Record<string, unknown> = {
+			account: this.options.account,
+			method,
+			path: safePath,
+		};
+		if (opts.query !== undefined) payload.query = opts.query;
+		if (opts.body instanceof Uint8Array) {
+			payload.bodyBase64 = encodeBase64Binary(opts.body, this.limits);
+		} else if (opts.body !== undefined) {
+			payload.body = opts.body;
+		}
+		if (opts.contentType !== undefined) payload.contentType = opts.contentType;
+		if (opts.binary === true) payload.binary = true;
+
+		const started = performance.now();
+		try {
+			const conn = await this.connection(opts.signal);
+			const result = await conn.call(
+				"request",
+				payload,
+				opts.signal === undefined ? {} : { signal: opts.signal }
+			);
+			return this.decodeResult(result, opts.binary === true);
+		} finally {
+			this.metrics.recordRequest(method, performance.now() - started);
+		}
+	}
+
+	get<T = unknown>(path: string, query?: Query): Promise<T> {
+		return this.request("GET", path, { query }) as Promise<T>;
+	}
+
+	post(path: string, body?: unknown, query?: Query): Promise<unknown> {
+		return this.request("POST", path, { body, query });
+	}
+
+	put(path: string, body?: unknown): Promise<unknown> {
+		return this.request("PUT", path, { body });
+	}
+
+	del(path: string): Promise<unknown> {
+		return this.request("DELETE", path, {});
+	}
+
+	/** 分页循环走共享实现（runtime/paging.ts）；这里只把"取一页"翻译成一次 RPC。 */
+	getPagedResult<T>(path: string, query: Query = {}, limit?: number): Promise<PagedResult<T>> {
+		const start = typeof query.offset === "number" ? query.offset : 0;
+		return pagedThrough<T>((offset, count) => this.get<T[]>(path, { ...query, offset, count }), {
+			start,
+			limit,
+			pageSize: PAGE_SIZE,
+		});
+	}
+
+	async getPaged<T>(path: string, query: Query = {}, limit?: number): Promise<T[]> {
+		return (await this.getPagedResult<T>(path, query, limit)).items;
+	}
+
+	/**
+	 * 当前认证用户。**每次调用都是一次 RPC**（不缓存）：daemon 才是身份缓存的 owner
+	 * （决议 #167 的账号会话），客户端侧缓存会让"配置换代"看见旧身份。
+	 */
+	async me(signal?: AbortSignal): Promise<User> {
+		const started = performance.now();
+		try {
+			const conn = await this.connection(signal);
+			return (await conn.call(
+				"me",
+				{ account: this.options.account },
+				signal === undefined ? {} : { signal }
+			)) as User;
+		} finally {
+			this.metrics.recordRequest("GET", performance.now() - started);
+		}
+	}
+
+	metricsSnapshot(): ClientMetricsSnapshot {
+		return this.metrics.snapshot();
+	}
+
+	async describeSession(): Promise<SessionDescription> {
+		const conn = await this.connection();
+		// 边界解析：wire 结果在协议层已校验过结构，这里只做类型收窄。
+		return (await conn.call("session.describe", {
+			account: this.options.account,
+		})) as SessionDescription;
+	}
+
+	async runtimeStatus(): Promise<RuntimeStatus> {
+		const conn = await this.connection();
+		return (await conn.call("runtime.status", {})) as RuntimeStatus;
+	}
+
+	async invalidateSession(): Promise<unknown> {
+		const conn = await this.connection();
+		return conn.call("session.invalidate", { account: this.options.account });
+	}
+
+	/** 客户端进程退出 / 测试收尾：pending 以 DAEMON_DISCONNECTED 结束。 */
+	close(): void {
+		this.conn?.close();
+		this.conn = null;
+		this.connecting = null;
+		this.metrics.dispose();
+	}
+
+	private async connection(signal?: AbortSignal): Promise<ProtocolConnection> {
+		if (this.conn?.alive === true) return this.conn;
+		if (this.connecting === null) {
+			this.connecting = ProtocolConnection.open({
+				socketPath: this.options.socketPath,
+				...(this.options.connect === undefined ? {} : { connect: this.options.connect }),
+				limits: this.limits,
+				onViolation: () => {
+					this.violations += 1;
+				},
+			}).then(
+				(conn) => {
+					this.conn = conn;
+					this.connecting = null;
+					return conn;
+				},
+				(err: unknown) => {
+					this.connecting = null;
+					throw err;
+				}
+			);
+		}
+		const conn = await this.connecting;
+		if (signal?.aborted) throw cancelledError();
+		return conn;
+	}
+
+	private decodeResult(result: unknown, binary: boolean): JsonResult | ArrayBuffer {
+		const record =
+			typeof result === "object" && result !== null
+				? (result as RequestResult)
+				: ({} as RequestResult);
+		if (!binary) return record.body as JsonResult;
+		if (typeof record.binaryBase64 !== "string")
+			throw protocolError(
+				"PROTOCOL_VIOLATION",
+				"daemon returned no binary payload for a binary request"
+			);
+		const bytes = decodeBase64Binary(record.binaryBase64, this.limits);
+		// 复制进全新的 ArrayBuffer：Node 的 Buffer 可能坐在 SharedArrayBuffer 上，
+		// 直接把 .buffer 交出去会违反契约里的 ArrayBuffer 语义。
+		const out = new ArrayBuffer(bytes.byteLength);
+		new Uint8Array(out).set(bytes);
+		return out;
+	}
+}
