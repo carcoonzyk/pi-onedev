@@ -84,7 +84,8 @@ function newBucket(): Bucket {
 		requests: { total: 0, byMethod: {} },
 		latencyMs: { count: 0, total: 0, max: 0, last: 0 },
 		credentialResolutions: 0,
-		me: { upstream: 0, cacheHits: 0 },
+		// 尝试 / 成功 / 命中 三本账分开：失败不缓存必须能被计数区分（P2-5）。
+		me: { upstreamAttempts: 0, upstreamOk: 0, cacheHits: 0 },
 		// W4（#174）接线位：有界队列的真实入队/出队点会写 waiting/maxWaiting/waitMsTotal。
 		// 本轮恒 0——是**真实的零**（没有人排队），不是占位字符串。
 		queue: { waiting: 0, maxWaiting: 0, waitMsTotal: 0 },
@@ -116,7 +117,10 @@ function bucketFor(key: string): Bucket {
 /** 一个客户端的计量句柄（记账 + 快照 + 释放订阅）。 */
 export interface ClientMetrics {
 	recordRequest(method: HttpMethod, durationMs: number): void;
-	recordMeUpstream(): void;
+	/** 一次上游身份请求的**尝试**（在 await 之前调用：失败也要记下“打过”）。 */
+	recordMeAttempt(): void;
+	/** 一次上游身份请求的**成功**（只有真的拿到 User 才调用）。 */
+	recordMeOk(): void;
 	recordMeCacheHit(): void;
 	snapshot(): ClientMetricsSnapshot;
 	/** 引用计数 -1；归零时真的退订进程级建连观测。 */
@@ -140,8 +144,11 @@ export function acquireClientMetrics(server: string, accountName: string): Clien
 			bucket.latencyMs.last = ms;
 			if (ms > bucket.latencyMs.max) bucket.latencyMs.max = ms;
 		},
-		recordMeUpstream() {
-			bucket.me.upstream += 1;
+		recordMeAttempt() {
+			bucket.me.upstreamAttempts += 1;
+		},
+		recordMeOk() {
+			bucket.me.upstreamOk += 1;
 		},
 		recordMeCacheHit() {
 			bucket.me.cacheHits += 1;

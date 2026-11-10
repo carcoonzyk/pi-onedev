@@ -239,4 +239,45 @@ describe("guard: 传输故障分类表（pi-onedev#171）", () => {
 		(loop as { cause?: unknown }).cause = loop;
 		expect(classifyTransportCause(loop)?.code).toBe("UNKNOWN");
 	});
+
+	/**
+	 * pi-onedev#171 轮 2 / P2-2：`AggregateError.errors` 的递归**必须**同样有界。
+	 *
+	 * 病史：轮 1 只给 `cause` 链加了 seen/深度上限，`pushNode` 对 `.errors` 是无界递归。
+	 * 一个自引用的 AggregateError（`err.errors = [err]`，或两个对象互引）会让
+	 * `MAX_CHAIN_DEPTH` 形同虚设并直接 `RangeError: Maximum call stack size exceeded`——
+	 * 诊断代码自己成为故障源，而调用方本来就正在处理一个故障。
+	 */
+	it("🔴 自引用 AggregateError.errors 不会栈溢出（有界递归必须真的生效）", () => {
+		const selfRef: AggregateError & { errors: unknown[] } = new AggregateError(
+			[],
+			"all connections failed"
+		) as AggregateError & { errors: unknown[] };
+		selfRef.errors = [selfRef, codedError("ECONNREFUSED")];
+
+		// 不得抛 RangeError：必须终止并给出真实分类。
+		const cause = classifyTransportCause(selfRef);
+		expect(cause.code).toBe("CONNECTION_REFUSED");
+		expect(cause.phase).toBe("connect");
+
+		// 互引成环（a.errors=[b]，b.cause=a）同样必须终止。
+		const a: AggregateError & { errors: unknown[] } = new AggregateError(
+			[],
+			"a"
+		) as AggregateError & { errors: unknown[] };
+		const b = Object.assign(new Error("b"), { cause: a });
+		a.errors = [b];
+		expect(classifyTransportCause(a)?.code).toBe("UNKNOWN");
+	});
+
+	it("超宽 AggregateError 也被截断（宽度不得让分类卡死）", () => {
+		const wide = aggregate(
+			Array.from({ length: Number.parseInt("5000", 10) }, (_, i) =>
+				codedError("ECONNRESET", `child ${i}`)
+			)
+		);
+		const cause = classifyTransportCause(wide);
+		expect(cause.code).toBe("CONNECTION_RESET");
+		expect(cause.phase).toBe("request");
+	});
 });

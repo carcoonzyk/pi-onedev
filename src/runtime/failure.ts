@@ -15,7 +15,7 @@
  * （客户端传 `mask`），所以 token 不会出现在病因里。
  *
  * 阶段（phase）语义 —— 一次请求的生命周期：
- *   config      配置/构造（URL 非法等），零网络
+ *   config      配置/构造（URL 非法 / 非 http(s)），零网络（生产者：client.ts 构造器）
  *   credential  凭证解析（pi-vault-rust），零网络
  *   connect     TCP/TLS 建连（DNS、拒绝、握手、建连超时）
  *   request     请求在途（连接被重置/中断、调用方取消）
@@ -94,12 +94,29 @@ const CODE_TABLE: ReadonlyArray<readonly [RegExp, FailureCauseCode, FailurePhase
 /** 链深度上限：防环形 `cause`（`err.cause = err`）把诊断变成死循环。 */
 const MAX_CHAIN_DEPTH = 8;
 
+/** 节点总数上限：防**超宽** AggregateError（几万个子错误）把分类变成一次全量拷贝。 */
+const MAX_CHAIN_NODES = 128;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;
 }
 
-function pushNode(out: ChainNode[], value: unknown): void {
+/**
+ * 把一个错误对象写成链节点，并（深度有界地）展开它的 `AggregateError.errors`。
+ *
+ * 🔴 为什么 `errors` 也必须带 `depth`/`seen`（pi-onedev#171 轮 2 / P2-2）：
+ * `cause` 链有界而 `errors` 无界是个**假守卫**——`err.errors = [err]`（或两个对象
+ * 互引 `a.errors=[b]`、`b.cause=a`）会绕过 cause 链的深度上限，直接
+ * `RangeError: Maximum call stack size exceeded`。诊断代码在调用方**正在处理故障**时
+ * 再抛一个栈溢出，等于把故障叠加成不可诊断的形态。
+ */
+function pushNode(out: ChainNode[], value: unknown, depth: number, seen: Set<unknown>): void {
+	if (out.length >= MAX_CHAIN_NODES) return;
+	if (depth > MAX_CHAIN_DEPTH) return;
 	if (!isRecord(value)) return;
+	// 环形 errors / cause↔errors 互引：同一个对象只展开一次，否则递归永不收敛。
+	if (seen.has(value)) return;
+	seen.add(value);
 	const name = typeof value.name === "string" ? value.name : "";
 	const message = typeof value.message === "string" ? value.message : "";
 	const code = typeof value.code === "string" ? value.code : undefined;
@@ -108,11 +125,11 @@ function pushNode(out: ChainNode[], value: unknown): void {
 	}
 	// AggregateError（undici 在多地址建连失败时会聚合）：子错误逐条展开。
 	const errors = value.errors;
-	if (Array.isArray(errors)) for (const inner of errors) pushNode(out, inner);
+	if (Array.isArray(errors)) for (const inner of errors) pushNode(out, inner, depth + 1, seen);
 }
 
 /**
- * 解开 `err.cause` 链（含 `AggregateError.errors`）。深度有界，防环形 cause。
+ * 解开 `err.cause` 链（含 `AggregateError.errors`）。深度与节点数有界，防环形 cause。
  */
 function flatten(err: unknown): ChainNode[] {
 	const out: ChainNode[] = [];
@@ -120,8 +137,7 @@ function flatten(err: unknown): ChainNode[] {
 	let cur: unknown = err;
 	for (let depth = 0; depth < MAX_CHAIN_DEPTH; depth += 1) {
 		if (cur === undefined || cur === null || seen.has(cur)) break;
-		seen.add(cur);
-		pushNode(out, cur);
+		pushNode(out, cur, depth, seen);
 		cur = isRecord(cur) ? cur.cause : undefined;
 	}
 	return out;
@@ -173,6 +189,17 @@ export function httpStatusCause(
 		message: redact(`HTTP ${status}: ${message}`, opts),
 		attempts: opts.attempts ?? 1,
 	};
+}
+
+/**
+ * 配置/构造阶段失败（URL 非法 / 非 http(s)）。
+ *
+ * 零网络 ⇒ `attempts: 0`。唯一生产者是 `DirectOneDevClient` 的构造器——
+ * 本仓不在别处校验 server（config.ts 只校验"非空字符串"），所以这条病因就是
+ * 「用户把 server 写坏了」在诊断面上的唯一入口。
+ */
+export function configInvalidCause(message: string): FailureCause {
+	return { code: "CONFIG_INVALID", phase: "config", message, attempts: 0 };
 }
 
 /**

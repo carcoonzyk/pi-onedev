@@ -19,8 +19,32 @@ import type { ResolvedAccount } from "./types.js";
 
 export type VaultFetcher = (key: string) => Promise<string>;
 
-/** vault 被锁时的 stderr 形态（判不出就不猜：一律 UNAVAILABLE）。 */
-const VAULT_LOCKED_RE = /\block(?:ed)?\b|is locked|locked/i;
+/**
+ * vault 被锁时的 stderr 形态。
+ *
+ * 🔴 必须**窄**（pi-onedev#171 轮 2 / P2-3）：轮 1 的 `\block(?:ed)?\b|is locked|locked`
+ * 末尾那个**裸 `locked`** 会命中文 `b`+`locked` 里的子串，把「策略拒绝写入 / 出网被拦」误判成
+ * 「vault 被锁」。两条行动路线完全不同（解锁 vs 查策略/权限）：误判会让 doctor 指引用户去
+ * 解锁一个根本没锁的 vault，而真正的病因（策略）被抹掉。
+ *
+ * 三条合法形态：
+ *   ① 明确的 `is locked`；
+ *   ② 同一行里先出 `vault` 再出 `lock`/`locked` 单词（`\block` 带**左**边界，
+ *      所以 “blocked” 不算：它前面的字母 b 使 lock 左侧没有词边界）；
+ *   ③ CLI 自己的错误码 `VAULT_LOCKED`。
+ * 判不出就不猜——一律 UNAVAILABLE。
+ */
+const VAULT_LOCKED_RE = /\bis\s+locked\b|\bvault\b[^\n]{0,40}\block(?:ed)?\b|\bVAULT_LOCKED\b/i;
+
+/**
+ * stderr/message → 病因码（**纯函数**：唯一判据，生产与守卫用同一个）。
+ * 拆出来是为了能用正负样本表钉住判据本身，而不是只能端到端"撞运气"。
+ */
+export function classifyVaultStderr(
+	detail: string
+): "CREDENTIAL_LOCKED" | "CREDENTIAL_UNAVAILABLE" {
+	return VAULT_LOCKED_RE.test(detail) ? "CREDENTIAL_LOCKED" : "CREDENTIAL_UNAVAILABLE";
+}
 
 function defaultVaultFetcher(): VaultFetcher {
 	const bin = process.env.PI_VAULT_BIN ?? "pi-vault-rust";
@@ -30,9 +54,7 @@ function defaultVaultFetcher(): VaultFetcher {
 				if (err) {
 					const detail = String(stderr || err.message).slice(0, 120);
 					const message = `vault get "${key}" failed: ${detail}`;
-					const code = VAULT_LOCKED_RE.test(detail)
-						? "CREDENTIAL_LOCKED"
-						: "CREDENTIAL_UNAVAILABLE";
+					const code = classifyVaultStderr(detail);
 					reject(
 						new OneDevError(message, undefined, false, { cause: credentialCause(code, message) })
 					);

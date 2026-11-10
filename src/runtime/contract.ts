@@ -105,9 +105,20 @@ export interface LatencyStats {
 	last: number;
 }
 
-/** `/users/me` 的近端缓存命中 vs 真的打到上游（W4 会在此之上做 single-flight）。 */
+/**
+ * `/users/me` 的近端缓存命中 vs 真的打到上游（W4 会在此之上做 single-flight）。
+ *
+ * 🔴 「尝试」与「成功」是两本账（pi-onedev#171 轮 2 / P2-5）：W4 的验收项
+ * 「失败不缓存」必须可被计数区分——失败后 `cacheHits` 不动、`upstreamOk` 不涨，
+ * 但 `upstreamAttempts` 会涨（真的又打了一次上游）。一个单一 `upstream` 计数
+ * 无法区分这两种事实，等于把两个相反的结论映射到同一个数字上。
+ */
 export interface MeStats {
-	upstream: number;
+	/** 向上游发出的身份请求**尝试**次数（包含失败的那次）。 */
+	upstreamAttempts: number;
+	/** 向上游发出的身份请求**成功**次数（只有拿到 `User` 才 +1）。 */
+	upstreamOk: number;
+	/** 命中近端缓存的次数（命中不产生任何上游请求）。 */
 	cacheHits: number;
 }
 

@@ -66,7 +66,7 @@ const ZERO_METRICS: ClientMetricsSnapshot = {
 	requests: { total: 0, byMethod: {} },
 	latencyMs: { count: 0, total: 0, max: 0, last: 0 },
 	credentialResolutions: 0,
-	me: { upstream: 0, cacheHits: 0 },
+	me: { upstreamAttempts: 0, upstreamOk: 0, cacheHits: 0 },
 	queue: { waiting: 0, maxWaiting: 0, waitMsTotal: 0 },
 	connections: { observed: {}, source: "undici:client:connected" },
 };
@@ -160,7 +160,7 @@ describe("guard: 统一客户端契约（pi-onedev#171）", () => {
 		expect(snap.requests).toEqual({ total: 0, byMethod: {} });
 		expect(snap.latencyMs).toEqual({ count: 0, total: 0, max: 0, last: 0 });
 		expect(snap.credentialResolutions).toBe(0);
-		expect(snap.me).toEqual({ upstream: 0, cacheHits: 0 });
+		expect(snap.me).toEqual({ upstreamAttempts: 0, upstreamOk: 0, cacheHits: 0 });
 		expect(snap.queue).toEqual({ waiting: 0, maxWaiting: 0, waitMsTotal: 0 });
 		// queue 是**真实数字字段**（W4 接线位），不是占位字符串。
 		for (const v of Object.values(snap.queue)) expect(typeof v).toBe("number");

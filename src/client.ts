@@ -39,7 +39,7 @@ import type {
 	RequestOptions,
 } from "./runtime/contract.js";
 import { OneDevError } from "./runtime/error.js";
-import { classifyTransportCause, httpStatusCause } from "./runtime/failure.js";
+import { classifyTransportCause, configInvalidCause, httpStatusCause } from "./runtime/failure.js";
 import { assertCleanStringBody } from "./runtime/http-wire.js";
 import { buildApiUrl } from "./runtime/http-wire.js";
 import { asFetchBody, encodeRequestBody } from "./runtime/http-wire.js";
@@ -69,12 +69,16 @@ export class DirectOneDevClient implements OneDevClientContract {
 		try {
 			parsed = new URL(account.server);
 		} catch {
-			throw new Error(`pi-onedev: account "${account.name}" has an invalid server URL`);
+			// 🔴 phase "config" 的**唯一生产者**（pi-onedev#171 轮 2 / P2-1）：
+			// 文案逐字不变，只是不再是裸 Error——否则 W6 doctor 分不出"配置写坏了"
+			// 与"网络不通"，只能给一句 UNKNOWN。零网络 ⇒ attempts: 0。
+			const message = `pi-onedev: account "${account.name}" has an invalid server URL`;
+			throw new OneDevError(message, undefined, false, { cause: configInvalidCause(message) });
 		}
-		if (parsed.protocol !== "https:" && parsed.protocol !== "http:")
-			throw new Error(
-				`pi-onedev: account "${account.name}" server must be http(s), got "${parsed.protocol}"`
-			);
+		if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+			const message = `pi-onedev: account "${account.name}" server must be http(s), got "${parsed.protocol}"`;
+			throw new OneDevError(message, undefined, false, { cause: configInvalidCause(message) });
+		}
 		this.server = `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, "")}`;
 		this.accountName = account.login ?? account.name;
 		this.credential = account.token;
@@ -238,9 +242,13 @@ export class DirectOneDevClient implements OneDevClientContract {
 			this.metrics.recordMeCacheHit();
 			return this.meCache;
 		}
-		this.metrics.recordMeUpstream();
+		// 🔴 尝试 vs 成功分开记（pi-onedev#171 轮 2 / P2-5）：轮 1 只在 await 之前自增
+		// 一个计数，于是它计的是"尝试"，W4 验收项「失败不缓存」无法用它区分
+		// （失败也会 +1）。现在：失败 ⇒ attempts 涨而 ok 不涨、cacheHits 不动。
+		this.metrics.recordMeAttempt();
 		const u = await this.get<User>("/users/me");
 		this.meCache = u;
+		this.metrics.recordMeOk();
 		return u;
 	}
 

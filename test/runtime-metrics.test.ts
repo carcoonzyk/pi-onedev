@@ -8,7 +8,9 @@
  *   requests.total / byMethod   上游请求（按方法分：GET 只读、写请求不可重放）
  *   latencyMs                   请求往返（count/total/max/last）
  *   credentialResolutions       pi-vault-rust 真实解析次数（token 账号恒 0）
- *   me.upstream / me.cacheHits  身份缓存命中 vs 真打上游
+ *   me.upstreamAttempts / me.upstreamOk / me.cacheHits
+ *                               身份缓存命中 vs 真打上游（尝试 vs 成功分开记：失败不缓存
+ *                               必须能被计数区分——"尝试"涨而"成功"不涨）
  *   connections.observed        **真实 TCP 建连**（唯一来源 `undici:client:connected`）
  *
  * 🔴 红线：`connections.observed` 只能来自 socket 事件。构造 N 个客户端、或 `new
@@ -90,7 +92,7 @@ describe("guard: 计量分离（pi-onedev#171）", () => {
 			expect(snap.requests).toEqual({ total: 0, byMethod: {} });
 			expect(snap.latencyMs).toEqual({ count: 0, total: 0, max: 0, last: 0 });
 			expect(snap.credentialResolutions).toBe(0);
-			expect(snap.me).toEqual({ upstream: 0, cacheHits: 0 });
+			expect(snap.me).toEqual({ upstreamAttempts: 0, upstreamOk: 0, cacheHits: 0 });
 			expect(snap.queue).toEqual({ waiting: 0, maxWaiting: 0, waitMsTotal: 0 });
 			// connections.observed 是**进程级**事实（跨账号共享端点计数），所以不能在这里
 			// 断言"整张表为空"；能断言的是这条铁律：**构造客户端没有连过这个端点**。
@@ -127,10 +129,40 @@ describe("guard: 计量分离（pi-onedev#171）", () => {
 		expect(first.name).toBe("metrics-user");
 		expect(second).toBe(first);
 		const snap = cli.metricsSnapshot();
-		expect(snap.me).toEqual({ upstream: 1, cacheHits: 1 });
+		expect(snap.me).toEqual({ upstreamAttempts: 1, upstreamOk: 1, cacheHits: 1 });
 		// 缓存命中不产生请求：只有那次真的上游 me 走 GET。
 		expect(snap.requests.total).toBe(1);
 		expect(wire.hits).toEqual(["/~api/users/me"]);
+	});
+
+	/**
+	 * pi-onedev#171 轮 2 / P2-5：`me` 的计数必须能区分「尝试」与「成功」。
+	 *
+	 * 病史：轮 1 里 `metrics.recordMeUpstream()` 在 `await` **之前**自增，于是它计的是
+	 * 尝试数——W4 的验收项「失败不缓存」无法用这个计数验证（失败也会 +1）。拆成
+	 * `upstreamAttempts` / `upstreamOk` 后，一次失败连打两次的形态是
+	 * `attempts=2, ok=0, cacheHits=0`：既证明**没有写缓存**（cacheHits 不动），
+	 * 也证明重试真的又打了一次上游（attempts 涨而 ok 不涨）。
+	 */
+	it("🔴 me() 失败不缓存：attempts 涨、ok 不涨、cacheHits 不动", async () => {
+		const wire = await startServer(500);
+		const cli = make(wire, "metrics-me-fail");
+
+		await expect(cli.me()).rejects.toThrow(/HTTP 500/);
+		expect(cli.metricsSnapshot().me).toEqual({
+			upstreamAttempts: 1,
+			upstreamOk: 0,
+			cacheHits: 0,
+		});
+
+		// 第二次仍打上游（没有把失败结果缓存下来），并且仍没有"成功"。
+		await expect(cli.me()).rejects.toThrow(/HTTP 500/);
+		expect(cli.metricsSnapshot().me).toEqual({
+			upstreamAttempts: 2,
+			upstreamOk: 0,
+			cacheHits: 0,
+		});
+		expect(wire.hits).toEqual(["/~api/users/me", "/~api/users/me"]);
 	});
 
 	it("凭证：token 账号 credentialResolutions=0；vaultKey 账号每次真实解析 +1", async () => {
