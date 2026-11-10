@@ -181,6 +181,26 @@ export async function createProtocolServer(
 			wire.send(state, { id: call.id, ok: true, result: { cancelled: target !== undefined } });
 			return;
 		}
+		// 🔴 在途 id 重复 ⇒ 连接级 PROTOCOL_VIOLATION，**绝不覆盖**原 pending
+		// （pi-onedev#172 轮 2 / P2-2）。覆盖的后果是取消隔离被破坏：`cancel{requestId}` 只会
+		// 打到后写入的 controller，而先完成者 finally 再 delete 掉同一个 id，后续取消就落空。
+		//
+		// 为什么是 fatal 而不是"可恢复错误帧"：同 id 在途时，一条 `{id, ok:false}` 的错误帧
+		// 本身就会被客户端当成**原请求**的响应（pending 按 id 关联），也就是用它来修
+		// "劫持原请求"这件事的手段本身就是劫持。id 冲突在一条连接内不可消歧 ⇒ 按连接级
+		// 协议错误处理：id-less fatal 帧 + 断开（客户端所有 pending 以 PROTOCOL_VIOLATION 收尾），
+		// 服务端进程状态不受影响（新连接照常可用）。
+		if (state.pending.has(call.id)) {
+			wire.respondError(
+				state,
+				undefined,
+				protocolError(
+					"PROTOCOL_VIOLATION",
+					`duplicate in-flight request id ${JSON.stringify(call.id.slice(0, 32))}`
+				)
+			);
+			return;
+		}
 		const controller = new AbortController();
 		state.pending.set(call.id, controller);
 		active += 1;

@@ -117,6 +117,12 @@ export class DirectOneDevClient implements OneDevClientContract {
 				method,
 				headers: this.headers(opts.body !== undefined, opts.contentType),
 				body: payload,
+				// 🔴 取消链的**终点**（pi-onedev#172 轮 2 / P1-1）：契约里的 `RequestOptions.signal`
+				// 必须真的交给 fetch。轮 1 把 signal 写进契约与注释却漏了这一行，于是 UDS 的
+				// `cancel{requestId}` 到 AbortController 就断了，取消在 HTTP 层根本不存在，
+				// 而且没有任何用例会发现（当时的取消用例只到自建替身 handler）。
+				// 未传 signal 的调用方行为完全不变（字段为 undefined 时 fetch 语义等同不传）。
+				signal: opts.signal,
 			});
 		} catch (err) {
 			// 真实调用点记账：这次传输**尝试**发生了（无论成功与否，都是一次上游尝试）。
@@ -219,8 +225,13 @@ export class DirectOneDevClient implements OneDevClientContract {
 		return (await this.getPagedResult<T>(path, query, limit)).items;
 	}
 
-	/** Current authenticated user (cached). */
-	async me(): Promise<User> {
+	/**
+	 * Current authenticated user (cached).
+	 *
+	 * 🔴 `signal`（pi-onedev#172 轮 2 / P1-1）：未命中的那一次上游身份请求必须可被取消，
+	 * 而且取消要**落到 fetch**（与 request 同一条路），不是只把本地 promise reject 掉。
+	 */
+	async me(signal?: AbortSignal): Promise<User> {
 		if (this.meCache) {
 			// 缓存命中是**另一本账**：命中不能冒充一次上游身份请求。
 			this.metrics.recordMeCacheHit();
@@ -230,7 +241,12 @@ export class DirectOneDevClient implements OneDevClientContract {
 		// 一个计数，于是它计的是"尝试"，W4 验收项「失败不缓存」无法用它区分
 		// （失败也会 +1）。现在：失败 ⇒ attempts 涨而 ok 不涨、cacheHits 不动。
 		this.metrics.recordMeAttempt();
-		const u = await this.get<User>("/users/me");
+		// `request` 的返回类型是 unknown（wire 面）；身份端点的形状由调用方收窄（与 get<User> 同）。
+		const u = (await this.request(
+			"GET",
+			"/users/me",
+			signal === undefined ? {} : { signal }
+		)) as User;
 		this.meCache = u;
 		this.metrics.recordMeOk();
 		return u;

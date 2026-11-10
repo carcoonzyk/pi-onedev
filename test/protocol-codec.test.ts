@@ -12,7 +12,7 @@
 import { describe, expect, it } from "vitest";
 import { accountSessionKey, describeAccount } from "../src/protocol/account.js";
 import { decodeBase64Binary, encodeBase64Binary } from "../src/protocol/binary.js";
-import { errorFromWire, serializeError } from "../src/protocol/errors.js";
+import { type StructuredError, errorFromWire, serializeError } from "../src/protocol/errors.js";
 import {
 	FrameDecoder,
 	assertFrameSize,
@@ -383,5 +383,40 @@ describe("protocol: 结构化错误（{code,message,status?,hint?} 四键，不�
 		];
 		expect(new Set(codes).size).toBe(codes.length);
 		expect(codes).toContain("CANCELLED");
+	});
+
+	it("🔴 原型链病因码必须塌缩为 UNKNOWN（pi-onedev#172 轮 2 / P2-1）", () => {
+		// 病史：`code in PHASE_OF` 会命中 Object.prototype 的成员 ⇒ cause.code 变成 "toString"
+		// （非 FailureCauseCode 成员），cause.phase 变成**函数**（Object.prototype.toString），
+		// W6 doctor 按 phase 分支会静默落空。判据必须是「自有属性」而不是「in」。
+		const poisoned: string[] = [
+			"toString",
+			"constructor",
+			"valueOf",
+			"__proto__",
+			"hasOwnProperty",
+			"isPrototypeOf",
+		];
+		for (const code of poisoned) {
+			const wireCode = code as StructuredError["code"];
+			const back = errorFromWire({ code: wireCode, message: "x" });
+			expect(causeOf(back)?.code, code).toBe("UNKNOWN");
+			expect(typeof causeOf(back)?.phase, code).toBe("string");
+			expect(causeOf(back)?.phase, code).toBe("connect");
+		}
+		// 负控：合法码照常还原（不是"一律塌缩成 UNKNOWN"的伪守卫）。
+		expect(causeOf(errorFromWire({ code: "DAEMON_DISCONNECTED", message: "x" }))?.code).toBe(
+			"DAEMON_DISCONNECTED"
+		);
+		// 入站校验同判：非法码在 validateResponseFrame 就塌缩，不会进 OneDevError。
+		const frame = validateResponseFrame({
+			id: "r1",
+			ok: false,
+			error: { code: "toString", message: "x" },
+		});
+		expect(frame.ok).toBe(false);
+		if (frame.ok) throw new Error("ok 收窄失败");
+		expect(frame.error.code).toBe("UNKNOWN");
+		expect(causeOf(errorFromWire(frame.error))?.code).toBe("UNKNOWN");
 	});
 });

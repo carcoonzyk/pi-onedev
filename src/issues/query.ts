@@ -20,6 +20,7 @@ import { translateError } from "../errors.js";
 import { qv } from "../format.js";
 import type { ListCompleteness } from "../list-envelope.js";
 import { listCompleteness } from "../list-envelope.js";
+import { PAGE_SIZE } from "../runtime/paging.js";
 import type { Issue } from "../types.js";
 
 export interface ListIssuesOpts {
@@ -58,8 +59,13 @@ export function issueScopeQuery(opts: ListIssuesOpts): string | undefined {
  * count > RestConstants.MAX_PAGE_SIZE (=100) with 422/400 for non-admin
  * accounts (onedev server-core IssueResource.java ~L268-289,
  * RestConstants.java). The client clamps instead of letting the call die.
+ *
+ * 🔴 本名字**不是**第二个事实源（pi-onedev#172 轮 2 / P2-4）：唯一事实源是
+ * `runtime/paging.ts` 的 `PAGE_SIZE`（Direct 与 UDS 分页循环都用它），这里只是别名，
+ * 导入面因此一个字都不用改。守卫：`test/guards/page-size-single-source.guard.test.ts`
+ * 断言全仓 `ONEDEV_MAX_PAGE_SIZE` 的定义只有一个且初始化式就是 `PAGE_SIZE`。
  */
-export const ONEDEV_MAX_PAGE_SIZE = 100;
+export const ONEDEV_MAX_PAGE_SIZE = PAGE_SIZE;
 
 /** Clamp a requested page limit to the OneDev server ceiling (告知而非静默：clamped=true 时调用方必须回 hint）。 */
 export function clampPageLimit(limit?: number): { limit: number; clamped: boolean } {

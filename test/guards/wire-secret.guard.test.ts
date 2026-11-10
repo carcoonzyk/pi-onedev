@@ -7,13 +7,21 @@
  *   2. 在客户端与真 daemon 之间插一个**记录字节的 tee socket**，逐字节留存双向流量；
  *   3. 同时劫持 console.* 与 stdout/stderr 写入；
  *   4. 断言：双向字节 0 命中、日志 0 命中、客户端错误消息已脱敏、账号描述无 token 字段。
+ *
+ * 🔴 pi-onedev#172 轮 2 / W-3：第 1 条曾经是**装饰**——线上描述符是测试手写的常量，被测链路
+ * 根本不读那个环境变量，所以"环境里的 token 没上线"恒真。现在描述符改由**真实生产者**
+ * `describeAccount` 从「带 token 的 ResolvedAccount」产出：`PI_ONEDEV_TOKEN` 真的进入
+ * ResolvedAccount.token，再经生产者落到 UDS 字段。于是"token 不上线"变成有判别力的断言
+ * （变异 `describeAccount` 让它带上 token ⇒ 双向字节立刻命中）。真实 config→ResolvedAccount
+ * 的生产者仍是 W5 的接线位（W-3 的剩余部分）。
  */
 import * as net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
+import { describeAccount } from "../../src/protocol/account.js";
 import { OneDevError } from "../../src/runtime/error.js";
 import { UdsOneDevClient } from "../../src/uds/client.js";
 import { createProtocolServer } from "../../src/uds/server.js";
-import { ACCOUNT, tempSocketPath } from "../support/uds-fixtures.js";
+import { tempSocketPath } from "../support/uds-fixtures.js";
 
 const FAKE_TOKEN = "pi-onedev-fake-token-0f3a9c1b7d55e2";
 
@@ -83,7 +91,20 @@ describe("guard: wire / log 0 秘密（pi-onedev#172）", () => {
 			await new Promise<void>((r) => tee.close(() => r()));
 		});
 
-		const cli = new UdsOneDevClient({ socketPath: teePath, account: ACCOUNT });
+		// 真实生产者链路：env token -> ResolvedAccount -> describeAccount -> 线上描述符。
+		const account = describeAccount(
+			{
+				name: "work",
+				server: "https://www.onedev.test",
+				token: process.env.PI_ONEDEV_TOKEN ?? "",
+				login: "alice",
+			},
+			{
+				configPath: "/mnt/tmp/pi-onedev-w2-evidence/config.json",
+				selection: { kind: "explicit", accountName: "work" },
+			}
+		);
+		const cli = new UdsOneDevClient({ socketPath: teePath, account });
 		cleanups.push(() => cli.close());
 
 		// 劫持所有日志出口（守卫结束后原子还原）。

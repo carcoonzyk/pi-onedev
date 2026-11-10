@@ -44,6 +44,15 @@ export interface ConnectionOptions {
 	onViolation: (reason: string) => void;
 }
 
+/**
+ * 「已作废 id」保留窗口的上限（pi-onedev#172 轮 2 / P2-3）。
+ *
+ * 作废 id 是**一次性**的：原 id 的晚到响应、cancelId 的 ack 各只会来一次，所以正常情况下
+ * 收到就释放。但对端可能永不回原 id（长命连接的常态），于是必须有硬上界——每账号连接是
+ * 进程级的，取消次数单调累加，无上界就是设计性泄漏。超出即 FIFO 淘汰最老的。
+ */
+export const VOIDED_ID_LIMIT = 256;
+
 interface PendingEntry {
 	resolve: (value: unknown) => void;
 	reject: (error: unknown) => void;
@@ -77,6 +86,11 @@ export class ProtocolConnection {
 
 	get alive(): boolean {
 		return !this.closed;
+	}
+
+	/** 当前保留的已作废 id 数量（长命连接的内存上界；W6 doctor 观测位）。 */
+	get voidedCount(): number {
+		return this.voided.size;
 	}
 
 	/** 握手后拿到的 daemon instanceId（未握手为 undefined）。 */
@@ -121,9 +135,9 @@ export class ProtocolConnection {
 			this.pending.delete(id);
 			entry.detach();
 			// 取消帧自己的响应也必须静默丢弃（否则每次取消都被记账成协议违规）。
-			this.voided.add(id);
+			this.rememberVoided(id);
 			const cancelId = `${id}-cancel`;
-			this.voided.add(cancelId);
+			this.rememberVoided(cancelId);
 			this.send(cancelId, "cancel", { requestId: id });
 			entry.reject(cancelledError());
 		};
@@ -205,7 +219,11 @@ export class ProtocolConnection {
 		}
 		const entry = this.pending.get(response.id);
 		if (entry === undefined) {
-			if (this.voided.has(response.id)) return;
+			// 🔴 响应即删（pi-onedev#172 轮 2 / P2-3）：作废 id 是**一次性**的（原 id 的晚到
+			// 响应、cancelId 的 ack 各只会来一次），收到就释放。轮 1 只 `has` 不删，于是每次
+			// 取消给长命连接留下两条永不回收的短串；这里顺带让"第二个同 id 晚到帧"重新变成
+			// 可观测的协议违规（保留窗口是有语义的，不是黑名单）。
+			if (this.voided.delete(response.id)) return;
 			this.onViolation(`unknown response id ${JSON.stringify(response.id.slice(0, 32))}`);
 			return;
 		}
@@ -213,6 +231,16 @@ export class ProtocolConnection {
 		entry.detach();
 		if (response.ok) entry.resolve(response.result);
 		else entry.reject(errorFromWire(response.error));
+	}
+
+	/** 登记一个作废 id，并淘汰超出 `VOIDED_ID_LIMIT` 的最老项（对端可能永不回原 id）。 */
+	private rememberVoided(id: string): void {
+		this.voided.add(id);
+		while (this.voided.size > VOIDED_ID_LIMIT) {
+			const oldest = this.voided.values().next();
+			if (oldest.done === true) break;
+			this.voided.delete(oldest.value);
+		}
 	}
 
 	private violation(err: unknown): void {

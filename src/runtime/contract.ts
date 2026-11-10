@@ -189,8 +189,14 @@ export interface OneDevClientContract {
 	del(path: string): Promise<unknown>;
 	getPagedResult<T>(path: string, query?: Query, limit?: number): Promise<PagedResult<T>>;
 	getPaged<T>(path: string, query?: Query, limit?: number): Promise<T[]>;
-	/** 当前认证用户（近端缓存；命中/上游分别计入 `me`）。 */
-	me(): Promise<User>;
+	/**
+	 * 当前认证用户（近端缓存；命中/上游分别计入 `me`）。
+	 *
+	 * 🔴 `signal` 是**契约成员**（pi-onedev#172 轮 2 / P1-1）：未命中缓存的那一次上游身份
+	 * 请求必须能被调用方取消。UDS 实现把它翻成 `cancel{requestId}` 帧；Direct 实现把它
+	 * 交给下游 fetch。缓存命中不产生上游请求，因此不需要 signal 就已经返回。
+	 */
+	me(signal?: AbortSignal): Promise<User>;
 	/** 本账号的计量快照（进程级事实的 per-account 视图）。 */
 	metricsSnapshot(): ClientMetricsSnapshot;
 }

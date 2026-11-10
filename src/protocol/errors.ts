@@ -126,9 +126,24 @@ export function serializeError(err: unknown, redact: (text: string) => string): 
 }
 
 /** wire body -> OneDevError（未知病因码塌缩为 UNKNOWN，不因对端版本差异崩掉客户端）。 */
+/**
+ * wire 上的病因码归一：只认 `PHASE_OF` 的**自有**键。
+ *
+ * 🔴 必须是 `Object.hasOwn` 而不是 `code in PHASE_OF`（pi-onedev#172 轮 2 / P2-1）：
+ * `in` 会沿原型链命中 `Object.prototype` 的成员，于是 `errorFromWire({code:"toString"})`
+ * 造出 `cause.code === "toString"`（非 `FailureCauseCode` 成员）、`cause.phase` 是一个
+ * **函数**（`Object.prototype.toString`）。W6 doctor 按 phase 分支会静默落空——"未知病因
+ * 码塌缩为 UNKNOWN"这条契约被原型链逃逸掉了。
+ *
+ * 这是**唯一**的归一入口：`errorFromWire` 与入站 `validateWireError` 都调它，不写第二份判据。
+ */
+export function normalizeWireCode(code: unknown): FailureCauseCode {
+	if (typeof code !== "string") return "UNKNOWN";
+	return Object.hasOwn(PHASE_OF, code) ? (code as FailureCauseCode) : "UNKNOWN";
+}
+
 export function errorFromWire(body: StructuredError): OneDevError {
-	const code: FailureCauseCode =
-		typeof body.code === "string" && body.code in PHASE_OF ? body.code : "UNKNOWN";
+	const code: FailureCauseCode = normalizeWireCode(body.code);
 	return protocolError(code, typeof body.message === "string" ? body.message : "daemon error", {
 		...(body.status === undefined ? {} : { status: body.status }),
 		...(body.hint === undefined ? {} : { hint: body.hint }),

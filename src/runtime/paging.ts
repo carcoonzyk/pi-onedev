@@ -13,7 +13,15 @@
 import { listCompleteness } from "../list-envelope.js";
 import type { PagedResult } from "./contract.js";
 
-/** 分页批大小（OneDev 服务端上限 100；见 issues/query.ts 的 ONEDEV_MAX_PAGE_SIZE）。 */
+/**
+ * 服务端单页上限（OneDev `RestConstants.MAX_PAGE_SIZE` = 100）的**唯一事实源**。
+ *
+ * 🔴 pi-onedev#172 轮 2 / P2-4：轮 1 把这个常量搬进本文件（并自称唯一事实源），却让
+ * `issues/query.ts` 里另有一个 `= 100` 字面量——同一个服务端上限两份常量，任何一处被改
+ * 都不会有守卫发现（两个独立的 100 恰好相等，值断言看不出差别）。现在
+ * `ONEDEV_MAX_PAGE_SIZE` 只是本常量的**别名**（`export const ONEDEV_MAX_PAGE_SIZE = PAGE_SIZE`），
+ * 导入面不变，改名不再可能悄悄漂移。
+ */
 export const PAGE_SIZE = 100;
 
 export type PagedFetch<T> = (offset: number, count: number) => Promise<T[]>;

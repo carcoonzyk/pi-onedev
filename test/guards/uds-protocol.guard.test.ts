@@ -21,7 +21,13 @@ import { FrameDecoder, encodeFrame } from "../../src/protocol/frame.js";
 import { MAX_BINARY_FRAME_BYTES, MAX_TEXT_FRAME_BYTES } from "../../src/protocol/limits.js";
 import { UdsOneDevClient } from "../../src/uds/client.js";
 import { createProtocolServer } from "../../src/uds/server.js";
-import { ACCOUNT, causeOf, tempSocketPath, waitFor } from "../support/uds-fixtures.js";
+import {
+	ACCOUNT,
+	abortableDelay,
+	causeOf,
+	tempSocketPath,
+	waitFor,
+} from "../support/uds-fixtures.js";
 
 type Frame = Record<string, unknown>;
 
@@ -184,6 +190,60 @@ describe("guard: 协议服务端入站白名单（pi-onedev#172）", () => {
 		expect(fatal.fatal).toBe(true);
 		expect((fatal.error as { code: string }).code).toBe("PROTOCOL_VIOLATION");
 		await raw.waitClosed();
+	});
+});
+
+describe("guard: 在途重复 id 不可 overwrite（pi-onedev#172 轮 2 / P2-2）", () => {
+	it("同一 id 的在途重复帧 ⇒ PROTOCOL_VIOLATION，handler 只跑一次，拒绝后服务端自身状态不被污染", async () => {
+		const tmp = tempSocketPath("pi-onedev-w2-g-dup-");
+		cleanups.push(() => tmp.cleanup());
+		let calls = 0;
+		let aborts = 0;
+		const server = await createProtocolServer({
+			socketPath: tmp.socketPath,
+			instanceId: "dup-instance",
+			serverVersion: "0.1.0-test",
+			handlers: {
+				me: async () => ({ id: 1, name: "dup-user" }),
+				request: async (_account, spec, signal) => {
+					calls += 1;
+					signal.addEventListener("abort", () => {
+						aborts += 1;
+					});
+					await abortableDelay(300, signal);
+					return { body: { path: spec.path } };
+				},
+				invalidate: async () => ({ invalidated: true }),
+				status: async (facts) => facts,
+			},
+		});
+		cleanups.push(() => server.close());
+
+		const raw = await RawClient.connect(tmp.socketPath);
+		raw.send(helloFrame());
+		expect((await raw.next(0)).ok).toBe(true);
+		raw.send(requestFrame("dup-1", { path: "/issues" }));
+		// 同一 id 的第二帧：若被 dispatch，pending.set 会**顶掉**原请求的 controller，
+		// 之后的 cancel 就打到错的对象上（= 取消隔离被破坏）。
+		raw.send(requestFrame("dup-1", { path: "/issues" }));
+		const res = await raw.next(1);
+		expect(res.ok).toBe(false);
+		expect(res.fatal).toBe(true);
+		expect((res.error as { code: string }).code).toBe("PROTOCOL_VIOLATION");
+		await raw.waitClosed();
+		// 🔴 判据：handler 只被调用一次 ⇒ 重复帧在校验层就被拒，从未进入 dispatch。
+		expect(calls).toBe(1);
+		// 原请求随连接收尾被 abort 恰好一次（不是被替换后仍在后台跑）。
+		await waitFor(() => aborts === 1);
+
+		// 拒绝是连接级的（同 id 无法消歧），但服务端自身状态没被污染：新连接照常可用。
+		const again = await RawClient.connect(tmp.socketPath);
+		again.send(helloFrame("h2"));
+		expect((await again.next(0)).ok).toBe(true);
+		again.send(requestFrame("fresh-1", { path: "/issues" }));
+		const ok = await again.next(1);
+		expect(ok.ok).toBe(true);
+		expect(ok.result).toEqual({ body: { path: "/issues" } });
 	});
 });
 

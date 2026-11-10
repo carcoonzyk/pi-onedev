@@ -16,7 +16,7 @@ import type { Query } from "../runtime/contract.js";
 import type { OneDevError } from "../runtime/error.js";
 import { assertSafeApiPath } from "../runtime/http-wire.js";
 import { decodeBase64Binary } from "./binary.js";
-import { type StructuredError, protocolError } from "./errors.js";
+import { type StructuredError, normalizeWireCode, protocolError } from "./errors.js";
 import { PROTOCOL_MAJOR, type ProtocolLimits, defaultLimits } from "./limits.js";
 import {
 	type AccountDescriptor,
@@ -222,10 +222,12 @@ export function validateRequestFrame(
 
 function validateWireError(value: unknown): StructuredError {
 	if (!isRecord(value)) throw violation("response.error must be an object");
-	const code = typeof value.code === "string" && value.code.length > 0 ? value.code : "UNKNOWN";
+	// 🔴 与 errorFromWire 同一个归一入口（pi-onedev#172 轮 2 / P2-1）：非法/原型链病因码在
+	// 入站就塌缩成 UNKNOWN，绝不让 "toString"/"constructor" 这类成员进入 OneDevError。
+	const code = normalizeWireCode(value.code);
 	const message = typeof value.message === "string" ? value.message : "daemon error";
 	return {
-		code: code as StructuredError["code"],
+		code,
 		message,
 		...(typeof value.status === "number" ? { status: value.status } : {}),
 		...(typeof value.hint === "string" ? { hint: value.hint } : {}),

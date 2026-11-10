@@ -103,13 +103,16 @@ async function startUds(): Promise<UdsOneDevClient> {
 		instanceId: "iso-instance",
 		serverVersion: "0.1.0-test",
 		handlers: {
-			me: () => daemon.me(),
-			request: async (_account, spec) => {
+			// 🔴 signal 必须**实传**（pi-onedev#172 轮 2）：替身 handler 若不转发 signal，
+			// Direct/UDS 同构与取消链都会看起来"通过"，而真实取消在 HTTP 层根本不存在。
+			me: (_account, signal) => daemon.me(signal),
+			request: async (_account, spec, signal) => {
 				const result = await daemon.request(spec.method, spec.path, {
 					query: spec.query,
 					body: spec.body,
 					binary: spec.binary,
 					contentType: spec.contentType,
+					signal,
 				});
 				return spec.binary || result instanceof ArrayBuffer
 					? { binary: new Uint8Array(result as ArrayBuffer) }
