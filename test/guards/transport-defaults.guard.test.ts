@@ -62,8 +62,10 @@ function sandbox(prefix: string): Sandbox {
 }
 
 /**
- * 把环境指向沙箱。`transport` 缺省为 **uds**（空字符串 = 不设变量 = 生产默认）；
- * 全局夹具 `test/setup.ts` 为既有业务用例钉了 direct，所以这里必须显式覆盖。
+ * 把环境指向沙箱。`transport` 缺省为 **uds**（空字符串 = 不设变量 = 生产默认）。
+ * 全局夹具 `test/setup.ts` **不再**给业务用例钉 direct（轮 3 已删除，且 setup 的
+ * `beforeAll` 会拒绝任何全局 direct）；这里的显式 `stubEnv` 只是把 daemon 路径与
+ * 凭证关进本用例的 sandbox，不是"覆盖一个全局 pin"。
  */
 function pointEnvAt(box: Sandbox, transport = ""): void {
 	vi.stubEnv("PI_ONEDEV_CONFIG_FILE", box.configPath);

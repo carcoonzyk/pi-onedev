@@ -3,17 +3,21 @@
  *
  * 病史形态：秘密泄漏最常见的不是"有人故意打印 token"，而是**透传**——错误消息原样上线路、
  * 账号描述顺手带上 token、日志把整个请求体 dump 出来。所以本守卫不看源码文本，而是：
- *   1. 把假 token 放进**进程环境**（账号描述之外的真实位置，config.ts 的真实来源）；
+ *   1. 把假 token 写进 **ResolvedAccount 字面量**（凭证在账号描述之外的唯一来源；不依赖
+ *      进程环境 ⇒ 门禁环境与本地环境用的是同一个非空值，判据不会因为环境而变空跑）；
  *   2. 在客户端与真 daemon 之间插一个**记录字节的 tee socket**，逐字节留存双向流量；
  *   3. 同时劫持 console.* 与 stdout/stderr 写入；
  *   4. 断言：双向字节 0 命中、日志 0 命中、客户端错误消息已脱敏、账号描述无 token 字段。
  *
  * 🔴 pi-onedev#172 轮 2 / W-3：第 1 条曾经是**装饰**——线上描述符是测试手写的常量，被测链路
  * 根本不读那个环境变量，所以"环境里的 token 没上线"恒真。现在描述符改由**真实生产者**
- * `describeAccount` 从「带 token 的 ResolvedAccount」产出：`PI_ONEDEV_TOKEN` 真的进入
- * ResolvedAccount.token，再经生产者落到 UDS 字段。于是"token 不上线"变成有判别力的断言
- * （变异 `describeAccount` 让它带上 token ⇒ 双向字节立刻命中）。真实 config→ResolvedAccount
- * 的生产者仍是 W5 的接线位（W-3 的剩余部分）。
+ * `describeAccount` 从「带 token 的 ResolvedAccount」产出，于是"token 不上线"变成有判别力的
+ * 断言（变异 `describeAccount` 让它带上 token ⇒ 双向字节立刻命中）。
+ *
+ * 🔴 pi-onedev#175 轮 4 / reviewer R3 P1-1：轮 3 的机械搬迁把"给 env 赋假 token"那一步删掉了，
+ * 而这里仍从 env 读值 ⇒ `token` 恒为 `""`，"非空 token 不上线"退化成"空串不上线"（门禁环境
+ * 下 1 条变异全绿）。现在 token 直接写进 ResolvedAccount 字面量，并在构造后加正控
+ * `account.token === FAKE_TOKEN`：值必须真的非空，否则这条用例自己先红。
  */
 import * as net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
@@ -57,8 +61,6 @@ async function startTee(
 
 describe("guard: wire / log 0 秘密（pi-onedev#172）", () => {
 	it("环境里的假 token 不上线、不进日志，且错误消息已脱敏", async () => {
-		const previous = process.env.PI_ONEDEV_TOKEN;
-
 		const tmp = tempSocketPath("pi-onedev-w2-secret-");
 		cleanups.push(() => tmp.cleanup());
 		const daemonPath = tmp.socketPath;
@@ -91,18 +93,19 @@ describe("guard: wire / log 0 秘密（pi-onedev#172）", () => {
 		});
 
 		// 真实生产者链路：env token -> ResolvedAccount -> describeAccount -> 线上描述符。
-		const account = describeAccount(
-			{
-				name: "work",
-				server: "https://www.onedev.test",
-				token: process.env.PI_ONEDEV_TOKEN ?? "",
-				login: "alice",
-			},
-			{
-				configPath: "/mnt/tmp/pi-onedev-w2-evidence/config.json",
-				selection: { kind: "explicit", accountName: "work" },
-			}
-		);
+		const resolved: import("../../src/types.js").ResolvedAccount = {
+			name: "work",
+			server: "https://www.onedev.test",
+			// 非空假凭证直接进字面量（hermetic）：见文件头 R3 P1-1 病史。
+			token: FAKE_TOKEN,
+			login: "alice",
+		};
+		// 正控：进描述符的凭证值必须非空（否则下面每条"不上线"都退化成"空串不上线"）。
+		expect(resolved.token).toBe(FAKE_TOKEN);
+		const account = describeAccount(resolved, {
+			configPath: "/mnt/tmp/pi-onedev-w2-evidence/config.json",
+			selection: { kind: "explicit", accountName: "work" },
+		});
 		const cli = new UdsOneDevClient({ socketPath: teePath, account });
 		cleanups.push(() => cli.close());
 
@@ -147,8 +150,6 @@ describe("guard: wire / log 0 秘密（pi-onedev#172）", () => {
 			console.debug = originals.debug;
 			process.stdout.write = originals.out;
 			process.stderr.write = originals.err;
-			if (previous === undefined) process.env.PI_ONEDEV_TOKEN = undefined;
-			else process.env.PI_ONEDEV_TOKEN = previous;
 		}
 
 		const wireBytes = wired.join("");

@@ -31,21 +31,28 @@
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { readyIssues } from "../../src/ready.js";
 import type { OneDevClientContract } from "../../src/runtime/contract.js";
 import { businessSocketPath, withUdsClient } from "../support/business-runtime-fixture.js";
 import { startFakeIssues } from "../support/fake-issues-server.js";
+import { moduleSpecifiers } from "../support/module-specifiers.js";
 import {
 	arrayLiteralElements,
 	envKeySites,
+	methodCallSites,
 	newExpressionCounts,
 	repoRel,
+	stringLiteralMentions,
 	tsFilesUnder,
 } from "../support/source-census.js";
 
+// 🔴 reviewer R3 / W-5：探针与被测链路必须同图。客户端来自 dist（生产加载的那份），
+// 业务函数也必须来自 dist —— src 的类型只作编译期引用（运行时不加载第二个模块图）。
 const { DirectOneDevClient } = (await import("../../dist/client.js")) as {
 	DirectOneDevClient: new (...args: never[]) => object;
 };
+const { readyIssues } = (await import("../../dist/ready.js")) as typeof import(
+	"../../src/ready.js"
+);
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const TEST_DIR = path.join(ROOT, "test");
@@ -63,7 +70,8 @@ const EXPLICIT_DIRECT_FILES: Record<string, string> = {
 	"test/runtime-contract.test.ts": "Direct 实现满足统一契约 / 计量形状",
 	"test/runtime-failure.test.ts": "Direct 传输的病因分类（真关端口/真 401）",
 	"test/runtime-metrics.test.ts": "Direct 计量：凭证/请求/建连三本账",
-	"test/ready-query.test.ts": "fetch 桩上的 query 编码（零真实上游）",
+	"test/ready-query.test.ts":
+		"仅 wire 编码：fetch 桩上对 URLSearchParams 逐字断言（零网络、零上游）；业务行为已由 ready.test.ts 经真 UDS 夹具覆盖",
 	"test/session-generation.test.ts": "daemon 测试里的 Direct 对照探针（代际账目比对）",
 	"test/session-me-redaction.test.ts": "Direct.mask() 的脱敏语义",
 	"test/uds-isomorphism.test.ts": "Direct ↔ UDS 同构差分（必须同时持有两个实现）",
@@ -81,8 +89,71 @@ const EXPLICIT_DIRECT_SWITCH_FILES: Record<string, string> = {
 	"test/guards/transport-defaults.guard.test.ts": "默认值与显式回退开关的守卫本体",
 };
 
+/**
+ * 能提供"业务运行环境"（真 UDS + 假上游 + 临时 0600 配置）的测试支持模块。
+ * 四条 `fake-*-server` 都把 `cli` 交给 `startBusinessClient({ server })`，所以
+ * 导入了它们的用例文件同样算"已装环境"。
+ */
+const BUSINESS_ENV_MODULES = [
+	"business-runtime-fixture",
+	"fake-issue-server",
+	"fake-issues-server",
+	"fake-act-server",
+	"fake-links-server",
+];
+
+/**
+ * 引用 `dist/index.js` 但**不需要**业务运行环境的文件（逐条理由）。
+ *
+ * 判据：这些文件的断言对象不是"工具的业务行为"——要么只读注册面/构建产物，
+ * 要么自己显式控制传输（取消/默认值守卫），要么根本没执行工具。
+ * 业务模块、四工具注册面、Codemode 一律不得出现在这里（决议 #165 §4）。
+ */
+const DIST_ENTRY_WHITELIST: Record<string, string> = {
+	"test/guards/golden-generator.guard.test.ts":
+		"只跑 gen:golden 生成器自检（读注册面快照），不执行工具",
+	"test/guards/pagination-decoupling.guard.test.ts":
+		"只读产物路径做静态 census（分页单一真相源），不执行工具",
+	"test/guards/tool-cancellation.guard.test.ts":
+		"取消守卫：自建 sandbox + 假上游，必须逐用例显式控制传输",
+	"test/guards/tool-surface-golden.guard.test.ts": "注册面快照（schema / 实现体指纹），只读不执行",
+	"test/guards/transport-defaults.guard.test.ts":
+		"传输默认值 / 零-op 守卫：自建一碰就炸的 sandbox 与假 vault",
+	"test/smoke.test.ts": "导出面冒烟：只 import 产物模块，不注册也不执行工具",
+};
+
 const testFiles = (): Array<{ rel: string; text: string }> =>
 	tsFilesUnder(TEST_DIR).map((file) => ({ rel: repoRel(ROOT, file.rel), text: file.text }));
+
+/** 该文件是否导入了能装业务运行环境的支持模块（含四条假上游夹具）。 */
+function importsBusinessEnv(file: { text: string }): boolean {
+	return [...moduleSpecifiers(file.text)].some((specifier) =>
+		BUSINESS_ENV_MODULES.some((mod) => specifier.includes(mod))
+	);
+}
+
+/**
+ * 工具消费者 census：**真的调用** `obj.execute(…)` 却没有装业务运行环境的文件。
+ *
+ * 为什么这条判据必要（reviewer R3 / P2-1）：漏装环境时 `loadConfig()` 会读宿主机
+ * `~/.config/pi-onedev/config.json` 并拉起真实 daemon 打真实 OneDev —— 既不红也不是
+ * "零 daemon"，等于把测试挂到生产上。调用点用 AST（注释/字符串里的 `.execute(` 不算）。
+ */
+function executorFilesWithoutEnv(files: Array<{ rel: string; text: string }>): string[] {
+	return files
+		.filter((file) => methodCallSites([file], "execute").length > 0 && !importsBusinessEnv(file))
+		.map((file) => file.rel);
+}
+
+/** 引用产物入口（`dist/index.js`）却没有装业务运行环境的文件。 */
+function distEntryFilesWithoutEnv(files: Array<{ rel: string; text: string }>): string[] {
+	return files
+		.filter(
+			(file) =>
+				stringLiteralMentions([file], "dist/index.js").length > 0 && !importsBusinessEnv(file)
+		)
+		.map((file) => file.rel);
+}
 
 describe("guard: 业务回归跑在真 UDS 上（pi-onedev#175 轮 3）", () => {
 	it("test/setup.ts 不再有全局传输 pin（默认恢复生产 UDS）", () => {
@@ -100,6 +171,89 @@ describe("guard: 业务回归跑在真 UDS 上（pi-onedev#175 轮 3）", () => 
 				"PI_ONEDEV_TRANSPORT"
 			)
 		).toHaveLength(1);
+	});
+
+	it("pin 的等价写法一并计入（ElementAccess / Object.assign / defineProperty / Reflect.set / stubEnv 对象重载）", () => {
+		// 🔴 reviewer R3 / P1-2：旧判据只认 `process.env.X =` 与 `vi.stubEnv("X", v)`。
+		// `Object.assign(process.env, {…})` 这类**等价写法**在 setup.ts 里重钉 direct 时，
+		// 5 条守卫全绿、业务用例静默退回 Direct —— census 的鉴别力不能由写法决定。
+		const probes: Array<[string, string]> = [
+			["element-access", 'process.env["PI_ONEDEV_TRANSPORT"] = "direct";'],
+			["object-assign", 'Object.assign(process.env, { PI_ONEDEV_TRANSPORT: "direct" });'],
+			[
+				"define-property",
+				'Object.defineProperty(process.env, "PI_ONEDEV_TRANSPORT", { value: "direct" });',
+			],
+			["reflect-set", 'Reflect.set(process.env, "PI_ONEDEV_TRANSPORT", "direct");'],
+			["stub-env-object", 'vi.stubEnv({ PI_ONEDEV_TRANSPORT: "direct" });'],
+			["whole-env", 'process.env = { ...process.env, PI_ONEDEV_TRANSPORT: "direct" };'],
+		];
+		for (const [label, text] of probes) {
+			const hits = envKeySites([{ rel: `probe-${label}.ts`, text }], "PI_ONEDEV_TRANSPORT");
+			expect(
+				hits.map((h) => h.value),
+				`${label} 写法逃出了 census（该 pin 会被静默当成"默认 UDS"）`
+			).toHaveLength(1);
+		}
+		// 负控：目标不是 process.env / 不是这个键 / 只是注释或字符串 ⇒ 一律不计。
+		const negatives = [
+			'Object.assign(otherEnv, { PI_ONEDEV_TRANSPORT: "direct" });',
+			'process.env["PI_ONEDEV_CONFIG_FILE"] = "/x";',
+			'// Object.assign(process.env, { PI_ONEDEV_TRANSPORT: "direct" });',
+			'const s = "Object.assign(process.env, { PI_ONEDEV_TRANSPORT: \\"direct\\" })";',
+		];
+		for (const text of negatives) {
+			expect(envKeySites([{ rel: "probe-neg.ts", text }], "PI_ONEDEV_TRANSPORT")).toEqual([]);
+		}
+	});
+
+	it("工具消费者 census：每个 .execute( 调用点都接了业务运行环境（缺口 0）", () => {
+		const files = testFiles();
+		const executors = files.filter((file) => methodCallSites([file], "execute").length > 0);
+		// 数量地板：业务用例被整体删除/改写成不调工具的形态时，这条也要看见。
+		expect(
+			executors.length,
+			"调用 .execute( 的用例文件数骤降（业务回归被删？）"
+		).toBeGreaterThanOrEqual(19);
+		expect(
+			executorFilesWithoutEnv(files),
+			"这些文件调用工具却没装业务环境（loadConfig 会读宿主机配置并拉起真实 daemon）"
+		).toEqual([]);
+
+		// 判据自证：同一实现下，未接夹具的探针必须被点名，接了就必须洗白。
+		expect(
+			executorFilesWithoutEnv([{ rel: "probe.ts", text: 'await tool.execute("id", {});' }])
+		).toEqual(["probe.ts"]);
+		expect(
+			executorFilesWithoutEnv([
+				{
+					rel: "probe.ts",
+					text: 'import { startBusinessClient } from "./support/business-runtime-fixture.js";\nawait tool.execute("id", {});',
+				},
+			])
+		).toEqual([]);
+		// 注释/字符串里的 `.execute(` 不是调用节点 ⇒ 不该被点名（文本判据会在这里假红）。
+		expect(
+			executorFilesWithoutEnv([
+				{
+					rel: "probe.ts",
+					text: '// await tool.execute("id", {})\nconst s = "tool.execute(x)";',
+				},
+			])
+		).toEqual([]);
+
+		// 产物入口引用面：只有点名文件可以不装业务环境，且白名单双向对账（缺一即红）。
+		const offenders = distEntryFilesWithoutEnv(files);
+		expect(
+			offenders.filter((rel) => !(rel in DIST_ENTRY_WHITELIST)),
+			"这些文件引用了 dist/index.js 却没装业务环境、也不在白名单"
+		).toEqual([]);
+		expect(offenders.sort(), "产物入口白名单与实况必须逐条相等").toEqual(
+			Object.keys(DIST_ENTRY_WHITELIST).sort()
+		);
+		for (const [rel, reason] of Object.entries(DIST_ENTRY_WHITELIST)) {
+			expect(reason.length, `${rel} 的白名单理由不能为空`).toBeGreaterThan(10);
+		}
 	});
 
 	it("显式 Direct 构造只出现在点名文件里（按出现次数，不是按文件）", () => {

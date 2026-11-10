@@ -129,11 +129,45 @@ export function fallbackInCatchSites(
 	return hits;
 }
 
+/** 对象字面量里 `key: <expr>` 的取值文本（含简写 `{ key }`）。 */
+function objectLiteralValues(
+	sf: import("typescript").SourceFile,
+	obj: import("typescript").ObjectLiteralExpression,
+	key: string
+): string[] {
+	const out: string[] = [];
+	for (const prop of obj.properties) {
+		if (ts.isPropertyAssignment(prop)) {
+			const name = prop.name;
+			const nameText =
+				ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : undefined;
+			if (nameText === key) out.push(prop.initializer.getText(sf));
+		} else if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === key) {
+			out.push(prop.name.text);
+		}
+	}
+	return out;
+}
+
+function isProcessEnv(
+	node: import("typescript").Expression,
+	sf: import("typescript").SourceFile
+): boolean {
+	return node.getText(sf) === "process.env";
+}
+
 /**
  * 环境变量「被赋值/被 stub」的站点，带**取值文本**。
  *
- * 覆盖两种真实写法：`process.env.X = <expr>` 与 `vi.stubEnv("X", <expr>)`。
- * 注释里的同名文本不是表达式，天然不计入（R2 的 M-3 假红由此消失）。
+ * 🔴 reviewer R3 / P1-2：判据不能由**写法**决定。上一版只认
+ * `process.env.X = <expr>` 与 `vi.stubEnv("X", <expr>)`，于是下面这些等价写法在
+ * `test/setup.ts` 里重钉 direct 时全套守卫全绿（业务用例静默退回 Direct）：
+ *   - `process.env["X"] = <expr>`（ElementAccess）
+ *   - `Object.assign(process.env, { X: <expr> })`
+ *   - `Object.defineProperty(process.env, "X", { value: … })` / `Reflect.set(process.env, "X", …)`
+ *   - `vi.stubEnv({ X: <expr> })`（对象重载）
+ *   - `process.env = { ...process.env, X: <expr> }`（整对象替换）
+ * 现在它们全部落到同一条语法判据上；注释/字符串里的同形文本仍然不是表达式，不计入。
  */
 export function envKeySites(
 	files: readonly SourceFileLike[],
@@ -142,31 +176,64 @@ export function envKeySites(
 	const hits: Array<NodeHit & { value: string }> = [];
 	for (const file of files) {
 		const sf = parse(file);
+		const push = (node: import("typescript").Node, value: string): void => {
+			hits.push({
+				rel: file.rel,
+				line: lineOf(sf, node),
+				snippet: node.getText(sf).slice(0, 120),
+				value,
+			});
+		};
 		visit(sf, (node) => {
 			if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-				if (node.left.getText(sf).endsWith(`.${key}`) || node.left.getText(sf) === key) {
-					hits.push({
-						rel: file.rel,
-						line: lineOf(sf, node),
-						snippet: node.getText(sf).slice(0, 120),
-						value: node.right.getText(sf),
-					});
+				const left = node.left;
+				const leftText = left.getText(sf);
+				if (leftText.endsWith(`.${key}`) || leftText === key) {
+					push(node, node.right.getText(sf));
+				} else if (
+					ts.isElementAccessExpression(left) &&
+					isProcessEnv(left.expression, sf) &&
+					ts.isStringLiteralLike(left.argumentExpression) &&
+					left.argumentExpression.text === key
+				) {
+					push(node, node.right.getText(sf));
+				} else if (leftText === "process.env" && ts.isObjectLiteralExpression(node.right)) {
+					for (const value of objectLiteralValues(sf, node.right, key)) push(node, value);
 				}
 				return;
 			}
-			if (ts.isCallExpression(node)) {
-				const callee = node.expression.getText(sf);
-				if (!callee.endsWith("stubEnv")) return;
-				const [nameArg, valueArg] = node.arguments;
-				if (nameArg === undefined || valueArg === undefined) return;
-				if (!ts.isStringLiteralLike(nameArg) || nameArg.text !== key) return;
-				hits.push({
-					rel: file.rel,
-					line: lineOf(sf, node),
-					snippet: node.getText(sf).slice(0, 120),
-					value: valueArg.getText(sf),
-				});
+			if (!ts.isCallExpression(node)) return;
+			const callee = node.expression.getText(sf);
+			const [arg0, arg1, arg2] = node.arguments;
+			if (
+				callee === "Object.assign" &&
+				arg0 !== undefined &&
+				arg1 !== undefined &&
+				isProcessEnv(arg0, sf) &&
+				ts.isObjectLiteralExpression(arg1)
+			) {
+				for (const value of objectLiteralValues(sf, arg1, key)) push(node, value);
+				return;
 			}
+			if (
+				(callee === "Object.defineProperty" || callee === "Reflect.set") &&
+				arg0 !== undefined &&
+				arg1 !== undefined &&
+				isProcessEnv(arg0, sf) &&
+				ts.isStringLiteralLike(arg1) &&
+				arg1.text === key
+			) {
+				push(node, arg2?.getText(sf) ?? "");
+				return;
+			}
+			if (!callee.endsWith("stubEnv")) return;
+			if (arg0 !== undefined && ts.isObjectLiteralExpression(arg0)) {
+				for (const value of objectLiteralValues(sf, arg0, key)) push(node, value);
+				return;
+			}
+			if (arg0 === undefined || arg1 === undefined) return;
+			if (!ts.isStringLiteralLike(arg0) || arg0.text !== key) return;
+			push(node, arg1.getText(sf));
 		});
 	}
 	return hits;
@@ -189,6 +256,53 @@ export function arrayLiteralElements(
 		});
 	}
 	return out;
+}
+
+/**
+ * `obj.<method>(…)` 的调用站点（AST 的 CallExpression，不是文本正则）。
+ *
+ * 用途：工具消费者 census —— 「有没有真的调工具」必须由调用节点回答，注释/字符串里
+ * 写的 `tool.execute(` 不是调用，不该被点名（reviewer R3 / P2-1）。
+ */
+export function methodCallSites(files: readonly SourceFileLike[], methodName: string): NodeHit[] {
+	const hits: NodeHit[] = [];
+	for (const file of files) {
+		const sf = parse(file);
+		visit(sf, (node) => {
+			if (!ts.isCallExpression(node)) return;
+			const callee = node.expression;
+			if (!ts.isPropertyAccessExpression(callee)) return;
+			if (callee.name.text !== methodName) return;
+			hits.push({
+				rel: file.rel,
+				line: lineOf(sf, node),
+				snippet: node.getText(sf).slice(0, 120),
+			});
+		});
+	}
+	return hits;
+}
+
+/**
+ * 源码里**字符串字面量**提及某个标记的站点。
+ *
+ * 用途：`new URL("../dist/index.js", import.meta.url)` 这类产物入口引用不是模块说明符
+ * （`moduleSpecifiers` 看不见），但它确实把 `dist` 图拉进测试进程，因此单独清点。
+ */
+export function stringLiteralMentions(files: readonly SourceFileLike[], needle: string): NodeHit[] {
+	const hits: NodeHit[] = [];
+	for (const file of files) {
+		const sf = parse(file);
+		visit(sf, (node) => {
+			if (!ts.isStringLiteralLike(node) || !node.text.includes(needle)) return;
+			hits.push({
+				rel: file.rel,
+				line: lineOf(sf, node),
+				snippet: node.getText(sf).slice(0, 120),
+			});
+		});
+	}
+	return hits;
 }
 
 /** 门禁/契约里的相对路径（仓库根相对，POSIX 分隔符）。 */
