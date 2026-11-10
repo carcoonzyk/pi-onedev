@@ -214,7 +214,24 @@ export interface ErrorEnvelope {
 	hint?: string;
 }
 
-/** Shape any thrown value into the structured error envelope. */
+/**
+ * Shape any thrown value into the structured error envelope.
+ *
+ * 🔴 已声明的口径 delta（pi-onedev#171 轮 3 / W-2）：两条分支的 message 前缀不同，这是
+ * **故意的契约**，不是遗留意外。
+ *
+ * - `OneDevError` 分支：`message` 就是 `err.message`，**不拼** `pi-onedev error: ` 前缀 ——
+ *   OneDevError 的 message 本身就是面向用户的成品文案（多数已自带 `pi-onedev: ` 或中文
+ *   行动指引），再拼一次只会得到 `pi-onedev error: pi-onedev: …` 这种重复前缀。
+ * - 裸抛出物分支：仍拼 `pi-onedev error: ` —— 那些 message 是原始技术异常文本，
+ *   需要一个来源标记。
+ *
+ * 由此产生的一个真实变化（轮 3 W-3 的后果）：config 阶段错误从裸 `Error` 变 `OneDevError`
+ * 之后，工具信封 message 由 `pi-onedev error: pi-onedev: unknown account …` 变成
+ * `pi-onedev: unknown account …`。**形状仍是 `{status,code,message,hint?}`、code 不变、
+ * 语义不变**，只是少掉那个重复前缀。两条分支各自被
+ * `test/guards/config-stage-cause.guard.test.ts` 的「W-2 口径 delta」组用 `toEqual` 钉死。
+ */
 export function errorEnvelope(err: unknown): ErrorEnvelope {
 	if (err instanceof OneDevError) {
 		return {

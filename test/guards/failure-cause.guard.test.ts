@@ -270,14 +270,56 @@ describe("guard: 传输故障分类表（pi-onedev#171）", () => {
 		expect(classifyTransportCause(a)?.code).toBe("UNKNOWN");
 	});
 
-	it("超宽 AggregateError 也被截断（宽度不得让分类卡死）", () => {
+	/**
+	 * pi-onedev#171 轮 3 / W-1：**宽度上限必须被真实断言**。
+	 *
+	 * 病史：轮 2 把这个用例写成「超宽 AggregateError 也被截断」，但只断言了 code/phase ——
+	 * reviewer 的变异 M2 把 `MAX_CHAIN_NODES` 改成 `Number.POSITIVE_INFINITY` 后，
+	 * 本文件 9/9 **仍然全绿**。用例名宣称的能力（截断）大于它真正断言的东西（分类正确），
+	 * 这就是假守卫：性能硬化的上限被删掉，没有任何一行会红。
+	 *
+	 * 修法：给 5000 个子节点各包一层 Proxy，在测试侧数**生产代码的读取**（生产代码不为测试
+	 * 新增任何导出）：
+	 *   - `errors` 每展开一个节点**恰好读 1 次** ⇒ 它的计数就是「被展开的子节点数」，
+	 *     即宽度上限的直接观测值（实测有界时 = 127，上限 128 被父节点占了 1 个名额）；
+	 *   - 总读取次数再叠一道 8×MAX 的天花板（当前实现每个节点 7 次：`name`/`message`/
+	 *     `code` 各被 `typeof` + 取值读 2 次，`errors` 1 次）。
+	 * 无界实现两个数都会爆（5000 / 35000）⇒ 红在下面点名上限的两行。
+	 */
+	it("超宽 AggregateError 的宽度被真实截断（展开节点数有界，不是只断言不抛）", () => {
+		const WIDE_CHILDREN = 5000;
+		/** 与 `src/runtime/failure.ts` 的 `MAX_CHAIN_NODES` 同值：**上限就是这里的契约**。 */
+		const MAX_CHAIN_NODES = 128;
+		/** 每个节点最多 8 次属性读取（当前实现 7 次）；只用作总值天花板，不做精确钉值。 */
+		const MAX_READS_PER_NODE = 8;
+
+		let reads = 0;
+		/** 被展开（`out.push` 之前读过 `.errors`）的节点数 = 宽度上限的直接观测值。 */
+		let visited = 0;
+		const counted = (inner: Error) =>
+			new Proxy(inner, {
+				get(target, prop, receiver) {
+					if (prop === "name" || prop === "message" || prop === "code" || prop === "errors") {
+						reads += 1;
+						if (prop === "errors") visited += 1;
+					}
+					return Reflect.get(target, prop, receiver);
+				},
+			});
+
 		const wide = aggregate(
-			Array.from({ length: Number.parseInt("5000", 10) }, (_, i) =>
-				codedError("ECONNRESET", `child ${i}`)
+			Array.from({ length: WIDE_CHILDREN }, (_, i) =>
+				counted(codedError("ECONNRESET", `child ${i}`))
 			)
 		);
 		const cause = classifyTransportCause(wide);
 		expect(cause.code).toBe("CONNECTION_RESET");
 		expect(cause.phase).toBe("request");
+		// 非空：分类真的走完了（不允许靠"一个子节点都不读"来满足上限）。
+		expect(visited).toBeGreaterThan(0);
+		// 🔴 核心断言：展开的子节点数 ≤ MAX。把 MAX_CHAIN_NODES 改成 Infinity ⇒ 5000 ⇒ 这一行红。
+		expect(visited).toBeLessThanOrEqual(MAX_CHAIN_NODES);
+		// 总值天花板（同上，无界实现会读到 35000）。
+		expect(reads).toBeLessThanOrEqual(MAX_READS_PER_NODE * MAX_CHAIN_NODES);
 	});
 });

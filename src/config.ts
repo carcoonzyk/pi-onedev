@@ -18,10 +18,27 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { OneDevError } from "./runtime/error.js";
+import { configInvalidCause } from "./runtime/failure.js";
 import type { AccountCfg, ConfigSummary, RawConfig, ResolvedAccount } from "./types.js";
 
 export const DEFAULT_CONFIG_PATH = join(homedir(), ".config", "pi-onedev", "config.json");
 export const ENV_ACCOUNT_NAME = "env";
+
+/**
+ * config 阶段错误的**唯一**构造入口（pi-onedev#171 轮 3 / W-3）。
+ *
+ * 🔴 为何不是裸 `Error`：裸 Error 在工具层信封里恒为 `code:"UNKNOWN"`、`cause` 为空，
+ * 于是 W6 doctor 分不出「配置文件写坏了」（行动：改配置）与「网络不通」（行动：查网络）——
+ * 两条完全相反的行动路线被映射到同一个码上。本函数统一挂
+ * `configInvalidCause(message)` ⇒ `{code:"CONFIG_INVALID", phase:"config", attempts:0}`
+ * （零网络，attempts 必须 0），message 逐字透传（用户可见文案是契约的一部分）。
+ *
+ * 生产者清点与变异靶点见 `test/guards/config-stage-cause.guard.test.ts`。
+ */
+function configError(message: string): OneDevError {
+	return new OneDevError(message, undefined, false, { cause: configInvalidCause(message) });
+}
 
 // ---------------------------------------------------------------------------
 // vNext wayfinder state config: closedStates / reopenState
@@ -57,7 +74,7 @@ export function readStateConfig(raw: RawConfig | null | undefined): StateConfig 
 			cs.length > 0 &&
 			cs.every((s) => typeof s === "string" && s.trim().length > 0);
 		if (!valid)
-			throw new Error(
+			throw configError(
 				'pi-onedev: config "closedStates" must be a non-empty array of non-empty strings (e.g. ["Closed", "Discarded"])'
 			);
 		closedStates = cs.map((s) => s.trim());
@@ -65,7 +82,7 @@ export function readStateConfig(raw: RawConfig | null | undefined): StateConfig 
 	let reopenState = DEFAULT_REOPEN_STATE;
 	if (raw?.reopenState !== undefined) {
 		if (typeof raw.reopenState !== "string" || raw.reopenState.trim().length === 0)
-			throw new Error('pi-onedev: config "reopenState" must be a non-empty string (e.g. "Open")');
+			throw configError('pi-onedev: config "reopenState" must be a non-empty string (e.g. "Open")');
 		reopenState = raw.reopenState.trim();
 	}
 	const stateAliases = readStateAliases(raw?.states);
@@ -90,7 +107,7 @@ function readStateAliases(raw: unknown): Record<string, string> {
 				alias.trim().length > 0 && typeof state === "string" && state.trim().length > 0
 		);
 	if (!valid)
-		throw new Error(
+		throw configError(
 			'pi-onedev: config "states" must be an object of alias → non-empty state name, e.g. {"inProgress": "In Progress"}'
 		);
 	return Object.fromEntries(
@@ -129,6 +146,33 @@ export function checkFileMode(path: string, warn: (msg: string) => void): void {
 }
 
 /**
+ * 读 + 解析 + 校验一份配置文件，**所有**失败都收敛到同一个 `pi-onedev: cannot parse
+ * config file <path>: <inner>` 包装（文案与轮 2 逐字相同，只多了病因）。
+ *
+ * 四类失败共用一条路径是有意的：对用户而言它们都是「配置写坏了，去改配置」，
+ * 而不是四种不同的故障（因此共用一个 `CONFIG_INVALID/config` 病因）。
+ */
+function readConfigFile(path: string): RawConfig {
+	const wrap = (msg: string) => configError(`pi-onedev: cannot parse config file ${path}: ${msg}`);
+	let parsed: RawConfig;
+	try {
+		parsed = JSON.parse(readFileSync(path, "utf8")) as RawConfig;
+	} catch (err) {
+		throw wrap(err instanceof Error ? err.message : String(err));
+	}
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+		throw wrap("top-level JSON must be an object");
+	try {
+		for (const [name, acc] of Object.entries(parsed.accounts ?? {})) validateAccount(name, acc);
+		readStateConfig(parsed); // fail fast on invalid closedStates/reopenState/states
+	} catch (err) {
+		// 形状类错误统一裹上“哪份文件”的上下文（文案与轮 2 逐字相同），病因仍是 config 阶段。
+		throw wrap(err instanceof Error ? err.message : String(err));
+	}
+	return parsed;
+}
+
+/**
  * Load and validate the config file. Returns the raw parsed config plus
  * warnings. Throws with a clear message when missing/unreadable/invalid —
  * except when only env auth is available (see resolveAccount).
@@ -150,20 +194,9 @@ export function loadConfig(opts: LoadOptions = {}): {
 	let raw: RawConfig | null = null;
 	if (existsSync(path)) {
 		checkFileMode(path, recordWarning);
-		try {
-			const text = readFileSync(path, "utf8");
-			const parsed = JSON.parse(text) as RawConfig;
-			if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-				throw new Error("top-level JSON must be an object");
-			raw = parsed;
-			for (const [name, acc] of Object.entries(raw.accounts ?? {})) validateAccount(name, acc);
-			readStateConfig(raw); // fail fast on invalid closedStates/reopenState
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
-			throw new Error(`pi-onedev: cannot parse config file ${path}: ${msg}`);
-		}
+		raw = readConfigFile(path);
 	} else if (!env.PI_ONEDEV_TOKEN) {
-		throw new Error(
+		throw configError(
 			`pi-onedev: no config file at ${path} and no PI_ONEDEV_TOKEN set. Create the config (chmod 600) or export PI_ONEDEV_TOKEN.`
 		);
 	}
@@ -178,13 +211,13 @@ export function loadConfig(opts: LoadOptions = {}): {
 }
 
 function validateAccount(name: string, acc: AccountCfg | undefined): void {
-	if (!acc || typeof acc !== "object") throw new Error(`account "${name}" must be an object`);
+	if (!acc || typeof acc !== "object") throw configError(`account "${name}" must be an object`);
 	const hasToken = typeof acc.token === "string" && acc.token.length > 0;
 	const hasVault = typeof acc.vaultKey === "string" && acc.vaultKey.length > 0;
 	if (!hasToken && !hasVault)
-		throw new Error(`account "${name}" needs either "token" or "vaultKey"`);
+		throw configError(`account "${name}" needs either "token" or "vaultKey"`);
 	if (typeof acc.server !== "string" || acc.server.length === 0)
-		throw new Error(`account "${name}" is missing "server"`);
+		throw configError(`account "${name}" is missing "server"`);
 }
 
 /**
@@ -206,7 +239,9 @@ export function resolveAccount(
 		if (!acc) {
 			const known = Object.keys(config?.accounts ?? {});
 			const hint = known.length > 0 ? known.join(", ") : "<none configured>";
-			throw new Error(`pi-onedev: unknown account "${accountParam}". Available accounts: ${hint}`);
+			throw configError(
+				`pi-onedev: unknown account "${accountParam}". Available accounts: ${hint}`
+			);
 		}
 		return {
 			name: accountParam,
@@ -244,7 +279,7 @@ export function resolveAccount(
 	}
 
 	const known = Object.keys(config?.accounts ?? {});
-	throw new Error(
+	throw configError(
 		`pi-onedev: no account resolved (no "account" param, no PI_ONEDEV_TOKEN, no defaultAccount). Available accounts: ${known.length > 0 ? known.join(", ") : "<none>"}`
 	);
 }

@@ -121,7 +121,7 @@ describe("guard: 计量分离（pi-onedev#171）", () => {
 		expect(wire.hits).toEqual(["/~api/ping"]);
 	});
 
-	it("me() 两次：upstream=1 / cacheHits=1（缓存命中不冒充上游请求）", async () => {
+	it("me() 两次：upstreamAttempts=1 / upstreamOk=1 / cacheHits=1（缓存命中不冒充上游请求）", async () => {
 		const wire = await startServer();
 		const cli = make(wire, "metrics-me");
 		const first = await cli.me();
