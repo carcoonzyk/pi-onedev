@@ -26,7 +26,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
 import * as path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { transportKind } from "../../src/client-factory.js";
 import { DirectOneDevClient } from "../../src/client.js";
@@ -45,11 +45,18 @@ import {
 import { moduleSpecifiers } from "../support/module-specifiers.js";
 import { fallbackInCatchSites, newExpressionCounts } from "../support/source-census.js";
 import { collectToolExecutors } from "../support/tool-surface-snapshot.js";
+import { allowExplicitTransportSwitch } from "../support/transport-pin-gate.js";
 
 const ENTRY = new URL("../../dist/index.js", import.meta.url).href;
 const SRC = path.resolve(import.meta.dirname, "../../src");
 
 const boxes: Sandbox[] = [];
+// 🔴 显式 opt-out（pi-onedev#175 轮 5）：本文件是"显式 direct 开关"的断言对象本身，
+// 所以它写 PI_ONEDEV_TRANSPORT=direct / "dial-up" 是**被测行为**，不是绕开生产默认。
+// 作用域 = 本文件的每个用例（setup 的 afterEach 会复位）；白名单与调用点双向对账见
+// test/guards/transport-pin-gate.guard.test.ts。
+beforeEach(() => allowExplicitTransportSwitch("默认值守卫：显式 direct 是断言对象"));
+
 afterEach(() => {
 	vi.unstubAllEnvs();
 	for (const box of boxes.splice(0)) cleanupSandbox(box);

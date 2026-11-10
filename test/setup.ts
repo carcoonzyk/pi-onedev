@@ -1,44 +1,63 @@
 /**
- * Vitest 全局夹具（pi-onedev#175 轮 3）：业务用例跑在**生产默认传输（UDS）**上。
+ * Vitest 全局夹具（pi-onedev#175 轮 5）：业务用例跑在**生产默认传输（UDS）**上。
  *
  * ---------------------------------------------------------------------------
- * 病史（reviewer R1/R2 连续两轮阻断的 P1-2）
+ * 病史（reviewer R1/R2/R3/R4 连续阻断的传输口径）
  * ---------------------------------------------------------------------------
- * 轮 1/2 在这里写过 `process.env.PI_ONEDEV_TRANSPORT = "direct"`，把约 200 条业务断言
- * 从生产默认传输上摘下来，再用一套"远程路径矩阵"补 UDS 业务等价。已批准文本
- * （决议 #165 §4 / 规划 §W5「现有业务测试注入真实 UDS 客户端与测试 daemon 复用，
- * **不为远程路径复制第二套业务断言**」）与地图裁决（pi-onedev#175 comment 9263）
- * 都排除这个形态，本轮已删除。
+ * 轮 1/2 在这里写过 process.env.PI_ONEDEV_TRANSPORT = "direct"，把业务断言从生产默认
+ * 传输上摘下来；轮 3 已按地图裁决（#175 comment 9263 / 决议 #165 §4）删除。
+ * 轮 3/4 的兜底是**一次 beforeAll 采样** + 一套**语法枚举** census，reviewer 每轮换一种
+ * 等价写法就绕过（r1/r3/r4 三连 mutation_probes_passed: false）：
+ *   (a) 采样点：pin 挪进 beforeEach（或任何 beforeAll 之后生效的钩子）+ 别名接收者
+ *       （const e = process.env; Object.assign(e, …)）⇒ 7/7 全绿；
+ *   (b) 取值分类：源码文本 includes("direct") 大小写敏感，而生产 transportKind() 是
+ *       trim+toLowerCase ⇒ vi.stubEnv("PI_ONEDEV_TRANSPORT","DIRECT") 白逃。
  *
- * 现在的分工：
- *  - 业务/工具/Codemode 用例 → `test/support/business-runtime-fixture.ts`（真 daemon + 真
- *    UDS + 假上游），断言一行都不用改写；
- *  - 传输适配器/差分/病因守卫 → 逐个文件显式声明 Direct，白名单与理由落在
- *    `test/guards/business-uds-transport.guard.test.ts`（那里的 census 会点名任何逃逸文件）。
+ * 轮 5 的换向（不是再加一种语法分支）：
+ *  1. **采样点从 beforeAll 移到 beforeEach**：每个用例开始都按**生产判据**校验默认传输；
+ *  2. **运行时闸门**（test/support/transport-pin-gate.ts）在文件求值前装上：任何接收者、
+ *     任何 API、任何时机的写入都被记账，结账在 afterEach —— 与钩子注册次序无关；
+ *  3. 显式 opt-out 只给差分/默认值守卫（allowExplicitTransportSwitch，用例级作用域，
+ *     白名单双向对账在 test/guards/transport-pin-gate.guard.test.ts）。
  *
- * 本文件因此只剩两件事（都不碰"用哪条传输"这个生产事实）：
- *  1. **行为兜底**：`beforeAll` 用生产判据 `transportKind()` 校验默认传输仍是 `uds`。
- *     文本 census 只能看见它认识的语法；这里兜住"census 没覆盖到的写法在 setup.ts 里
- *     偷偷钉 direct"（reviewer R3 / P1-2 的逃逸面：`Object.assign` 形态当时 5 条守卫全绿）。
- *  2. 每个**测试文件**结束后收掉本文件创建的 sandbox（真实 JIT daemon，按所有权锁里的
- *     pid；客户端先关，再杀 daemon）。
- *
- * 为什么不做"每个用例复位环境桩"：既有注册面用例的习惯是"一次 setUp、多个 it 复用同一
- * 假上游与凭据"（`beforeAll` 起服务）。夹具的 `installBusinessEnv()` 只在需要时被调用，
- * 强行在 afterEach 全区复位会把这类用例的第二条 it 变成"没有配置"。需要隔离的用例自己
- * 调 `vi.unstubAllEnvs()`（本仓传输/Codemode 守卫一直如此）。
+ * 本文件还负责：每个测试文件结束后收掉夹具创建的 sandbox（真实 JIT daemon，按所有权锁
+ * 里的 pid；客户端先关，再杀 daemon）。
  */
-import { afterAll, beforeAll } from "vitest";
+import { afterAll, afterEach, beforeEach } from "vitest";
 import { transportKind } from "../src/client-factory.js";
 import { disposeBusinessRuntime } from "./support/business-runtime-fixture.js";
+import {
+	drainTransportPinViolations,
+	formatTransportPinViolations,
+	installTransportPinGate,
+	resetTransportPinAllowance,
+} from "./support/transport-pin-gate.js";
 
-beforeAll(() => {
-	// 🔴 行为判据（不是文本匹配）：任何写法把全局传输钉成 direct，这里都必红。
-	// 显式 direct 只允许出现在差分/适配器守卫的**用例作用域**内（beforeAll 之后才生效）。
+// 🔴 必须在**任何用例文件求值之前**装上（setupFiles 早于 test 文件）：之后任何对
+// PI_ONEDEV_TRANSPORT 的写入（赋值/assign/defineProperty/Reflect.set/stubEnv/整替对象）
+// 都会经过同一层记录陷阱。这是"任何接收者形态"的唯一可靠覆盖方式。
+installTransportPinGate();
+
+beforeEach(() => {
+	// 🔴 采样点 = 每个用例开始。读的是**结果状态**（生产谓词），因此与"谁用哪种写法写的"无关。
+	// 文件级 beforeAll 只采样一次，pin 在其后生效就全绿 —— reviewer R4 / M-3 的反例。
 	const kind = transportKind();
 	if (kind !== "uds") {
 		throw new Error(
-			`pi-onedev 测试夹具：全局传输被判成 "${kind}" —— 业务回归必须跑在生产默认 UDS 上（决议 #165 §4 / 地图裁决 comment 9263）。显式 direct 只允许出现在差分/适配器守卫的用例作用域里。`
+			`pi-onedev 测试夹具：全局传输被判成 "${kind}" —— 业务回归必须跑在生产默认 UDS 上（决议 #165 §4 / 地图裁决 comment 9263）。显式 direct 只允许在差分/适配器守卫的用例作用域里（allowExplicitTransportSwitch）。`
+		);
+	}
+});
+
+afterEach(() => {
+	// 🔴 结账：闸门记的是**写入**而不是"当前状态"，所以"钉了再复原"也躲不过。
+	const pins = drainTransportPinViolations();
+	resetTransportPinAllowance();
+	if (pins.length > 0) {
+		throw new Error(
+			`pi-onedev 测试夹具：本用例把全局传输钉成了非 UDS（生产默认 = uds）。
+业务回归必须跑在真 UDS 上；差分/适配器守卫请用 allowExplicitTransportSwitch() 声明作用域。
+${formatTransportPinViolations(pins)}`
 		);
 	}
 });

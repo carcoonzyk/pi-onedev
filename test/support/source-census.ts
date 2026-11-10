@@ -284,6 +284,35 @@ export function methodCallSites(files: readonly SourceFileLike[], methodName: st
 }
 
 /**
+ * 以**裸标识符**调用的函数名站点（installBusinessEnv(…) / startBusinessClient(…) …）。
+ *
+ * 🔴 reviewer R4 / P2-1：消费者 census 的旧判据是**模块说明符存在性**（import 了就算装好），
+ * 于是"保留 import、删掉调用"可以静默通过（该文件随后会读宿主机配置并拉起真 daemon）。
+ * 判据必须落在**调用节点**上：import 说明符不是调用，注释/字符串里的名字也不是调用。
+ */
+export function identifierCallSites(
+	files: readonly SourceFileLike[],
+	names: readonly string[]
+): NodeHit[] {
+	const wanted = new Set(names);
+	const hits: NodeHit[] = [];
+	for (const file of files) {
+		const sf = parse(file);
+		visit(sf, (node) => {
+			if (!ts.isCallExpression(node)) return;
+			const callee = node.expression;
+			if (!ts.isIdentifier(callee) || !wanted.has(callee.text)) return;
+			hits.push({
+				rel: file.rel,
+				line: lineOf(sf, node),
+				snippet: node.getText(sf).slice(0, 120),
+			});
+		});
+	}
+	return hits;
+}
+
+/**
  * 源码里**字符串字面量**提及某个标记的站点。
  *
  * 用途：`new URL("../dist/index.js", import.meta.url)` 这类产物入口引用不是模块说明符

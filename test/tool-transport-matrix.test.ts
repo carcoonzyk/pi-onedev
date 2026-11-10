@@ -21,7 +21,7 @@
  *  3. 传输归属可证：UDS 侧 daemon socket 真的出现；Direct 侧 `makeClient()` 返回的是
  *     `DirectOneDevClient`（显式 `PI_ONEDEV_TRANSPORT=direct`，这是差分探针的唯一合法用途）。
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DirectOneDevClient } from "../src/client.js";
 import { makeClient } from "../src/tool-runtime.js";
 import { UdsOneDevClient } from "../src/uds/client.js";
@@ -34,6 +34,7 @@ import {
 } from "./support/daemon-harness.js";
 import { type FakeIssueServer, startFakeIssueServer } from "./support/fake-issue-server.js";
 import { collectToolExecutors } from "./support/tool-surface-snapshot.js";
+import { allowExplicitTransportSwitch } from "./support/transport-pin-gate.js";
 
 const ENTRY = new URL("../dist/index.js", import.meta.url).href;
 
@@ -74,6 +75,10 @@ interface World {
 }
 
 const worlds: World[] = [];
+
+// 🔴 显式 opt-out（pi-onedev#175 轮 5）：薄差分探针必须亲手把传输切到 Direct 再切回 UDS，
+// 这是被测行为本身（不是业务回归绕开生产默认）。作用域 = 本文件每个用例，setup 的 afterEach 复位。
+beforeEach(() => allowExplicitTransportSwitch("Direct/UDS 薄差分探针（显式切换，非业务回归）"));
 
 afterEach(async () => {
 	vi.unstubAllEnvs();
