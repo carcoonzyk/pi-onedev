@@ -67,7 +67,7 @@ export class ProtocolConnection {
 	private readonly pending = new Map<string, PendingEntry>();
 	/** 已作废的 id（取消/超时）：它们的晚到响应必须静默丢弃，不算协议违规。 */
 	private readonly voided = new Set<string>();
-	/** 已被 FIFO 淘汰的 id 的序号水位（见 `evictedLateCount`）。 */
+	/** 已被 FIFO 淘汰的最老 id 的序号水位（判定见 `handleLine` 的晚到帧分支）。 */
 	private evictedThrough = 0;
 	/** 淘汰窗口外晚到的合法帧数（不混进 `onViolation`）。 */
 	private lateAfterEviction = 0;

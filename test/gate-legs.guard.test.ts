@@ -150,6 +150,7 @@ describe("guard: gate.sh 腿接线（pi-onedev#45 / #46）", () => {
 	// 120s 预算，两层都**不改变**任何断言语义。
 	it(
 		"🔴 反证 · 7 条腿逐条注入失败，每条都必须传播（腿被 `|| true` 阉割 ⇒ 红）",
+		{ timeout: 60_000 },
 		() => {
 			// 逐腿收集问题而不是首错即抛：一次跑完 7 条，让缺陷清单完整可读。
 			const problems: string[] = [];
@@ -169,8 +170,7 @@ describe("guard: gate.sh 腿接线（pi-onedev#45 / #46）", () => {
 					);
 			}
 			expect(problems, `腿失败传播缺陷：\n${problems.join("\n")}`).toEqual([]);
-		},
-		{ timeout: 60_000 }
+		}
 	);
 
 	it("每条腿在 package.json 里都有对应脚本（悬空腿名 ⇒ 门禁跑到即报错）", () => {
