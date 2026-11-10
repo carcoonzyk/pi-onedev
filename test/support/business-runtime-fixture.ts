@@ -143,10 +143,17 @@ async function productionMakeClient(account: string | undefined): Promise<OneDev
  *  - socket 文件必须真的存在 —— 证明 daemon 被 JIT 拉起、UDS 建连发生过，而不是"拿了个
  *    形似的对象"。
  *
- * 这条断言是**行为**判据：写者若把工厂/夹具改成返回 Direct，39 个业务文件会同时红在
- * 这两行里（证据见 `mut-r8-*`），不需要任何语法 census 参与。
+ * 这条断言是**行为**判据，两个方向分别由不同的证据钉住：
+ *  - **它在拦**（写者把工厂/夹具改成交付 Direct）⇒ 业务文件红在点名行（r8 M4 实测）；
+ *  - **它在场**（这条接线本身有没有被删掉）⇒ 守卫的注入用例判别（r9：删掉下面那行
+ *    `await assertUdsBusinessClient(cli)`，`test/guards/business-uds-transport.guard.test.ts`
+ *    的"夹具交付即断言"用例立刻红 —— r8 时这里 20/20 全绿，正是 P1-1）。
  */
-export async function assertUdsBusinessClient(cli: OneDevClientContract): Promise<void> {
+export async function assertUdsBusinessClient(
+	cli: OneDevClientContract,
+	/** socket 路径的来源（默认 = 本文件 sandbox 的 socket，也是 `installBusinessEnv` 写进 env 的那条）。 */
+	socketPath: string = businessSocketPath()
+): Promise<void> {
 	const mod = (await import("../../dist/uds/client.js")) as {
 		UdsOneDevClient: new (...args: never[]) => object;
 	};
@@ -155,20 +162,29 @@ export async function assertUdsBusinessClient(cli: OneDevClientContract): Promis
 			`业务夹具交付的客户端不是 UdsOneDevClient（实际 ${cli.constructor?.name ?? "<未知>"}）：业务回归必须跑在真 UDS 上（决议 #165 §4）——传输没有旁路，Direct 只能在传输适配器/差分用例里显式构造。`
 		);
 	}
-	if (!existsSync(businessSocketPath())) {
-		throw new Error(
-			`业务夹具没有真的建过 UDS 连接：${businessSocketPath()} 不存在（daemon 没被拉起？）`
-		);
+	if (!existsSync(socketPath)) {
+		throw new Error(`业务夹具没有真的建过 UDS 连接：${socketPath} 不存在（daemon 没被拉起？）`);
 	}
 }
 
-/** 建一个**默认传输**（= UDS）的客户端：生产入口 `makeClient()`，没有任何旁路。 */
+/** 客户端工厂（默认真生产入口 `makeClient()`；只为让守卫能证明"交付前自证"是承重的）。 */
+export type BusinessClientFactory = (account: string | undefined) => Promise<OneDevClientContract>;
+
+/**
+ * 建一个**默认传输**（= UDS）的客户端：生产入口 `makeClient()`，没有任何旁路。
+ *
+ * `make` 是**测试注入点**（r9，r8 判词 P1-1）：r8 的"交付前自证"这条接线本身没有任何用例能
+ * 判别 —— reviewer 把下面那行 `await assertUdsBusinessClient(cli)` 删掉，claim + 两个守卫
+ * 20/20 全绿。于是守卫可以注入一个**非 Uds** 客户端，断言夹具在 `clients.add` 之前就指名拒绝；
+ * 把那行删掉，注入的假客户端会被当成业务客户端交付，那条用例立刻红。
+ */
 export async function startBusinessClient(
-	opts: BusinessAccountOptions
+	opts: BusinessAccountOptions,
+	make: BusinessClientFactory = productionMakeClient
 ): Promise<OneDevClientContract> {
 	installBusinessEnv(opts);
-	const cli = await productionMakeClient(undefined);
-	// 🔴 正向断言（轮 8）：交付前自证这是 UdsOneDevClient 且 socket 真的在。
+	const cli = await make(undefined);
+	// 🔴 正向断言（轮 8 建，轮 9 补判别用例）：交付前自证这是 UdsOneDevClient 且 socket 真的在。
 	await assertUdsBusinessClient(cli);
 	clients.add(cli);
 	return cli;

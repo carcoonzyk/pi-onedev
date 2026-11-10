@@ -52,6 +52,7 @@ import type { OneDevClientContract } from "../../src/runtime/contract.js";
 import {
 	assertUdsBusinessClient,
 	businessSocketPath,
+	startBusinessClient,
 	withUdsClient,
 } from "../support/business-runtime-fixture.js";
 import { startFakeIssues } from "../support/fake-issues-server.js";
@@ -242,6 +243,11 @@ describe("guard: 业务回归跑在真 UDS 上（pi-onedev#175 轮 6）", () => 
 				if (seen.client === undefined) throw new Error("unreachable");
 				await expect(assertUdsBusinessClient(seen.client)).resolves.toBeUndefined();
 				expect(existsSync(businessSocketPath()), "UDS socket 不存在：夹具没真的建连").toBe(true);
+				// 🔴 socket 分支也是承重的（r8 / P1-1 副条）：把 socket 路径指到不存在的位置，
+				// 断言必须指名拒绝 —— 删掉 existsSync 分支，这条立刻红。
+				await expect(
+					assertUdsBusinessClient(seen.client, path.join(ROOT, "test/fixtures/no-such-daemon.sock"))
+				).rejects.toThrow(/没有真的建过 UDS 连接/);
 			} finally {
 				await srv.close();
 			}
@@ -285,6 +291,21 @@ describe("guard: 业务回归跑在真 UDS 上（pi-onedev#175 轮 6）", () => 
 		).toEqual(["probe.test.ts"]);
 		expect(probe("await startFakeIssues({ issues: [] });\n")).toEqual(["probe.test.ts"]);
 	});
+
+	it(
+		"夹具交付即断言：注入非 Uds 客户端 ⇒ 交付前指名拒绝（删掉那条断言本用例即空转）",
+		{ timeout: 60_000 },
+		async () => {
+			// 假对象：只要夹具的"交付前自证"还在，它就必须在 `clients.add` 之前被拦下。
+			// 这一条是 reviewer r8 / M-C 的判别用例 —— 删掉 startBusinessClient 里的
+			// `await assertUdsBusinessClient(cli)`，本用例立刻变成"夹具把假客户端当业务客户端交付"，
+			// `rejects` 断言随之红（日志见 mut-r9-M1-full.log）。
+			const fake = { request: async () => ({}) } as unknown as OneDevClientContract;
+			await expect(
+				startBusinessClient({ server: "http://127.0.0.1:1" }, async () => fake)
+			).rejects.toThrow(/不是 UdsOneDevClient/);
+		}
+	);
 
 	it("四条假上游夹具都经 startBusinessClient 装真 UDS 客户端", () => {
 		const files = testFiles();
