@@ -2,7 +2,7 @@
  * 守卫：doctor 的三件协议观测事实**结构性可达且分开呈现**（pi-onedev#176 验收项 1–3）。
  *
  * 病史（W2/W4 移交）：
- *  - `evictedLateCount`（淘汰窗口内**合法晚到帧**）与 `protocolViolations`（协议违规）是
+ *  - `evictedLateCount`（**被挤出保留窗口后仍属合法**的晚到帧）与 `protocolViolations`（协议违规）是
  *    两件事；把它们混成"最近错误"会让 doctor 把正常晚到响应报成协议损坏；
  *  - `evictedOverflowed` 此前只以 `" (window overflow possible)"` 的形式**拼在错误文案**
  *    里 —— 唯一的读取方式是对 message 做 substring 判别，而 #176 明确禁止这条口径。
@@ -13,7 +13,11 @@
  *  2. 溢出后收到被丢弃 id 的晚到帧 ⇒ 违规 1 次，且结构化 `overflowPossible === true`、
  *     `kind === "unknown-response-id"` ⇒ doctor 把该项报 WARN（不是 FAIL）；
  *  3. 负控：**未溢出**的连接上出现一个陌生 id ⇒ `overflowPossible === false` ⇒ 报 FAIL
- *     （"可能含合法晚到帧"的解释不能被滥用成"违规一律 WARN"）。
+ *     （"可能含合法晚到帧"的解释不能被滥用成"违规一律 WARN"）；
+ *  4. **分账**：只把第一层 `voided` 撑满（第二层 `evicted` 未满）时，被挤出 id 的晚到帧是
+ *     **合法晚到**而非违规 ⇒ `evictedLateCount` 必须真的被 client 转发、且该项走 WARN 分支。
+ *     这一例是 `client.observation()` → `protocol.evicted-late` 这一跳的**唯一**判别点：
+ *     把转发改成常量 0，前两条用例仍然全绿（它们只断言 0），这一条必须红。
  */
 import * as net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
@@ -71,7 +75,11 @@ async function startPeer(prefix: string): Promise<Peer> {
 		socket.on("error", () => undefined);
 		socket.on("data", (chunk: Buffer) => {
 			for (const line of decoder.push(chunk)) {
-				const frame = JSON.parse(line) as { id?: string; op?: string };
+				const frame = JSON.parse(line) as {
+					id?: string;
+					op?: string;
+					payload?: { path?: string };
+				};
 				if (frame.op === "hello") {
 					send({
 						id: frame.id,
@@ -91,6 +99,10 @@ async function startPeer(prefix: string): Promise<Peer> {
 					continue;
 				}
 				peer.requestIds.push(frame.id ?? "");
+				// 顺序屏障：同一连接上先写的晚到帧必先被客户端处理，所以"这次真 RPC 的响应
+				// 到达"就是"晚到帧已被消费"的确定性信号 —— 不靠 sleep、也不靠轮询计时。
+				if (frame.payload?.path === "/barrier")
+					send({ id: frame.id, ok: true, result: { body: "ok" } });
 			}
 		});
 	});
@@ -107,9 +119,17 @@ async function openClient(peer: Peer) {
 	return client;
 }
 
-/** 用真实取消帧把两层保留窗口驱动到溢出（与 voided-bounded 的边界同形）。 */
-async function overflowWindows(peer: Peer, client: Awaited<ReturnType<typeof openClient>>) {
-	const cycles = VOIDED_ID_LIMIT * 2 + 16;
+/**
+ * 用真实取消帧跑 `cycles` 轮取消（每轮登记 2 个作废 id：原 id 与 `<id>-cancel`）。
+ *
+ * 边界与 `test/guards/voided-bounded.guard.test.ts` 同形：`voided` 在 2×cycles > limit
+ * 时开始溢出，被挤出的 id 落到第二层 `evicted`；第二层满 `VOIDED_ID_LIMIT` 才置 latch。
+ */
+async function cancelCycles(
+	peer: Peer,
+	client: Awaited<ReturnType<typeof openClient>>,
+	cycles: number
+) {
 	for (let i = 0; i < cycles; i += 1) {
 		const ac = new AbortController();
 		const inflight = client.request("GET", "/never-answered", { signal: ac.signal });
@@ -118,6 +138,11 @@ async function overflowWindows(peer: Peer, client: Awaited<ReturnType<typeof ope
 		await inflight.catch(() => cancelledError());
 		await waitFor(() => peer.cancelAcks === i + 1);
 	}
+}
+
+/** 两层保留窗口都溢出（第二层也满 ⇒ latch）。 */
+async function overflowWindows(peer: Peer, client: Awaited<ReturnType<typeof openClient>>) {
+	await cancelCycles(peer, client, VOIDED_ID_LIMIT * 2 + 16);
 }
 
 function item(items: Array<{ id: string; status: string }>, id: string) {
@@ -181,6 +206,46 @@ describe("guard: doctor 的三件协议观测事实（pi-onedev#176）", () => {
 			expect(violations.status).toBe("WARN");
 			expect(violations.detail).toContain("淘汰窗口已溢出");
 			expect(violations.hint).toContain("可能含合法晚到帧");
+		}
+	);
+
+	it(
+		"🔴 被挤出保留窗口（第二层未满）的 id 晚到 ⇒ evictedLateCount 真被转发 + 该项 WARN",
+		{ timeout: 120_000 },
+		async () => {
+			const peer = await startPeer("w6-obs-evicted-");
+			const client = await openClient(peer);
+			// 每轮取消净登记 1 条（原 id 留在 voided；`<id>-cancel` 被它自己的 ack 消费掉），
+			// 所以第一层在 257 轮开始溢出、第二层每次接 1 条。300 轮 ⇒ 第二层只有约 44 条，
+			// **远未满**（< 256）⇒ 这正是 "被挤出但未溢出" 的那条路径。
+			// （边界换算与 test/guards/voided-bounded.guard.test.ts:290-293 同源。）
+			const cycles = VOIDED_ID_LIMIT + 44;
+			await cancelCycles(peer, client, cycles);
+			const before = readObservation(client);
+			if (before === null) throw new Error("observation 不可读");
+			expect(before.evictedOverflowed, "本用例的前提：第二层窗口未溢出").toBe(false);
+			expect(before.evictedLateCount).toBe(0);
+			expect(before.protocolViolations).toBe(0);
+
+			// 对**已被挤出且仍在第二层窗口里**的那个 id 补一帧（真实 daemon 在取消风暴后就是
+			// 这么晚到的）：取最后一条进 evicted 的 id，位置换算与上引同形。
+			peer.sendLate(peer.requestIds[cycles - VOIDED_ID_LIMIT - 1] as string);
+			await client.request("GET", "/barrier");
+
+			const observation = readObservation(client);
+			if (observation === null) throw new Error("observation 不可读");
+			// 🔴 判别点 A：client 必须把连接级计数转发出来（改成常量 0 ⇒ 这里红）。
+			expect(observation.evictedLateCount).toBe(1);
+			// 晚到帧与违规分账：它不该被记成协议违规。
+			expect(observation.protocolViolations).toBe(0);
+			expect(observation.evictedOverflowed).toBe(false);
+
+			const items = protocolItems({ observation });
+			const late = item(items, "protocol.evicted-late");
+			// 🔴 判别点 B：>0 必须走 WARN 分支，detail 用的是**真实计数**。
+			expect(late.status).toBe("WARN");
+			expect(late.detail).toContain("1 次");
+			expect(item(items, "protocol.violations").status).toBe("PASS");
 		}
 	);
 
