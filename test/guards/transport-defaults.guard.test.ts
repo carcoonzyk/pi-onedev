@@ -6,7 +6,7 @@
  *     `PI_ONEDEV_TRANSPORT=direct` 是**显式**开发/回退开关，未知取值响亮报错（不静默当 uds）。
  *  2. **无静默回退**：daemon 不可用（这里是运行时目录是 symlink ⇒ DAEMON_SOCKET_INSECURE）
  *     必须原样抛出 `DAEMON_*`；假上游必须收到 **0** 个请求 —— 证明没有任何 `catch → Direct`。
- *     另加**census**：`src/` 里 `new DirectOneDevClient(` 只允许一处，且必须位于
+ *     另加**census**：Pi 侧客户端构造只允许 `client-factory.ts` 一处，且必须位于
  *     `transportKind(...) === "direct"` 分支内、前面不得有 catch 兜底。
  *  3. **零-op 预检仍是零 daemon**：`onedev_issue(action:"template")` 与 `descriptionEdits`
  *     用在非 update 上，都必须在 `makeClient()` **之前**返回。判据不是"返回值对"——而是
@@ -146,11 +146,22 @@ describe("guard: daemon 不可用 ⇒ DAEMON_* 向上抛，禁止 catch→Direct
 		await fake.close();
 	});
 
-	it("census：src 里只有一处 new DirectOneDevClient，且位于显式 direct 分支、前面没有 catch 兜底", () => {
+	it("census：Pi 侧只有工厂能构造客户端，且工厂只有一个导入者", () => {
 		const sites = piSideSrcFiles(SRC).flatMap((file) =>
 			[...readFileSync(file, "utf8").matchAll(/new DirectOneDevClient\(/g)].map(() => file)
 		);
 		expect(sites.map((f) => path.relative(SRC, f))).toEqual(["client-factory.ts"]);
+
+		// 另一种 "绕过工厂" 的形态：工具层自己 new 一个 UDS 客户端。同样必须零处。
+		const udsSites = piSideSrcFiles(SRC)
+			.filter((file) => readFileSync(file, "utf8").includes("new UdsOneDevClient("))
+			.map((file) => path.relative(SRC, file));
+		expect(udsSites, "Pi 侧 UDS 客户端只允许工厂构造").toEqual(["client-factory.ts"]);
+		// 工厂的导入者只有一个（tool-runtime 的 makeClient）：工具不能绕过 makeClient 直接 createClient。
+		const importers = piSideSrcFiles(SRC)
+			.filter((file) => /from "\.{1,2}\/client-factory\.js"/.test(readFileSync(file, "utf8")))
+			.map((file) => path.relative(SRC, file));
+		expect(importers, "createClient 的消费者只有 makeClient").toEqual(["tool-runtime.ts"]);
 
 		const source = readFileSync(path.join(SRC, "client-factory.ts"), "utf8");
 		// ① 工厂里唯一的直连入口就是显式开关那一行（不是"某个分支里恰好也 new 了一个"）。
