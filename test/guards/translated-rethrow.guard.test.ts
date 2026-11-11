@@ -23,12 +23,13 @@
  */
 import { readFileSync, readdirSync } from "node:fs";
 import * as path from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { listIssueChanges } from "../../src/audit.js";
 import type { OneDevClient } from "../../src/client.js";
 import { addComment } from "../../src/comments.js";
-import { errorEnvelope } from "../../src/errors.js";
+import { errorEnvelope, translatedError } from "../../src/errors.js";
 import { createIssue } from "../../src/issues/create.js";
 import { fieldWriteFailure } from "../../src/issues/field-errors.js";
 import { listIssuesDetailed } from "../../src/issues/query.js";
@@ -38,7 +39,8 @@ import {
 	listIterations,
 	setIssueIterations,
 } from "../../src/iterations.js";
-import { cancelledError } from "../../src/protocol/errors.js";
+import { addLink } from "../../src/links.js";
+import { cancelledError, protocolError } from "../../src/protocol/errors.js";
 import { OneDevError } from "../../src/runtime/error.js";
 import { listIssueWorks, logIssueWork, setOwnEstimatedTime } from "../../src/worklog.js";
 
@@ -114,6 +116,22 @@ const SITES: Array<[string, (cli: OneDevClient) => Promise<unknown>]> = [
 		(cli) => fieldWriteFailure(cli, { Priority: "Major" }, cancelledError()),
 	],
 	["src/issues/query.ts:135 listIssuesDetailed", (cli) => listIssuesDetailed(cli, {})],
+	// 🔴 review r2 / P1-1 第 15 站点：这条 catch 曾经先 `const msg = translateError(err)` 再
+	// `new OneDevError(msg…)` —— 字面量 census 挡不住的**中转形态**。两条用例分别钉住
+	// "原样重抛"（specId 1/2）与"追加自定义 spec 提示"（relation ⇒ specId 3）两个分支。
+	[
+		"src/links.ts:132 addLink（specId 2，原样重抛）",
+		(cli) => addLink(cli, { source: "demo/proj#2", target: "demo/proj#1", specId: 2 }),
+	],
+	[
+		"src/links.ts:132 addLink（relation ⇒ specId 3，追加 customSpec 提示）",
+		(cli) =>
+			addLink(cli, {
+				source: "demo/proj#2",
+				target: "demo/proj#1",
+				relation: "blocked_by",
+			}),
+	],
 ];
 
 describe("guard: 取消在每个 OneDevError 重建点都保住信封 code（pi-onedev#181）", () => {
@@ -121,15 +139,110 @@ describe("guard: 取消在每个 OneDevError 重建点都保住信封 code（pi-
 		await expectCancelled(run);
 	});
 
-	it("census：src/ 里没有第二处 `new OneDevError(translateError(`（唯一重建点）", () => {
-		const offenders = walk(SRC)
-			// `errors.ts` 就是那个唯一构造点（`translatedError`），其余任何文件出现都算绕过。
-			.filter((file) => path.resolve(file) !== path.join(SRC, "errors.ts"))
-			.filter((file) => readFileSync(file, "utf8").includes("new OneDevError(translateError("))
-			.map((file) => path.relative(SRC, file).split(path.sep).join("/"));
-		expect(offenders, "这些站点绕过了 errors.ts 的唯一重建点（会丢 code/cause）").toEqual([]);
+	it("🔴 census：src/ 里没有一处把 `translateError(…)` 的产物喂给 `new OneDevError(…)`", () => {
+		// 判据是**语义**的（review r2 / P3）：字面量 `new OneDevError(translateError(` 只能挡住
+		// 内联形态，中转变量（`const msg = translateError(err)` 再 `new OneDevError(msg…)`）与
+		// 模板插值（`\`…${translateError(err)}…\``）都会逃逸——上一轮的 links.ts:132 正是前者。
+		// 故这里用 TypeScript AST 做文件内污点传播，判据与 "唯一重建点" 契约同义。
+		expect(censusOffenders(), "这些站点绕过了 errors.ts 的唯一重建点（会丢 code/cause）").toEqual(
+			[]
+		);
+	});
+
+	it("🔴 唯一重建点一并搬 hint（review r2 / W-2）：诊断提示不因重建而蒸发", () => {
+		const source = protocolError("RUNTIME_BUSY", "队列已满", { hint: "稍后重试或减小并发" });
+		const rebuilt = translatedError(source);
+		expect(rebuilt.hint).toBe("稍后重试或减小并发");
+		expect(rebuilt.code).toBe("UPSTREAM");
+		expect(rebuilt.cause?.code).toBe("RUNTIME_BUSY");
 	});
 });
+
+/**
+ * 语义 census：返回违规站点（`file:line`）。
+ *
+ * 污点规则：局部变量的初始值若（传递地）含 `translateError(…)` 调用，该变量即"已翻译
+ * 文本"；`new OneDevError(<第 1 实参>)` 里内联调用它或引用这类变量 ⇒ 绕过唯一重建点。
+ * `errors.ts` 是唯一允许的构造点（`translatedError` 本体）。
+ */
+function censusOffenders(): string[] {
+	const out: string[] = [];
+	for (const file of walk(SRC)) {
+		if (path.resolve(file) === path.join(SRC, "errors.ts")) continue;
+		const text = readFileSync(file, "utf8");
+		const sf = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
+		const tainted = taintedNames(sf);
+		const visit = (node: ts.Node): void => {
+			if (
+				ts.isNewExpression(node) &&
+				ts.isIdentifier(node.expression) &&
+				node.expression.text === "OneDevError" &&
+				node.arguments !== undefined &&
+				node.arguments.length > 0
+			) {
+				const arg = node.arguments[0];
+				if (arg !== undefined && (containsTranslateError(arg) || referencesAny(arg, tainted))) {
+					const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+					out.push(`${path.relative(SRC, file).split(path.sep).join("/")}:${String(line + 1)}`);
+				}
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(sf);
+	}
+	return out.sort();
+}
+
+function containsTranslateError(node: ts.Node): boolean {
+	if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+		if (node.expression.text === "translateError") return true;
+	}
+	let found = false;
+	node.forEachChild((child) => {
+		if (!found && containsTranslateError(child)) found = true;
+	});
+	return found;
+}
+
+function referencesAny(node: ts.Node, names: ReadonlySet<string>): boolean {
+	if (names.size === 0) return false;
+	if (ts.isIdentifier(node) && names.has(node.text)) return true;
+	let found = false;
+	node.forEachChild((child) => {
+		if (!found && referencesAny(child, names)) found = true;
+	});
+	return found;
+}
+
+/** 文件内污点传播：初始值含 translateError（或引用已污点变量）的局部名 → 传递闭包。 */
+function taintedNames(sf: ts.SourceFile): Set<string> {
+	const pairs: Array<[ts.Node, ts.Expression | undefined]> = [];
+	const collect = (node: ts.Node): void => {
+		if (ts.isVariableDeclaration(node)) pairs.push([node.name, node.initializer]);
+		else if (
+			ts.isBinaryExpression(node) &&
+			node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+			ts.isIdentifier(node.left)
+		) {
+			pairs.push([node.left, node.right]);
+		}
+		node.forEachChild(collect);
+	};
+	collect(sf);
+	const tainted = new Set<string>();
+	let grew = true;
+	while (grew) {
+		grew = false;
+		for (const [name, init] of pairs) {
+			if (init === undefined || !ts.isIdentifier(name) || tainted.has(name.text)) continue;
+			if (containsTranslateError(init) || referencesAny(init, tainted)) {
+				tainted.add(name.text);
+				grew = true;
+			}
+		}
+	}
+	return tainted;
+}
 
 function walk(dir: string): string[] {
 	const out: string[] = [];

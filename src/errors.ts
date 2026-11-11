@@ -119,17 +119,43 @@ export function translateError(err: unknown): string {
  * "保留 cause 的重建点"，对丢 cause 的那一族完全无效。
  *
  * 判据：凡是要"翻译后重新抛出/返回"的地方都必须经过这里 —— 信封（code）与诊断面（cause）
- * 与病因同源。`test/guards/translated-rethrow.guard.test.ts` 逐站点钉住，并有一条 census
- * 禁止 `src/` 再出现裸构造（新增站点漏接即红）。
+ * 与病因同源。`test/guards/translated-rethrow.guard.test.ts` 逐站点钉住，并有一条**语义**
+ * census（AST 污点传播）禁止 `src/` 再出现「translateError 的产物喂给 new OneDevError」
+ * ——内联、中转变量、模板插值三种形态都算（review r2 / P1-1：字面量匹配会漏掉中转变量）。
  */
-export function translatedError(err: unknown): OneDevError {
-	const status = err instanceof OneDevError ? err.status : (err as { status?: number })?.status;
-	const cause = err instanceof OneDevError ? err.cause : undefined;
-	const code = err instanceof OneDevError ? classifyErrorCode(err) : undefined;
-	return new OneDevError(translateError(err), status, true, {
-		...(code === undefined ? {} : { code }),
-		...(cause === undefined ? {} : { cause }),
-	});
+
+/** 重建时允许的**装饰**：只改文案 / 显式分类，绝不能绕过 code+cause 的搬运。 */
+export interface TranslatedErrorDecoration {
+	/** 纯文案装饰（如追加"specId>2 是自定义 spec"的提示），不参与分类。 */
+	message?: (translated: string) => string;
+	/**
+	 * 显式分类：用于"写已落地、随后失败"这类**故意**记成 `UPSTREAM` 的站点
+	 * （`comments-lifecycle` 的 edit/delete 补偿写；#182 的 W-4 另立票跟踪其分类争议）。
+	 */
+	code?: ErrorCode;
+	/** 覆盖 hint（不传则沿用源错误的 hint —— 诊断提示不得因重建而蒸发）。 */
+	hint?: string;
+}
+
+export function translatedError(
+	err: unknown,
+	decorate: TranslatedErrorDecoration = {}
+): OneDevError {
+	const source = err instanceof OneDevError ? err : undefined;
+	const status = (err as { status?: number } | undefined)?.status;
+	const code = decorate.code ?? (source === undefined ? undefined : classifyErrorCode(source));
+	const hint = decorate.hint ?? source?.hint;
+	const translated = translateError(err);
+	return new OneDevError(
+		decorate.message ? decorate.message(translated) : translated,
+		status,
+		true,
+		{
+			...(code === undefined ? {} : { code }),
+			...(hint === undefined ? {} : { hint }),
+			...(source?.cause === undefined ? {} : { cause: source.cause }),
+		}
+	);
 }
 
 /** `throw` 位置用的薄壳：与 `translatedError` 是同一个构造，不写第二份判据。 */

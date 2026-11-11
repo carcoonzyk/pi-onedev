@@ -185,6 +185,32 @@ const TOOL_CASES: ToolCase[] = [
 		shape: "audit",
 		params: { action: "audit", ref: "demo/proj#2" },
 	},
+	// 🔴 review r2 / P1-1：`addLink` 的 catch 曾经用 `const msg = translateError(err)` 中转
+	// （字面量 census 抓不到），于是这条**写**路径上按 Esc ⇒ 信封 UNKNOWN。这里取消点落在
+	// 真正的 POST 上（GET 解析 source/target 先放行），判据仍是信封 code。
+	{
+		name: "onedev_act",
+		shape: "link:add",
+		params: {
+			action: "link",
+			linkAction: "add",
+			source: "demo/proj#2",
+			target: "demo/proj#1",
+			relation: "blocked_by",
+		},
+		// ① GET 解析 source ② GET 解析 target ③ POST /issue-links（靶点，落在 addLink 的 try 内）
+		minRequests: 3,
+		handler: (req) =>
+			req.method === "POST" && req.path.endsWith("/issue-links")
+				? { status: 200, body: 91, delayMs: HOLD_MS }
+				: {
+						status: 200,
+						body: [
+							{ id: 1, number: 1, title: "a", state: "Open", projectId: 1 },
+							{ id: 2, number: 2, title: "b", state: "Open", projectId: 1 },
+						],
+					},
+	},
 ];
 
 describe("guard: 工具 execute 的取消贯通（UDS 全链）", () => {

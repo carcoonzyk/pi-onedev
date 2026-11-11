@@ -384,6 +384,19 @@ describe("protocol: 结构化错误（{code,message,status?,hint?} 四键，不�
 		expect(errorFromWire({ code: "HTTP_STATUS", message: "boom", status: 502 }).code).toBe(
 			"UPSTREAM"
 		);
+		// 🔴 review r2 / P1-2：统一映射时**不得顺带改写既有分类**。旧协议映射里
+		// 422→VALIDATION（服务端校验语义，如 count > MAX_PAGE_SIZE）与 408/429→UPSTREAM
+		// （传输超时 / 限流）都是有意的答案；新实现把它们落进 default→UNKNOWN，等于让
+		// "参数不合法"与"被限流"在信封上退化成"未知失败"。这三行是那个 delta 的绊线。
+		expect(errorFromWire({ code: "HTTP_STATUS", message: "bad count", status: 422 }).code).toBe(
+			"VALIDATION"
+		);
+		expect(errorFromWire({ code: "HTTP_STATUS", message: "timeout", status: 408 }).code).toBe(
+			"UPSTREAM"
+		);
+		expect(errorFromWire({ code: "HTTP_STATUS", message: "slow down", status: 429 }).code).toBe(
+			"UPSTREAM"
+		);
 		// 无 HTTP 状态的病因：失败在传输/运行时链路上 ⇒ UPSTREAM（不是 UNKNOWN）；病因仍可区分。
 		expect(errorFromWire({ code: "DAEMON_DISCONNECTED", message: "x" }).code).toBe("UPSTREAM");
 		// 取消优先：一个恰好带 403 的取消不能被改读成 AUTH。
