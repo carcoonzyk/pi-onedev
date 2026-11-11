@@ -124,15 +124,22 @@ export function translateError(err: unknown): string {
  * ——内联、中转变量、模板插值三种形态都算（review r2 / P1-1：字面量匹配会漏掉中转变量）。
  */
 
-/** 重建时允许的**装饰**：只改文案 / 显式分类，绝不能绕过 code+cause 的搬运。 */
+/**
+ * 重建时允许的**装饰**：只改文案 / 覆写 hint，绝不能绕过 code+cause 的搬运。
+ *
+ * 🔴 这里**没有** `code` 这个装饰（pi-onedev#181 轮 4 / review r3 的 P2-1）。曾经有，且只有
+ * 一处用户（`comments-lifecycle` 的两条补偿写把"写已落地、随后失败"记成 `UPSTREAM`），
+ * 结果是**同一失败两个答案**：进程内信封说 UPSTREAM，wire 只搬 `cause.code`，客户端重建后
+ * 说 CANCELLED —— 生产只走 UDS，调用方拿到的永远是后一个。
+ *
+ * 结论：信封 code 是**病因的函数**（`classifyErrorCode`），重建点无权另立答案。"写已落地"
+ * 这件事属于文案事实，由 `message`/`hint` 承担；真要另一个 code，就得在**病因**上说得出口
+ * （即另立 FailureCauseCode），而不是在信封上贴标签。删掉这个装饰让该类缺陷在类型层不可表示。
+ */
 export interface TranslatedErrorDecoration {
+	code?: ErrorCode;
 	/** 纯文案装饰（如追加"specId>2 是自定义 spec"的提示），不参与分类。 */
 	message?: (translated: string) => string;
-	/**
-	 * 显式分类：用于"写已落地、随后失败"这类**故意**记成 `UPSTREAM` 的站点
-	 * （`comments-lifecycle` 的 edit/delete 补偿写；#182 的 W-4 另立票跟踪其分类争议）。
-	 */
-	code?: ErrorCode;
 	/** 覆盖 hint（不传则沿用源错误的 hint —— 诊断提示不得因重建而蒸发）。 */
 	hint?: string;
 }
@@ -143,7 +150,8 @@ export function translatedError(
 ): OneDevError {
 	const source = err instanceof OneDevError ? err : undefined;
 	const status = (err as { status?: number } | undefined)?.status;
-	const code = decorate.code ?? (source === undefined ? undefined : classifyErrorCode(source));
+	// 唯一来源：病因（与 `errorEnvelope` 同一个判据）。重建点不提供覆写口 —— 见上方 P2-1 注释。
+	const code = source === undefined ? undefined : classifyErrorCode(source);
 	const hint = decorate.hint ?? source?.hint;
 	const translated = translateError(err);
 	return new OneDevError(

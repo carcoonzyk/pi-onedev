@@ -18,13 +18,18 @@
  *   `cause.code === "CANCELLED"` 也还在。**一个站点一条用例** ⇒ 只把某一个站点改回
  *   裸重建，恰好红它那一行。
  *
- * 外加 census：`src/` 里不得再出现 `new OneDevError(translateError(`——翻译层重建的唯一
- * 构造点是 `errors.ts` 的 `translatedError`。新增站点漏接时这里当场红。
+ * 外加 census：`src/` 里不得再出现「把翻译层文案喂给 `new OneDevError(…)`」——翻译层重建
+ * 的唯一构造点是 `errors.ts` 的 `translatedError`。新增站点漏接时这里当场红。
+ *
+ * 🔴 轮 4（review r3 / P1-1）：census 本体搬到 `test/support/rethrow-census.ts`，**判据自身
+ * 也上了样本自测**（见文件末尾「self-census」）。上一版判据有三个逃逸面：整份 `errors.ts`
+ * 被豁免（恰好是唯一重建点与全部文本包装器的家）、`batchItemError`（`translateError` 的
+ * 包装器，6 处 batch 路径在用）不算污点源、本地 helper 的返回值不传播污点 —— reviewer 的
+ * B/C/D 三个同义站点因此全绿。自测把这三个形态变成**会红的样本**，判据再退化就不可能蒙混。
  */
-import { readFileSync, readdirSync } from "node:fs";
 import * as path from "node:path";
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { REBUILD_POINT_FILE, SRC, censusOffenders } from "../support/rethrow-census.js";
 
 import { listIssueChanges } from "../../src/audit.js";
 import type { OneDevClient } from "../../src/client.js";
@@ -43,8 +48,6 @@ import { addLink } from "../../src/links.js";
 import { cancelledError, protocolError } from "../../src/protocol/errors.js";
 import { OneDevError } from "../../src/runtime/error.js";
 import { listIssueWorks, logIssueWork, setOwnEstimatedTime } from "../../src/worklog.js";
-
-const SRC = path.resolve(import.meta.dirname, "../../src");
 
 /**
  * 取消客户端：**任何**契约调用都抛真正的 `cancelledError()`。
@@ -158,98 +161,110 @@ describe("guard: 取消在每个 OneDevError 重建点都保住信封 code（pi-
 	});
 });
 
-/**
- * 语义 census：返回违规站点（`file:line`）。
- *
- * 污点规则：局部变量的初始值若（传递地）含 `translateError(…)` 调用，该变量即"已翻译
- * 文本"；`new OneDevError(<第 1 实参>)` 里内联调用它或引用这类变量 ⇒ 绕过唯一重建点。
- * `errors.ts` 是唯一允许的构造点（`translatedError` 本体）。
- */
-function censusOffenders(): string[] {
-	const out: string[] = [];
-	for (const file of walk(SRC)) {
-		if (path.resolve(file) === path.join(SRC, "errors.ts")) continue;
-		const text = readFileSync(file, "utf8");
-		const sf = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
-		const tainted = taintedNames(sf);
-		const visit = (node: ts.Node): void => {
-			if (
-				ts.isNewExpression(node) &&
-				ts.isIdentifier(node.expression) &&
-				node.expression.text === "OneDevError" &&
-				node.arguments !== undefined &&
-				node.arguments.length > 0
-			) {
-				const arg = node.arguments[0];
-				if (arg !== undefined && (containsTranslateError(arg) || referencesAny(arg, tainted))) {
-					const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
-					out.push(`${path.relative(SRC, file).split(path.sep).join("/")}:${String(line + 1)}`);
-				}
-			}
-			ts.forEachChild(node, visit);
-		};
-		visit(sf);
-	}
-	return out.sort();
+// ---------------------------------------------------------------------------
+// self-census：判据自身的判别力（review r3 / P1-1 的逃逸面，全部固化成会红的样本）
+// ---------------------------------------------------------------------------
+//
+// 上一版判据声明"拦的是 translateError 的产物喂给 new OneDevError"，实现却整份跳过
+// errors.ts、只认 translateError 这一个名字、且不传播本地函数的返回值 —— reviewer 的 4 个
+// 同义样本里只有"中转变量"被抓（batchItemError / 本地 helper / errors.ts 内新增 helper 全绿）。
+// 后果：新站点写成 new OneDevError(batchItemError(err), …) 或在 errors.ts 里加第二个 helper，
+// 取消就静默回落 UNKNOWN 而门禁全绿。下面把这些形态固化成**会红的样本**：判据任何一处
+// 退化，对应那一行当场红（这 4 个样本就是 reviewer 的 M3 探针，只是搬进了内存）。
+
+interface CensusSample {
+	name: string;
+	/** 相对 SRC 的文件名；唯一重建点用真路径（豁免粒度是节点，不是文件）。 */
+	fileName: string;
+	lines: string[];
+	/** 期望的违规站点（file:line）；null = 合法形态，必须零命中。 */
+	expected: string | null;
 }
 
-function containsTranslateError(node: ts.Node): boolean {
-	if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-		if (node.expression.text === "translateError") return true;
-	}
-	let found = false;
-	node.forEachChild((child) => {
-		if (!found && containsTranslateError(child)) found = true;
+const SAMPLES: readonly CensusSample[] = [
+	{
+		name: "① 内联：new OneDevError(translateError(err))",
+		fileName: "census-sample-inline.ts",
+		lines: [
+			"export function f(err: unknown): never {",
+			"\tthrow new OneDevError(translateError(err), undefined, true);",
+			"}",
+		],
+		expected: "census-sample-inline.ts:2",
+	},
+	{
+		name: "② 中转变量：const msg = translateError(err)",
+		fileName: "census-sample-via-var.ts",
+		lines: [
+			"export function f(err: unknown): never {",
+			"\tconst msg = translateError(err);",
+			"\tthrow new OneDevError(msg, undefined, true);",
+			"}",
+		],
+		expected: "census-sample-via-var.ts:3",
+	},
+	{
+		name: "③ 包装器：new OneDevError(batchItemError(err))",
+		fileName: "census-sample-wrapper.ts",
+		lines: [
+			"export function f(err: unknown): never {",
+			"\tthrow new OneDevError(batchItemError(err), undefined, true);",
+			"}",
+		],
+		expected: "census-sample-wrapper.ts:2",
+	},
+	{
+		name: "④ 本地 helper 的返回值传播",
+		fileName: "census-sample-helper.ts",
+		lines: [
+			"function helper(err: unknown): string {",
+			"\treturn translateError(err);",
+			"}",
+			"export function f(err: unknown): never {",
+			"\tthrow new OneDevError(helper(err), undefined, true);",
+			"}",
+		],
+		expected: "census-sample-helper.ts:5",
+	},
+	{
+		name: "⑤ errors.ts 里的第二个 helper（整文件豁免的逃逸面）",
+		fileName: REBUILD_POINT_FILE,
+		lines: [
+			"export function rebuildAgain(err: unknown): OneDevError {",
+			"\treturn new OneDevError(translateError(err), undefined, true);",
+			"}",
+		],
+		expected: "errors.ts:2",
+	},
+	{
+		name: "⑥ 负控：唯一重建点本体不得被自己的判据抓住（豁免粒度 = 节点）",
+		fileName: REBUILD_POINT_FILE,
+		lines: [
+			"export function translatedError(err: unknown): OneDevError {",
+			"\treturn new OneDevError(translateError(err), undefined, true);",
+			"}",
+		],
+		expected: null,
+	},
+	{
+		name: "⑦ 负控：走唯一重建点的站点合法",
+		fileName: "census-sample-legal.ts",
+		lines: ["export function f(err: unknown): never {", "\tthrow translatedError(err);", "}"],
+		expected: null,
+	},
+];
+
+/** 把样本变成 census 的输入单元（内存构造：不落盘、不碰真实 src）。 */
+function unitOf(sample: CensusSample): { path: string; text: string } {
+	const file = path.isAbsolute(sample.fileName) ? sample.fileName : path.join(SRC, sample.fileName);
+	return { path: file, text: `${sample.lines.join("\n")}\n` };
+}
+
+describe("self-census: 判据自身的判别力（4 形态 + 2 负控）", () => {
+	it.each(SAMPLES)("$name", (sample) => {
+		expect(
+			censusOffenders([unitOf(sample)]),
+			"census 判据在这里失去判别力：该形态要么逃逸（应红却绿），要么误报（应绿却红）"
+		).toEqual(sample.expected === null ? [] : [sample.expected]);
 	});
-	return found;
-}
-
-function referencesAny(node: ts.Node, names: ReadonlySet<string>): boolean {
-	if (names.size === 0) return false;
-	if (ts.isIdentifier(node) && names.has(node.text)) return true;
-	let found = false;
-	node.forEachChild((child) => {
-		if (!found && referencesAny(child, names)) found = true;
-	});
-	return found;
-}
-
-/** 文件内污点传播：初始值含 translateError（或引用已污点变量）的局部名 → 传递闭包。 */
-function taintedNames(sf: ts.SourceFile): Set<string> {
-	const pairs: Array<[ts.Node, ts.Expression | undefined]> = [];
-	const collect = (node: ts.Node): void => {
-		if (ts.isVariableDeclaration(node)) pairs.push([node.name, node.initializer]);
-		else if (
-			ts.isBinaryExpression(node) &&
-			node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-			ts.isIdentifier(node.left)
-		) {
-			pairs.push([node.left, node.right]);
-		}
-		node.forEachChild(collect);
-	};
-	collect(sf);
-	const tainted = new Set<string>();
-	let grew = true;
-	while (grew) {
-		grew = false;
-		for (const [name, init] of pairs) {
-			if (init === undefined || !ts.isIdentifier(name) || tainted.has(name.text)) continue;
-			if (containsTranslateError(init) || referencesAny(init, tainted)) {
-				tainted.add(name.text);
-				grew = true;
-			}
-		}
-	}
-	return tainted;
-}
-
-function walk(dir: string): string[] {
-	const out: string[] = [];
-	for (const entry of readdirSync(dir, { withFileTypes: true })) {
-		const full = path.join(dir, entry.name);
-		if (entry.isDirectory()) out.push(...walk(full));
-		else if (entry.isFile() && entry.name.endsWith(".ts")) out.push(full);
-	}
-	return out;
-}
+});

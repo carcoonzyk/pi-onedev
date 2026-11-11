@@ -193,11 +193,14 @@ export async function editComment(
 		correctionId = Number(created);
 	} catch (err) {
 		const rolledBack = await rollback(cli, commentId, before.content);
-		// 🔴 唯一重建点（pi-onedev#181 轮 3）：写已落地、补偿写失败 ⇒ **故意**记 UPSTREAM
-		// （分类争议见 review r2 / W-4，另立票），但 `cause` 不能丢 —— 诊断面要能看见"其实是取消
-		// 还是上游 5xx"，信封仍然只给 UPSTREAM + 这条 hint。
+		// 🔴 唯一重建点（pi-onedev#181 轮 3）：写已落地、补偿写失败 —— `cause` 必须保留，诊断面要能
+		// 看见"其实是取消还是上游 5xx"。
+		//
+		// 🔴 轮 4（review r3 / P2-1）：这里**不再**显式覆写 `code`。信封 code 是病因的函数，wire 上
+		// 只搬 `cause.code`；覆写会让同一失败在进程内说 UPSTREAM、经 daemon 说 CANCELLED（生产只走
+		// UDS ⇒ 调用方拿到的永远是后一个）。现在三面同源：取消 ⇒ CANCELLED、上游 5xx ⇒ UPSTREAM；
+		// "编辑已生效 / 必须成对落地"由 message + 这条 hint 承担。
 		throw translatedError(err, {
-			code: "UPSTREAM",
 			hint: "编辑必须与更正评论成对落地；单边成功即破坏可追溯性",
 			message: (msg) =>
 				`就地编辑已生效但更正评论写入失败（${msg}）；回滚旧文${rolledBack ? "成功" : "**失败——账本已处于无痕篡改态，请立即手工追加说明**"}`,
@@ -325,9 +328,9 @@ export async function deleteComment(
 		});
 		tombstoneId = Number(created);
 	} catch (err) {
-		// 同上：删除已落地（不可逆）+ 墓碑写失败 ⇒ 故意 UPSTREAM，但病因（cause）必须保留。
+		// 同上：删除已落地（不可逆）+ 墓碑写失败 ⇒ 病因（cause）必须保留，**不覆写 code**
+		// （轮 4 / P2-1：信封 code 与 wire 同源；取消 ⇒ CANCELLED、上游 5xx ⇒ UPSTREAM）。
 		throw translatedError(err, {
-			code: "UPSTREAM",
 			hint: "删除不可逆；墓碑是唯一痕迹，必须在同一次调用里落地",
 			message: (msg) =>
 				`评论 #${commentId} 已硬删除但墓碑写入失败（${msg}）：该删除**无任何痕迹**，请立即手工在该工单追加说明`,
