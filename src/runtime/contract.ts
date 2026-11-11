@@ -49,10 +49,14 @@ export type Query = Record<string, string | number | undefined>;
  *   from HTTP status (see errors.ts errorCodeFromStatus)
  * - REF_AMBIGUOUS: bare/ambiguous issue ref cannot be uniquely located
  * - WIRE_HYGIENE: request body rejected client-side (corruption guard, B)
+ * - CANCELLED: caller aborted the call (pi-onedev#181；决议 #168 §2)
  * - UNKNOWN: everything else
  *
- * 🔴 成员数固定九个：**只从 client.ts 移入本文件，语义与取值集合零变化**
- * （`test/error-envelope.test.ts` 与工具层信封逐字段钉住它们）。
+ * 🔴 成员数固定**十个**（pi-onedev#181 起）：前九个从 client.ts 移入本文件时语义与取值
+ * 集合零变化；第十个 `CANCELLED` 补的是 #168 §2 的原文验收项 —— 取消必须与真实未知
+ * 错误在**信封唯一可分支的字段**上可区分。`DAEMON_DISCONNECTED` 仍落 `UPSTREAM`
+ * （传输失败，语义可接受）；只有取消映射为自身。
+ * （`test/error-envelope.test.ts` 与工具层信封逐字段钉住它们。）
  */
 export type ErrorCode =
 	| "AUTH"
@@ -63,6 +67,7 @@ export type ErrorCode =
 	| "CONFLICT"
 	| "WIRE_HYGIENE"
 	| "UPSTREAM"
+	| "CANCELLED"
 	| "UNKNOWN";
 
 export interface RequestOptions {

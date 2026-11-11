@@ -19,7 +19,9 @@ export type { ErrorCode } from "./client.js";
  * 为何 403 也归 AUTH（pi-onedev#73）：403 是**授权失败**（端点存在、身份没权限），
  * 与 404（端点/资源不存在）是两条完全不同的行动路线（换账号 vs 换实例）。旧实现把 403
  * 落进 UNKNOWN，调用方无法区分"无权限"与"未知失败"，只能重试——那是最贵的一种无知。
- * 枚举成员数不变（仍是九个 code）。
+ * 枚举成员数：**十个**（pi-onedev#181 起）。第十个 `CANCELLED` 不是从 HTTP 状态映射来的
+ * ——它只由"调用方取消"这一病因给出（见 `classifyErrorCode`），因此本函数的取值集合
+ * 仍是原来的九个；把取消塞进状态映射只会伪造一个不存在的 HTTP 语义。
  */
 export function errorCodeFromStatus(status: number | undefined): ErrorCode {
 	switch (status) {
@@ -43,9 +45,19 @@ export function errorCodeFromStatus(status: number | undefined): ErrorCode {
  * vNext: unified code resolution for the tool-layer error envelope.
  * An explicit code set at throw time wins (REF_AMBIGUOUS / WIRE_HYGIENE /
  * STATE_TRANSITION …); otherwise the HTTP-status mapping applies.
+ *
+ * 🔴 pi-onedev#181：**取消是病因事实，不是 HTTP 状态**。有些取消生产者（Direct 的 me
+ * 订阅中止、连接池里"已排队未发"的取消）手写 `OneDevError` 时只带 `cause.code`，
+ * 过去会在这里落进 `errorCodeFromStatus(undefined) = UNKNOWN` —— 和 `protocolError`
+ * 那条路径（`envelopeCode` 已改映射自身）形成两个答案。这里把"病因 = CANCELLED"补成
+ * 同一个答案：信封唯一可分支的字段必须与病因面同源（决议 #168 §2）。
  */
 export function classifyErrorCode(err: unknown): ErrorCode {
-	if (err instanceof OneDevError) return err.code ?? errorCodeFromStatus(err.status);
+	if (err instanceof OneDevError) {
+		if (err.code !== undefined) return err.code;
+		if (err.cause?.code === "CANCELLED") return "CANCELLED";
+		return errorCodeFromStatus(err.status);
+	}
 	return "UNKNOWN";
 }
 

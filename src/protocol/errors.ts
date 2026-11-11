@@ -71,13 +71,19 @@ const ZERO_ATTEMPT: ReadonlySet<FailureCauseCode> = new Set<FailureCauseCode>([
 	"RUNTIME_BUSY",
 ]);
 
-/** 病因码 → 工具层信封 ErrorCode（两套面，别混：信封是给调用方分支的稳定面）。 */
+/**
+ * 病因码 → 工具层信封 ErrorCode（两套面，别混：信封是给调用方分支的稳定面）。
+ *
+ * 🔴 pi-onedev#181：`CANCELLED` **映射为自身**。旧实现让它回落到 `UNKNOWN`，于是
+ * "用户按了 Esc" 与 "真的未知错误" 在信封唯一可分支的字段上不可区分（决议 #168 §2
+ * 的原文验收项）。信封形状不变，只是这个场景的 code 从 UNKNOWN 变 CANCELLED。
+ */
 function envelopeCode(code: FailureCauseCode, status: number | undefined): ErrorCode {
 	if (status === 401) return "AUTH";
 	if (status === 404) return "NOT_FOUND";
 	if (status === 409) return "CONFLICT";
 	if (status === 400 || status === 406 || status === 422) return "VALIDATION";
-	if (code === "CANCELLED") return "UNKNOWN";
+	if (code === "CANCELLED") return "CANCELLED";
 	return "UPSTREAM";
 }
 

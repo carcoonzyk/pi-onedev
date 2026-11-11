@@ -70,6 +70,23 @@ describe("status/code resolution feeding the envelope", () => {
 		expect(errorCodeFromStatus(undefined)).toBe("UNKNOWN");
 	});
 
+	it("🔴 因果病因 CANCELLED ⇒ 信封 code 也是 CANCELLED（pi-onedev#181）", () => {
+		// 手写 OneDevError 的取消生产者（Direct me 订阅中止 / 池内排队取消）只带 cause，
+		// 不带 code。它们过去落进 errorCodeFromStatus(undefined)=UNKNOWN，与 protocolError
+		// 那条路径给出两个答案。信封是调用方唯一可分支的面，必须与病因面同源。
+		const causeOnly = new OneDevError("request cancelled", undefined, false, {
+			cause: { code: "CANCELLED", phase: "request", message: "request cancelled", attempts: 0 },
+		});
+		expect(classifyErrorCode(causeOnly)).toBe("CANCELLED");
+		expect(errorEnvelope(causeOnly).code).toBe("CANCELLED");
+
+		// 负控：不是"凡有 cause 就拿 cause 顶信封"——只有取消这一条被点名。
+		const other = new OneDevError("boom", undefined, false, {
+			cause: { code: "CONNECTION_RESET", phase: "request", message: "reset", attempts: 1 },
+		});
+		expect(classifyErrorCode(other)).toBe("UNKNOWN");
+	});
+
 	it("classifyErrorCode prefers the throw-time code over the status mapping", () => {
 		expect(classifyErrorCode(new OneDevError("x", 500, false, { code: "REF_AMBIGUOUS" }))).toBe(
 			"REF_AMBIGUOUS"

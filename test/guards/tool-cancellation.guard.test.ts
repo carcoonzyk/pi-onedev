@@ -130,6 +130,11 @@ describe("guard: 工具 execute 的取消贯通（UDS 全链）", () => {
 			ac.abort();
 			const envelope = envelopeOf(await pending);
 			expect(envelope.status).toBe("error");
+			// 🔴 pi-onedev#181：#168 §2 的原文验收是「CANCELLED 与 DAEMON_DISCONNECTED 必须是
+			// 两个可区分的 code」。调用方只看得到信封（cause 不进行信封），所以「按了 Esc」只能
+			// 从 code 上分支；这条断言是那个契约的**唯一**机器可读判据（只断 message 含 cancel
+			// 时，code 回落 UNKNOWN 仍然全绿 —— 真机 T5 就是这么漏掉的）。
+			expect(envelope.code).toBe("CANCELLED");
 			expect(envelope.message ?? "").not.toContain("fetch failed");
 			expect((envelope.message ?? "").toLowerCase()).toContain("cancel");
 			await waitForUpstreamClose(world);
@@ -151,6 +156,8 @@ describe("guard: 工具 execute 的取消贯通（UDS 全链）", () => {
 			const err = await inflight.catch((e: unknown) => e);
 			expect(err).toBeInstanceOf(OneDevError);
 			expect(causeCode(err)).toBe("CANCELLED");
+			// 信封面（调用方唯一可分支的字段）与病因面同源：两处都必须是 CANCELLED。
+			expect((err as OneDevError).code).toBe("CANCELLED");
 			expect((err as OneDevError).cause?.phase).toBe("request");
 			await waitForUpstreamClose(world);
 			await world.close();
