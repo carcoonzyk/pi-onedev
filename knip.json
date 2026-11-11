@@ -13,6 +13,7 @@
 		"src/config.ts",
 		"scripts/setup-blocks.mjs",
 		"scripts/version-probe/*",
-		"test/fixtures/**"
+		"test/fixtures/**",
+		".pi/**"
 	]
 }
