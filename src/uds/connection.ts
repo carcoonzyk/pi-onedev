@@ -103,6 +103,10 @@ export class ProtocolConnection {
 	) {
 		this.onViolation = onViolation;
 		this.decoder = new FrameDecoder({ maxBytes: limits.maxBinaryFrameBytes });
+		// 🔴 pi-onedev#180：**空闲**的 IPC 通道不得吊住宿主事件循环。这条连接刚建、尚无在途
+		// 请求，所以先 unref；`call()` 在有在途请求时 ref 回来，最后一个请求落地后再 unref。
+		// 无脑全 unref 是错的：请求在途时进程会直接退出，响应被静默丢弃（负控用例守着这一半）。
+		socket.unref();
 	}
 
 	private readonly onViolation: (reason: string) => void;
@@ -176,12 +180,15 @@ export class ProtocolConnection {
 					signal?.removeEventListener("abort", onAbort);
 				},
 			});
+			// 有在途请求 ⇒ 事件循环必须活着等这一帧（pi-onedev#180 的另一半）。
+			this.socket.ref();
 		});
 		const onAbort = () => {
 			const entry = this.pending.get(id);
 			if (entry === undefined) return;
 			this.pending.delete(id);
 			entry.detach();
+			this.unrefIfIdle();
 			// 取消帧自己的响应也必须静默丢弃（否则每次取消都被记账成协议违规）。
 			this.rememberVoided(id);
 			const cancelId = `${id}-cancel`;
@@ -290,6 +297,8 @@ export class ProtocolConnection {
 		entry.detach();
 		if (response.ok) entry.resolve(response.result);
 		else entry.reject(errorFromWire(response.error));
+		// 最后一个在途请求落地 ⇒ 回到"空闲"：不再吊住宿主事件循环（pi-onedev#180）。
+		this.unrefIfIdle();
 	}
 
 	/** 登记一个作废 id，并淘汰超出 `VOIDED_ID_LIMIT` 的最老项（对端可能永不回原 id）。 */
@@ -331,6 +340,15 @@ export class ProtocolConnection {
 		};
 		this.onViolation(error.message);
 		this.failAll(error);
+	}
+
+	/**
+	 * 没有在途请求时把 socket 交还给事件循环（pi-onedev#180）。
+	 *
+	 * 判据是 `pending` 的真实大小，不是调用方的心情：只要还有一帧在等，就保持 ref。
+	 */
+	private unrefIfIdle(): void {
+		if (this.pending.size === 0 && !this.closed) this.socket.unref();
 	}
 
 	private failAll(error: unknown): void {

@@ -22,6 +22,7 @@ import { registerActTool } from "./tools/act.js";
 import { registerCommentTool } from "./tools/comment.js";
 import { registerIssueTool } from "./tools/issue.js";
 import { registerReadyTool } from "./tools/ready.js";
+import { closeAllLiveClients } from "./uds/live-clients.js";
 
 function asSectionsContainer(opts: unknown): opts is { sections?: Record<string, string> } {
 	return typeof opts === "object" && opts !== null;
@@ -35,6 +36,18 @@ export default function register(api: ExtensionAPI): void {
 				event.systemPromptOptions.sections = event.systemPromptOptions.sections ?? {};
 				event.systemPromptOptions.sections.onedev_protocol = ONEDEV_PROTOCOL_SECTION;
 			}
+		});
+
+		// 🔴 pi-onedev#180：客户端连接的生命周期终点（close() 的**可达**入口）。
+		//  - `agent_settled`：本轮 agent 跑完且不再有重试/压缩/排队续跑 ⇒ 本轮的工具调用全部
+		//    结束，把这一轮建过的客户端关掉（脚本模式 `pi -p` 也就是在这里收尾）；
+		//  - `session_shutdown`：退出/重载/切会话 ⇒ 兜底关掉所有在册客户端。
+		// 两者都由 `closeAllLiveClients()` 承担，幂等（先摘再关，每条只关一次）。
+		api.on("agent_settled", () => {
+			closeAllLiveClients();
+		});
+		api.on("session_shutdown", () => {
+			closeAllLiveClients();
 		});
 	}
 

@@ -21,11 +21,17 @@ import type { OneDevClient } from "./client.js";
 import { ensureDaemon } from "./daemon/ensure.js";
 import { resolveDaemonPaths } from "./daemon/paths.js";
 import { UdsOneDevClient } from "./uds/client.js";
+import { registerLiveClient } from "./uds/live-clients.js";
 
 /** 工厂恒为 UDS：JIT daemon（ensureDaemon）+ 无 token 账号描述；不 catch，故障向上抛。 */
 export async function createClient(accountParam: string | undefined): Promise<OneDevClient> {
 	const target = resolveClientTarget(accountParam);
 	const paths = resolveDaemonPaths();
 	await ensureDaemon({ socketPath: paths.socketPath });
-	return new UdsOneDevClient({ socketPath: paths.socketPath, account: target.descriptor });
+	const client = new UdsOneDevClient({ socketPath: paths.socketPath, account: target.descriptor });
+	// 🔴 pi-onedev#180：这是唯一的客户端构造点，也是唯一需要登记的地方 —— 宿主在
+	// `agent_settled` / `session_shutdown` 时经注册表把它们统一 close()。不登记 ⇒ 工具用完的
+	// 连接永远活着（脚本模式吊死事件循环；交互模式每次调用漏一条连接）。
+	registerLiveClient(client);
+	return client;
 }

@@ -16,7 +16,7 @@
  */
 import type * as net from "node:net";
 import { decodeBase64Binary, encodeBase64Binary } from "../protocol/binary.js";
-import { cancelledError, protocolError } from "../protocol/errors.js";
+import { cancelledError, disconnectedError, protocolError } from "../protocol/errors.js";
 import { errorFromWire } from "../protocol/errors.js";
 import { type ProtocolLimits, defaultLimits } from "../protocol/limits.js";
 import { type MeCallFacts, readMeEnvelope } from "../protocol/me-result.js";
@@ -39,6 +39,7 @@ import { type ClientMetrics, acquireClientMetrics, normalizeServer } from "../ru
 import { PAGE_SIZE, pagedThrough } from "../runtime/paging.js";
 import type { User } from "../types.js";
 import { type ConnectFn, ProtocolConnection, type ProtocolViolation } from "./connection.js";
+import { releaseLiveClient } from "./live-clients.js";
 import type { RuntimeStatus } from "./server.js";
 
 export interface UdsClientOptions {
@@ -76,6 +77,11 @@ export class UdsOneDevClient implements OneDevClientContract {
 	private conn: ProtocolConnection | null = null;
 	private connecting: Promise<ProtocolConnection> | null = null;
 	private violations = 0;
+	/**
+	 * 关闭代数（pi-onedev#180）：`close()` 自增。一次建连若跨越了一次关闭，就**不许**把结果
+	 * 装回 `this.conn`（否则"关闭"之后 socket 被复活，fd 与连接双泄漏）。
+	 */
+	private epoch = 0;
 
 	constructor(options: UdsClientOptions) {
 		this.options = options;
@@ -282,18 +288,33 @@ export class UdsOneDevClient implements OneDevClientContract {
 		return conn.call("session.invalidate", { account: this.options.account });
 	}
 
-	/** 客户端进程退出 / 测试收尾：pending 以 DAEMON_DISCONNECTED 结束。 */
+	/**
+	 * 客户端收尾（宿主 `agent_settled` / `session_shutdown` / 测试收尾）：pending 以
+	 * DAEMON_DISCONNECTED 结束（pi-onedev#180）。
+	 *
+	 * 三条契约：
+	 *  - **可达**：宿主收尾钩子经 `uds/live-clients.ts` 注册表调到每一个在册客户端；
+	 *  - **幂等**：重复调用是无害的空操作（conn 已 null、metrics.dispose() 自带 released 位、
+	 *    注册表摘除对未登记项返回 false）——"不重复销毁"；
+	 *  - **不复活**：关闭期间正在建的那条连接在落地时会看到 epoch 变了，就地销毁并报断开，
+	 *    绝不写回 `this.conn`。
+	 */
 	close(): void {
+		this.epoch += 1;
 		this.conn?.close();
 		this.conn = null;
 		this.connecting = null;
 		this.metrics.dispose();
+		// 已关闭的对象不该再被收尾扫到（对未登记项是空操作）。
+		releaseLiveClient(this);
 	}
 
 	private async connection(signal?: AbortSignal): Promise<ProtocolConnection> {
 		if (this.conn?.alive === true) return this.conn;
-		if (this.connecting === null) {
-			this.connecting = ProtocolConnection.open({
+		let attempt = this.connecting;
+		if (attempt === null) {
+			const epoch = this.epoch;
+			attempt = ProtocolConnection.open({
 				socketPath: this.options.socketPath,
 				...(this.options.connect === undefined ? {} : { connect: this.options.connect }),
 				limits: this.limits,
@@ -302,17 +323,23 @@ export class UdsOneDevClient implements OneDevClientContract {
 				},
 			}).then(
 				(conn) => {
+					// 🔴 关闭跨越了这次建连 ⇒ 就地销毁，绝不写回 this.conn（pi-onedev#180）。
+					if (this.epoch !== epoch) {
+						conn.close();
+						throw disconnectedError("client closed while connecting");
+					}
 					this.conn = conn;
-					this.connecting = null;
+					if (this.connecting === attempt) this.connecting = null;
 					return conn;
 				},
 				(err: unknown) => {
-					this.connecting = null;
+					if (this.connecting === attempt) this.connecting = null;
 					throw err;
 				}
 			);
+			this.connecting = attempt;
 		}
-		const conn = await this.connecting;
+		const conn = await attempt;
 		if (signal?.aborted) throw cancelledError();
 		return conn;
 	}
