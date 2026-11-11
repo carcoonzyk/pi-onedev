@@ -10,6 +10,7 @@
  * 的哪一段，否则 doctor 又会把不同行动路线塌缩成同一个数字。
  */
 import type { ErrorCode } from "../runtime/contract.js";
+import { errorCodeFromStatus } from "../runtime/error-code.js";
 import { OneDevError } from "../runtime/error.js";
 import type { FailureCause, FailureCauseCode, FailurePhase } from "../runtime/failure.js";
 
@@ -79,11 +80,15 @@ const ZERO_ATTEMPT: ReadonlySet<FailureCauseCode> = new Set<FailureCauseCode>([
  * 的原文验收项）。信封形状不变，只是这个场景的 code 从 UNKNOWN 变 CANCELLED。
  */
 function envelopeCode(code: FailureCauseCode, status: number | undefined): ErrorCode {
-	if (status === 401) return "AUTH";
-	if (status === 404) return "NOT_FOUND";
-	if (status === 409) return "CONFLICT";
-	if (status === 400 || status === 406 || status === 422) return "VALIDATION";
+	// 取消优先：取消不证明写操作未执行，不能被一个恰好带 4xx 的状态改读成别的事实。
 	if (code === "CANCELLED") return "CANCELLED";
+	// 🔴 状态 → code 只有**一份**判据（`runtime/error-code.ts`）。这里曾经自带一套
+	// （422/406 → VALIDATION、403 → UPSTREAM），与工具层的 `errorCodeFromStatus` 给出两个
+	// 答案：同一个 403，直连是 AUTH、经 daemon 是 UPSTREAM。两套答案被"重建点丢 code"
+	// 长期掩盖，pi-onedev#181 让 code 跟着重建点走之后立刻在 `#65` 爆红。
+	if (status !== undefined) return errorCodeFromStatus(status);
+	// 无 HTTP 状态 ⇒ 失败在传输/运行时链路上（断连、超时、DNS、背压…）：语义是"上游不可用"，
+	// 不是"未知"。具体病因仍由 `cause.code` 区分（决议 #170 §1）。
 	return "UPSTREAM";
 }
 

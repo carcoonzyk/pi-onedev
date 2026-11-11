@@ -6,7 +6,7 @@
  */
 
 import { type OneDevClient, OneDevError } from "../client.js";
-import { batchItemError, translateError } from "../errors.js";
+import { batchItemError, rethrowTranslated, translateError } from "../errors.js";
 import { analyzeAndFix, combineHygiene } from "../text-hygiene.js";
 import type { Issue, OpBrief } from "../types.js";
 import { assertConfidentialFlag, setConfidentialById } from "./confidential.js";
@@ -72,7 +72,7 @@ export async function createIssue(
 	} catch (err) {
 		// #61: 字段类拒绝 ⇒ 结构化信封（点名字段 + 列可选值）；其余原因走通用翻译。
 		if (params.fields !== undefined) throw await fieldWriteFailure(cli, params.fields, err);
-		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
+		rethrowTranslated(err);
 	}
 	let base: CreateIssueResult;
 	try {

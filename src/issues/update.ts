@@ -7,7 +7,7 @@
  */
 
 import { type OneDevClient, OneDevError } from "../client.js";
-import { batchItemError, translateError } from "../errors.js";
+import { batchItemError, rethrowTranslated } from "../errors.js";
 import { parseIssueRef } from "../format.js";
 import { analyzeAndFix, combineHygiene } from "../text-hygiene.js";
 import type { Issue, OpBrief } from "../types.js";
@@ -364,6 +364,6 @@ export async function updateIssue(
 			...(descriptionDeltas !== undefined ? { descriptionDeltas } : {}),
 		};
 	} catch (err) {
-		throw err instanceof OneDevError ? err : new OneDevError(translateError(err), undefined, true);
+		throw err instanceof OneDevError ? err : rethrowTranslated(err);
 	}
 }

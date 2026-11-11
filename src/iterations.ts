@@ -24,7 +24,7 @@
 
 import { OneDevError } from "./client.js";
 import type { OneDevClient } from "./client.js";
-import { translateError } from "./errors.js";
+import { rethrowTranslated } from "./errors.js";
 import { issueOpBrief, resolveIssue } from "./issues.js";
 import { type ListCompleteness, listCompleteness } from "./list-envelope.js";
 import { resolveProject } from "./projects.js";
@@ -95,7 +95,7 @@ export async function listIterations(
 		);
 		return { ...paged.completeness, iterations: paged.items };
 	} catch (err) {
-		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
+		rethrowTranslated(err);
 	}
 }
 
@@ -104,7 +104,7 @@ export async function getIteration(cli: OneDevClient, iterationId: number): Prom
 	try {
 		return await cli.get<Iteration>(`/iterations/${iterationId}`);
 	} catch (err) {
-		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
+		rethrowTranslated(err);
 	}
 }
 
@@ -162,7 +162,7 @@ export async function listIssueIterations(
 			iterations,
 		};
 	} catch (err) {
-		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
+		rethrowTranslated(err);
 	}
 }
 
@@ -205,6 +205,7 @@ export async function setIssueIterations(
 				code: "VALIDATION",
 				hint: '迭代必须在工单所属项目的自/祖先层级内；用 onedev_act({action:"iterations"}) 查看该项目的迭代',
 			});
-		throw new OneDevError(translateError(err), status, true);
+		// 取消/断连等非 406 病因同样走唯一重建点（code + cause 一起搬）。
+		rethrowTranslated(err);
 	}
 }

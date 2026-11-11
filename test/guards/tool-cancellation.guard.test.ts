@@ -28,9 +28,12 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { closeBatch, decompose, getTree } from "../../src/codemode.js";
+import { errorEnvelope } from "../../src/errors.js";
+import { cancelledError, disconnectedError } from "../../src/protocol/errors.js";
 import { OneDevError } from "../../src/runtime/error.js";
 import { makeClient } from "../../src/tool-runtime.js";
 import {
+	type FakeHandler,
 	type Sandbox,
 	cleanupSandbox,
 	makeSandbox,
@@ -60,14 +63,17 @@ interface World {
 	close(): Promise<void>;
 }
 
-async function startWorld(prefix: string): Promise<World> {
+/** 默认上游：一切请求都挂 `HOLD_MS`，于是"取消没贯通"的一方会在 hold 后成功返回。 */
+const HOLD_EVERYTHING: FakeHandler = () => ({
+	status: 200,
+	body: [{ id: 2, number: 2, title: "leaf", state: "Open", projectId: 1 }],
+	delayMs: HOLD_MS,
+});
+
+async function startWorld(prefix: string, handler: FakeHandler = HOLD_EVERYTHING): Promise<World> {
 	const sandbox = makeSandbox(prefix);
 	boxes.push(sandbox);
-	const fake = await startFakeOneDev(() => ({
-		status: 200,
-		body: [{ id: 2, number: 2, title: "leaf", state: "Open", projectId: 1 }],
-		delayMs: HOLD_MS,
-	}));
+	const fake = await startFakeOneDev(handler);
 	writeConfig(sandbox.configPath, { work: { server: fake.base, token: "tok-cancel" } }, "work");
 	vi.stubEnv("PI_ONEDEV_CONFIG_FILE", sandbox.configPath);
 	vi.stubEnv("PI_ONEDEV_SOCKET_PATH", sandbox.socketPath);
@@ -88,8 +94,19 @@ function causeCode(err: unknown): string | undefined {
 	return err instanceof OneDevError ? err.cause?.code : undefined;
 }
 
-async function waitForUpstream(world: World): Promise<void> {
-	await waitFor(() => world.requests.length >= 1, 10_000, "upstream saw a request");
+/**
+ * 等到上游真的收到第 `min` 条请求。
+ *
+ * `min > 1` 的用途：`onedev_issue create` 的 `resolveProject` 在 `createIssue` 的 try
+ * **之外**，若在第一条（项目列表）上就取消，红的是项目解析那一层，而不是本用例点名的
+ * `create.ts` 重建点 —— 那样守卫看起来覆盖了 create，其实没有。
+ */
+async function waitForUpstream(world: World, min = 1): Promise<void> {
+	await waitFor(
+		() => world.requests.length >= min,
+		10_000,
+		`upstream saw ${String(min)} request(s)`
+	);
 }
 
 /** 端点判据：上游 socket 真的在响应头之前被关掉（本地 reject 不会命中）。 */
@@ -103,37 +120,98 @@ function envelopeOf(result: { content: Array<{ text: string }> } | undefined): E
 	return JSON.parse(result?.content[0]?.text ?? "{}") as Envelope;
 }
 
+interface ToolCase {
+	name: string;
+	/** 用例短名（同一工具跑多个形状时区分）。 */
+	shape: string;
+	params: Record<string, unknown>;
+	/** 取消必须落在第 `minRequests` 条（及之后）的在途请求上，默认第 1 条。 */
+	minRequests?: number;
+	/** 需要第一条请求先成功时换一份上游应答（默认：全部挂 HOLD_MS）。 */
+	handler?: FakeHandler;
+}
+
 /**
- * 四个工具各取一个"进来就发一条上游请求"的业务动作。取消必须在这**一条**请求上生效，
- * 因而四个工具共用同一套判据（不是只钉 onedev_issue）。
+ * 四工具 × 两种形状。**list 形状不足以覆盖整族重建点**（review P1-1）：第一轮每个工具
+ * 只跑了一个 list 动作，恰好走保留 cause 的 `query.ts`，于是 `addComment` / `createIssue`
+ * / `logIssueWork` / `listIssueChanges` 这些"非 list"业务仍在丢 cause 时，四条用例全绿。
+ * 故每个工具至少再钉一条非 list 动作作为防退化哨兵。
  */
-const TOOL_CASES: Array<[name: string, params: Record<string, unknown>]> = [
-	["onedev_issue", { action: "get", ref: "demo/proj#2" }],
-	["onedev_comment", { action: "list", ref: "demo/proj#2" }],
-	["onedev_ready", { project: "demo/proj" }],
-	["onedev_act", { action: "link", linkAction: "list", ref: "demo/proj#1" }],
+const TOOL_CASES: ToolCase[] = [
+	{
+		name: "onedev_issue",
+		shape: "get",
+		params: { action: "get", ref: "demo/proj#2" },
+	},
+	{
+		name: "onedev_comment",
+		shape: "list",
+		params: { action: "list", ref: "demo/proj#2" },
+	},
+	{
+		name: "onedev_ready",
+		shape: "frontier",
+		params: { project: "demo/proj" },
+	},
+	{
+		name: "onedev_act",
+		shape: "link:list",
+		params: { action: "link", linkAction: "list", ref: "demo/proj#1" },
+	},
+	// —— 非 list 哨兵（review P1-1）——
+	{
+		name: "onedev_comment",
+		shape: "comment:add",
+		params: { action: "add", ref: "demo/proj#2", content: "取消哨兵" },
+	},
+	{
+		name: "onedev_issue",
+		shape: "issue:create",
+		params: { action: "create", project: "demo/proj", title: "取消哨兵" },
+		// ① GET /~api/projects（项目解析，在 createIssue 的 try **之外**）② POST /~api/issues（靶点）
+		minRequests: 2,
+		handler: (req) =>
+			req.method === "POST" && req.path.endsWith("/issues")
+				? { status: 200, body: 41, delayMs: HOLD_MS }
+				: { status: 200, body: [{ id: 1, name: "proj", path: "demo/proj" }] },
+	},
+	{
+		name: "onedev_act",
+		shape: "worklog:log",
+		params: { action: "worklog", worklogAction: "log", ref: "demo/proj#2", minutes: 30 },
+	},
+	{
+		name: "onedev_act",
+		shape: "audit",
+		params: { action: "audit", ref: "demo/proj#2" },
+	},
 ];
 
 describe("guard: 工具 execute 的取消贯通（UDS 全链）", () => {
 	it.each(TOOL_CASES)(
-		"%s 的第三形参 abort ⇒ 上游提前关闭 + 工具返回结构化取消（不是 fetch failed）",
+		"$name（$shape）的第三形参 abort ⇒ 上游提前关闭 + 工具返回结构化取消（不是 fetch failed）",
 		{ timeout: 40_000 },
-		async (name, params) => {
-			const world = await startWorld(`w5-cx-${name}-`);
+		async (testCase: ToolCase) => {
+			const { name, shape, params } = testCase;
+			const world = await startWorld(
+				`w5-cx-${name.replace("onedev_", "")}-${shape.replace(/[:]/g, "-")}-`,
+				testCase.handler
+			);
 			const tools = await collectToolExecutors(ENTRY);
 			const runTool = tools.get(name);
 			expect(runTool, `注册面缺少工具 ${name}`).toBeDefined();
 			const ac = new AbortController();
-			const pending = runTool?.(`cancel-${name}`, params, ac.signal);
+			const pending = runTool?.(`cancel-${shape}`, params, ac.signal);
 			if (pending === undefined) throw new Error(`工具 ${name} 没有返回 promise`);
-			await waitForUpstream(world);
+			await waitForUpstream(world, testCase.minRequests ?? 1);
 			ac.abort();
 			const envelope = envelopeOf(await pending);
 			expect(envelope.status).toBe("error");
-			// 🔴 pi-onedev#181：#168 §2 的原文验收是「CANCELLED 与 DAEMON_DISCONNECTED 必须是
-			// 两个可区分的 code」。调用方只看得到信封（cause 不进行信封），所以「按了 Esc」只能
-			// 从 code 上分支；这条断言是那个契约的**唯一**机器可读判据（只断 message 含 cancel
-			// 时，code 回落 UNKNOWN 仍然全绿 —— 真机 T5 就是这么漏掉的）。
+			// 🔴 pi-onedev#181：决议 #168 §2 的原文是「daemon 崩溃为 DAEMON_DISCONNECTED，**不与
+			// 取消混为 fetch failed**」——即取消与断连必须是两个不同的事实。调用方只看得到信封
+			// （cause 不进行信封），所以「按了 Esc」只能从 code 上分支；这条断言是那个契约的**唯一**
+			// 机器可读判据（只断 message 含 cancel 时，code 回落 UNKNOWN 仍然全绿 —— 真机 T5
+			// 就是这么漏掉的）。断连那一侧见本文件末尾的配对负控。
 			expect(envelope.code).toBe("CANCELLED");
 			expect(envelope.message ?? "").not.toContain("fetch failed");
 			expect((envelope.message ?? "").toLowerCase()).toContain("cancel");
@@ -229,6 +307,26 @@ describe("guard: Codemode 三个高阶导出的取消通路（cli 自身未绑�
 				"withCallSignal(cli, signal)"
 			);
 		}
+	});
+});
+
+describe("guard: 取消与断连是两条不同的事实（配对负控，review P2-5）", () => {
+	it("🔴 断连（DAEMON_DISCONNECTED）的信封 code 恒不是 CANCELLED（当前 UPSTREAM）", () => {
+		const err = disconnectedError("backend closed the connection");
+		// 病因面：断连有**自己的**码，不与取消同码。
+		expect(err.cause?.code).toBe("DAEMON_DISCONNECTED");
+		expect(err.cause?.phase).toBe("connect");
+		// 信封面：调用方唯一可分支的字段。传输失败落 UPSTREAM 可接受，但**绝不能**落
+		// CANCELLED —— 否则"上游挂了"会被读成"我按了 Esc"，而两者的行动路线完全相反
+		// （重试/换实例 vs 不要重放写请求）。变异：把 envelopeCode 的 DAEMON_DISCONNECTED
+		// 也映射成 CANCELLED ⇒ 本行红。
+		const envelope = errorEnvelope(err);
+		expect(envelope.code).toBe("UPSTREAM");
+		expect(envelope.code).not.toBe("CANCELLED");
+	});
+
+	it("对照：取消的信封 code 是 CANCELLED（同一份 errorEnvelope 判据，两个答案）", () => {
+		expect(errorEnvelope(cancelledError()).code).toBe("CANCELLED");
 	});
 });
 

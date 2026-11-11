@@ -8,7 +8,7 @@
  */
 
 import { type OneDevClient, OneDevError } from "./client.js";
-import { batchItemError, translateError } from "./errors.js";
+import { batchItemError, rethrowTranslated } from "./errors.js";
 import { type CommentBrief, briefComment } from "./format.js";
 import { issueOpBrief, resolveIssue } from "./issues.js";
 import { type ListCompleteness, listCompleteness } from "./list-envelope.js";
@@ -60,7 +60,7 @@ export async function addComment(
 			oneLiner: brief.oneLiner,
 		};
 	} catch (err) {
-		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
+		rethrowTranslated(err);
 	}
 }
 

@@ -7,39 +7,22 @@
 
 import { OneDevError } from "./client.js";
 import type { ErrorCode } from "./client.js";
+import { errorCodeFromStatus } from "./runtime/error-code.js";
 
 /** Re-export the machine-readable classification so consumers import it from here (vNext contract). */
 export type { ErrorCode } from "./client.js";
 
 /**
  * vNext: map an HTTP status to its stable error code.
- * 401/403→AUTH、404→NOT_FOUND、400→VALIDATION、406→STATE_TRANSITION、409→CONFLICT、
- * ≥500→UPSTREAM、其余（含 undefined）→UNKNOWN。
  *
- * 为何 403 也归 AUTH（pi-onedev#73）：403 是**授权失败**（端点存在、身份没权限），
- * 与 404（端点/资源不存在）是两条完全不同的行动路线（换账号 vs 换实例）。旧实现把 403
- * 落进 UNKNOWN，调用方无法区分"无权限"与"未知失败"，只能重试——那是最贵的一种无知。
+ * 🔴 判据本体在 `runtime/error-code.ts`（**唯一**一份）：协议层 `envelopeCode` 也 import 它。
+ * 这里只做公共 API 的再导出，让 30+ 个既有 import 点一行都不用改。
+ *
  * 枚举成员数：**十个**（pi-onedev#181 起）。第十个 `CANCELLED` 不是从 HTTP 状态映射来的
  * ——它只由"调用方取消"这一病因给出（见 `classifyErrorCode`），因此本函数的取值集合
  * 仍是原来的九个；把取消塞进状态映射只会伪造一个不存在的 HTTP 语义。
  */
-export function errorCodeFromStatus(status: number | undefined): ErrorCode {
-	switch (status) {
-		case 401:
-		case 403:
-			return "AUTH";
-		case 404:
-			return "NOT_FOUND";
-		case 400:
-			return "VALIDATION";
-		case 406:
-			return "STATE_TRANSITION";
-		case 409:
-			return "CONFLICT";
-		default:
-			return status !== undefined && status >= 500 ? "UPSTREAM" : "UNKNOWN";
-	}
-}
+export { errorCodeFromStatus };
 
 /**
  * vNext: unified code resolution for the tool-layer error envelope.
@@ -126,6 +109,34 @@ export function translateError(err: unknown): string {
 	return raw;
 }
 
+/**
+ * 🔴 翻译层的**唯一**重建点（pi-onedev#181 轮 2 / review P1-1）。
+ *
+ * 病史：业务层有十几处 `throw new OneDevError(translateError(err), status, true)` ——
+ * 只搬文案与状态，`code` 与 `cause` 一起蒸发。取消（`cancelledError`）在这些业务上
+ * 于是落回 `errorCodeFromStatus(undefined) = UNKNOWN`：调用方在**信封唯一可分支的字段**
+ * 上分不清"我按了 Esc"与"真的未知错误"。第一轮的 `envelopeCode`/cause 分支只补偿了
+ * "保留 cause 的重建点"，对丢 cause 的那一族完全无效。
+ *
+ * 判据：凡是要"翻译后重新抛出/返回"的地方都必须经过这里 —— 信封（code）与诊断面（cause）
+ * 与病因同源。`test/guards/translated-rethrow.guard.test.ts` 逐站点钉住，并有一条 census
+ * 禁止 `src/` 再出现裸构造（新增站点漏接即红）。
+ */
+export function translatedError(err: unknown): OneDevError {
+	const status = err instanceof OneDevError ? err.status : (err as { status?: number })?.status;
+	const cause = err instanceof OneDevError ? err.cause : undefined;
+	const code = err instanceof OneDevError ? classifyErrorCode(err) : undefined;
+	return new OneDevError(translateError(err), status, true, {
+		...(code === undefined ? {} : { code }),
+		...(cause === undefined ? {} : { cause }),
+	});
+}
+
+/** `throw` 位置用的薄壳：与 `translatedError` 是同一个构造，不写第二份判据。 */
+export function rethrowTranslated(err: unknown): never {
+	throw translatedError(err);
+}
+
 function truncate(s: string, n: number): string {
 	const t = s.replace(/\s+/g, " ").trim();
 	return t.length > n ? `${t.slice(0, n)}…` : t;
@@ -188,18 +199,9 @@ export async function withFoolproof<T>(fn: () => Promise<T>): Promise<T> {
 	try {
 		return await fn();
 	} catch (err) {
-		const msg = translateError(err);
-		// Preserve original status when available for callers that branch on it.
-		// vNext: carry the stable ErrorCode on the wrapped error so batch items
-		// and tool envelopes expose {code} without re-parsing the message.
-		const status = err instanceof OneDevError ? err.status : undefined;
-		// pi-onedev#171：结构化病因必须跟着翻译层走完，否则 doctor/诊断在
-		// `withFoolproof` 这一层就把 cause 弄丢了。
-		const cause = err instanceof OneDevError ? err.cause : undefined;
-		throw new OneDevError(msg, status, true, {
-			code: classifyErrorCode(err),
-			...(cause ? { cause } : {}),
-		});
+		// pi-onedev#171：结构化病因必须跟着翻译层走完，否则 doctor/诊断在这一层就把 cause
+		// 弄丢了。pi-onedev#181 轮 2：重建收敛到唯一构造点（code + cause 一起搬）。
+		throw translatedError(err);
 	}
 }
 

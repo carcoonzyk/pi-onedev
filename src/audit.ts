@@ -18,7 +18,7 @@
  */
 
 import { type OneDevClient, OneDevError } from "./client.js";
-import { translateError } from "./errors.js";
+import { rethrowTranslated } from "./errors.js";
 import { issueOpBrief, resolveIssue } from "./issues.js";
 
 export type AuditOrder = "asc" | "desc";
@@ -430,6 +430,6 @@ export async function listIssueChanges(
 		};
 	} catch (err) {
 		if (err instanceof OneDevError && err.code === "VALIDATION") throw err;
-		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
+		rethrowTranslated(err);
 	}
 }

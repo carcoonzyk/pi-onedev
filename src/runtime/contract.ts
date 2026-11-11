@@ -53,9 +53,10 @@ export type Query = Record<string, string | number | undefined>;
  * - UNKNOWN: everything else
  *
  * 🔴 成员数固定**十个**（pi-onedev#181 起）：前九个从 client.ts 移入本文件时语义与取值
- * 集合零变化；第十个 `CANCELLED` 补的是 #168 §2 的原文验收项 —— 取消必须与真实未知
+ * 集合零变化；第十个 `CANCELLED` 补的是 #168 §2 的原文要求「daemon 崩溃为
+ * DAEMON_DISCONNECTED，**不与取消混为 fetch failed**」的取消侧 —— 取消必须与真实未知
  * 错误在**信封唯一可分支的字段**上可区分。`DAEMON_DISCONNECTED` 仍落 `UPSTREAM`
- * （传输失败，语义可接受）；只有取消映射为自身。
+ * （传输失败，与取消是两个不同事实）；只有取消映射为自身。
  * （`test/error-envelope.test.ts` 与工具层信封逐字段钉住它们。）
  */
 export type ErrorCode =

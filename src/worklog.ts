@@ -19,7 +19,7 @@
  */
 
 import { type OneDevClient, OneDevError } from "./client.js";
-import { translateError } from "./errors.js";
+import { rethrowTranslated } from "./errors.js";
 import { issueOpBrief, resolveIssue } from "./issues.js";
 
 interface WorkLogEntry {
@@ -105,7 +105,7 @@ export async function listIssueWorks(
 			works,
 		};
 	} catch (err) {
-		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
+		rethrowTranslated(err);
 	}
 }
 
@@ -162,7 +162,7 @@ export async function logIssueWork(
 			},
 		};
 	} catch (err) {
-		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
+		rethrowTranslated(err);
 	}
 }
 
@@ -186,6 +186,6 @@ export async function setOwnEstimatedTime(
 		await cli.post(`/issues/${wire.id}/own-estimated-time`, minutes);
 		return { ref: op.ref, number: op.number, id: op.id ?? wire.id, minutes };
 	} catch (err) {
-		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
+		rethrowTranslated(err);
 	}
 }

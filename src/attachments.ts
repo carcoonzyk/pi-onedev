@@ -16,7 +16,7 @@ import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 
 import { type OneDevClient, OneDevError } from "./client.js";
-import { translateError } from "./errors.js";
+import { rethrowTranslated } from "./errors.js";
 import { issueOpBrief, resolveIssue } from "./issues.js";
 
 /** 客户端粗护栏（防一次 readFile 把宿主内存打爆）；服务端上限以实例配置为准。 */
@@ -158,6 +158,6 @@ export async function uploadIssueAttachment(
 		};
 	} catch (err) {
 		if (err instanceof OneDevError) throw err;
-		throw new OneDevError(translateError(err), (err as { status?: number })?.status, true);
+		rethrowTranslated(err);
 	}
 }

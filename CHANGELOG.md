@@ -9,7 +9,8 @@ wayfinder「pi-onedev vNext」决议实施（契约 A–H）：
 
 ### Added
 
-- 结构化错误信封（F/A）：所有工具错误出口统一为 `{status:"error", code, message, hint?}`（不再是裸字符串）；`OneDevError` 新增 `code?: ErrorCode` 与 `hint?` 字段，导出 `ErrorCode` 联合类型（AUTH/NOT_FOUND/REF_AMBIGUOUS/VALIDATION/STATE_TRANSITION/CONFLICT/WIRE_HYGIENE/UPSTREAM/UNKNOWN）；`translateError` 管线按状态映射 code（401→AUTH、404→NOT_FOUND、400→VALIDATION、406→STATE_TRANSITION、409→CONFLICT、≥500→UPSTREAM、其余 UNKNOWN），中文翻译行为不变
+- 结构化错误信封（F/A）：所有工具错误出口统一为 `{status:"error", code, message, hint?}`（不再是裸字符串）；`OneDevError` 新增 `code?: ErrorCode` 与 `hint?` 字段，导出 `ErrorCode` 联合类型（AUTH/NOT_FOUND/REF_AMBIGUOUS/VALIDATION/STATE_TRANSITION/CONFLICT/WIRE_HYGIENE/UPSTREAM/CANCELLED/UNKNOWN）；`translateError` 管线按状态映射 code（401→AUTH、404→NOT_FOUND、400→VALIDATION、406→STATE_TRANSITION、409→CONFLICT、≥500→UPSTREAM、其余 UNKNOWN），中文翻译行为不变
+- 取消不再塌缩成 `UNKNOWN`（pi-onedev#181）：`ErrorCode` 增补第十个成员 `CANCELLED`（信封仍是 `{status,code,message,hint?}`），并新增翻译层**唯一重建点** `translatedError`/`rethrowTranslated`——凡是"翻译后重抛"的业务（评论新增、建单、工时、审计、迭代…）都必须经过它，`code` 与结构化 `cause` 一起搬。此前 `onedev_comment add` / `onedev_issue create` / `onedev_act worklog|audit` 上按 Esc 与真实未知错误在信封唯一可分支字段上不可区分（`DAEMON_DISCONNECTED` 仍落 `UPSTREAM`：传输失败，语义不同）
 - 发送前腐蚀断言（B）：`request()` 对 string 体做二次 JSON 编码检测（起始引号 + 字面 `\n` 序列），命中即拒发并抛 WIRE_HYGIENE 错误附修复提示；正常 markdown 与对象体不受影响
 - 配置项 closedStates/reopenState（C，types/config）：默认 `["Closed"]`/`"Open"`，非空字符串数组/字符串校验，loadConfig 阶段 fail-fast
 - close 批量破坏式（D.2）：`closeIssue(cli, refs:string[])` 返回傻瓜化聚合 `{total, succeeded, failed, results}`——成功项=OpBrief（含幂等 noop，计入 succeeded）、失败项=`{ref, code?, message}`；部分失败不中断其余

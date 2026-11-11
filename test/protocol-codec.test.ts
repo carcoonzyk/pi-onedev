@@ -366,6 +366,30 @@ describe("protocol: 结构化错误（{code,message,status?,hint?} 四键，不�
 		expect(causeOf(cancelled)?.code).toBe("CANCELLED");
 	});
 
+	it("🔴 状态→code 只有一份判据：403 经 wire 仍是 AUTH（不是 UPSTREAM）", () => {
+		// pi-onedev#181 轮 2：协议层曾自带一套状态映射（403→UPSTREAM、406/422→VALIDATION），
+		// 与工具层的 errorCodeFromStatus（403→AUTH、406→STATE_TRANSITION）给出**两个答案**。
+		// 两套答案长期被"业务层重建 OneDevError 时丢 code、信封只好按 status 重算"掩盖；
+		// 一旦 code 跟着重建点走（本票修法），同一个失败就会因为"直连 / 经 daemon"给出不同的
+		// 行动路线。判据钉在 wire→信封这一段：必须与工具层同源。
+		expect(errorFromWire({ code: "HTTP_STATUS", message: "forbidden", status: 403 }).code).toBe(
+			"AUTH"
+		);
+		expect(
+			errorFromWire({ code: "HTTP_STATUS", message: "not acceptable", status: 406 }).code
+		).toBe("STATE_TRANSITION");
+		expect(errorFromWire({ code: "HTTP_STATUS", message: "conflict", status: 409 }).code).toBe(
+			"CONFLICT"
+		);
+		expect(errorFromWire({ code: "HTTP_STATUS", message: "boom", status: 502 }).code).toBe(
+			"UPSTREAM"
+		);
+		// 无 HTTP 状态的病因：失败在传输/运行时链路上 ⇒ UPSTREAM（不是 UNKNOWN）；病因仍可区分。
+		expect(errorFromWire({ code: "DAEMON_DISCONNECTED", message: "x" }).code).toBe("UPSTREAM");
+		// 取消优先：一个恰好带 403 的取消不能被改读成 AUTH。
+		expect(errorFromWire({ code: "CANCELLED", message: "x", status: 403 }).code).toBe("CANCELLED");
+	});
+
 	it("非 OneDevError 的 handler 抛出品：塌缩为 UNKNOWN 且不泄漏内部结构", () => {
 		const body = serializeError(new Error(`boom ${secret}`), redact);
 		expect(body.code).toBe("UNKNOWN");
