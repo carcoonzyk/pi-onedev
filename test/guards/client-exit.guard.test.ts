@@ -23,6 +23,8 @@
  * 三条全部打在**真实节点**上：真 daemon（detached 子进程）、真 socket、真上游 HTTP。
  */
 import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import * as net from "node:net";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -35,9 +37,58 @@ import {
 	startFakeOneDev,
 	writeConfig,
 } from "../support/daemon-harness.js";
+import { tempSocketPath } from "../support/uds-fixtures.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CLIENT_ENTRY = path.join(REPO_ROOT, "dist", "uds", "client.js");
+const SRC_DIR = path.join(REPO_ROOT, "src");
+
+/** 递归取目录下最新的 `.ts` mtime（毫秒）：判 dist 是否过期。 */
+function newestSourceMtime(dir: string): number {
+	let newest = 0;
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		const full = path.join(dir, entry.name);
+		if (entry.isDirectory()) newest = Math.max(newest, newestSourceMtime(full));
+		else if (entry.name.endsWith(".ts")) newest = Math.max(newest, statSync(full).mtimeMs);
+	}
+	return newest;
+}
+
+interface SilentDaemon {
+	socketPath: string;
+	sockets: Set<net.Socket>;
+	close(): Promise<void>;
+}
+
+/**
+ * 静默 daemon：只 accept、**永不回帧**（对端活着但不说话）。
+ * 这是 r1 P1-2 的形态来源：doctor 的 `withTimeout` 到点先返回，客户端那条握手却还挂着。
+ */
+async function startSilentDaemon(): Promise<SilentDaemon> {
+	const tmp = tempSocketPath("pi-onedev-w7-guard-silent-");
+	const sockets = new Set<net.Socket>();
+	const server = net.createServer((socket) => {
+		sockets.add(socket);
+		socket.on("close", () => sockets.delete(socket));
+		// 读但**不回** hello（必须真读掉字节，否则未读数据会把 FIN 堵在缓冲后面）。
+		socket.resume();
+	});
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.once("listening", () => resolve());
+		server.listen(tmp.socketPath);
+	});
+	return {
+		socketPath: tmp.socketPath,
+		sockets,
+		async close() {
+			for (const socket of sockets) socket.destroy();
+			sockets.clear();
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+			tmp.cleanup();
+		},
+	};
+}
 
 /** 慢路径的上游延迟：负控要一个**确定**的在途窗口，不用 sleep 猜时序。 */
 const SLOW_MS = 1200;
@@ -46,6 +97,7 @@ const EXIT_BUDGET_MS = 15_000;
 
 let sandbox: Sandbox;
 let fake: Awaited<ReturnType<typeof startFakeOneDev>>;
+let silent: SilentDaemon;
 let accountJson = "";
 
 beforeAll(async () => {
@@ -64,6 +116,7 @@ beforeAll(async () => {
 		"work"
 	);
 	await ensureDaemonInProcess(sandbox);
+	silent = await startSilentDaemon();
 	accountJson = JSON.stringify({
 		configPath: sandbox.configPath,
 		selection: { kind: "explicit", accountName: "work" },
@@ -74,6 +127,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
+	await silent?.close();
 	cleanupSandbox(sandbox);
 	await fake?.close();
 });
@@ -84,44 +138,86 @@ interface ChildRun {
 	err: () => string;
 }
 
+type ChildMode = "hold" | "close" | "abort" | "silent-close" | "silent-timeout";
+
 /**
  * 起一个子进程：真 import **编译产物** `dist/uds/client.js`，打一次真 RPC，然后脚本自然结束。
- * `mode === "close"` 是唯一的区别：显式 close()（对照），否则按生产形态什么都不做（墓碑）；
- * `mode === "abort"` 走**取消**路径（工具被中断的真实形态）：取消后同样不许留下 ref 住的 socket。
+ *
+ *  - `close`：显式 close()（对照）；
+ *  - `hold`：按生产形态什么都不做（墓碑）；
+ *  - `abort`：**取消**路径（工具被中断的真实形态）；
+ *  - `silent-close`：对端 accept 却不回 hello，握手途中 close()（r1 P1-2 的可达面）；
+ *  - `silent-timeout`：同一形态但不 close，只靠**建链预算**收手（r1 P1-2 的另一半）。
  */
-function spawnClientChild(apiPath: string, mode: "hold" | "close" | "abort"): ChildRun {
+function spawnClientChild(apiPath: string, mode: ChildMode, socketOverride?: string): ChildRun {
 	const script = [
 		`import { UdsOneDevClient } from ${JSON.stringify(CLIENT_ENTRY)};`,
 		"const [socketPath, accountJson, apiPath, mode] = process.argv.slice(1);",
+		"const emit = (payload) => process.stdout.write(JSON.stringify(payload) + '\\n');",
+		"const codeOf = (err) => (err && err.cause && err.cause.code) || null;",
 		"try {",
-		"  const cli = new UdsOneDevClient({ socketPath, account: JSON.parse(accountJson) });",
-		"  if (mode === 'abort') {",
-		"    // 取消路径：请求在途时 abort ⇒ 客户端本地 reject（cancel 帧照发），随后脚本自然结束。",
-		"    const ac = new AbortController();",
-		"    const timer = setTimeout(() => ac.abort(), 100);",
-		"    let cancelled = false;",
+		"  const account = JSON.parse(accountJson);",
+		"  if (mode === 'silent-timeout') {",
+		"    // 静默 daemon：hello 永不到 ⇒ 只有建链预算能救；没有预算就是永久挂住。",
+		"    const cli = new UdsOneDevClient({ socketPath, account, openTimeoutMs: 700 });",
 		"    try {",
-		"      await cli.get(apiPath, undefined, { signal: ac.signal });",
+		"      await cli.get(apiPath);",
+		"      emit({ ok: true, unexpectedlyResolved: true });",
 		"    } catch (err) {",
-		"      cancelled = true;",
-		"      process.stdout.write(JSON.stringify({ ok: true, cancelled, message: String(err && err.message) }) + '\\n');",
+		"      emit({ ok: false, code: codeOf(err) });",
+		"    } finally {",
+		"      cli.close();",
+		"    }",
+		"  } else if (mode === 'silent-close') {",
+		"    // 握手途中 close()：close() 必须终止这次建连（否则 pending 永久挂着、socket 还 ref 着事件循环）。",
+		"    const cli = new UdsOneDevClient({ socketPath, account, openTimeoutMs: 30000 });",
+		"    const timer = setTimeout(() => cli.close(), 200);",
+		"    try {",
+		"      await cli.get(apiPath);",
+		"      emit({ ok: false, unexpectedlyResolved: true });",
+		"    } catch (err) {",
+		"      emit({ ok: true, closed: true, code: codeOf(err) });",
 		"    } finally {",
 		"      clearTimeout(timer);",
 		"    }",
-		"    if (!cancelled) throw new Error('abort 之后请求居然成功了');",
 		"  } else {",
-		"    const body = await cli.get(apiPath);",
-		"    if (mode === 'close') cli.close();",
-		"    process.stdout.write(JSON.stringify({ ok: true, body }) + '\\n');",
+		"    const cli = new UdsOneDevClient({ socketPath, account });",
+		"    if (mode === 'abort') {",
+		"      // 取消路径：请求在途时 abort ⇒ 客户端本地 reject（cancel 帧照发），随后脚本自然结束。",
+		"      const ac = new AbortController();",
+		"      const timer = setTimeout(() => ac.abort(), 100);",
+		"      let cancelled = false;",
+		"      try {",
+		"        await cli.get(apiPath, undefined, { signal: ac.signal });",
+		"      } catch (err) {",
+		"        cancelled = true;",
+		"        emit({ ok: true, cancelled, message: String(err && err.message) });",
+		"      } finally {",
+		"        clearTimeout(timer);",
+		"      }",
+		"      if (!cancelled) throw new Error('abort 之后请求居然成功了');",
+		"    } else {",
+		"      const body = await cli.get(apiPath);",
+		"      if (mode === 'close') cli.close();",
+		"      emit({ ok: true, body });",
+		"    }",
 		"  }",
 		"} catch (err) {",
-		"  process.stdout.write(JSON.stringify({ ok: false, message: String(err && err.message) }) + '\\n');",
+		"  emit({ ok: false, message: String(err && err.message) });",
 		"  process.exitCode = 1;",
 		"}",
 	].join("\n");
 	const child = spawn(
 		process.execPath,
-		["--input-type=module", "-e", script, sandbox.socketPath, accountJson, apiPath, mode],
+		[
+			"--input-type=module",
+			"-e",
+			script,
+			socketOverride ?? sandbox.socketPath,
+			accountJson,
+			apiPath,
+			mode,
+		],
 		{ stdio: ["ignore", "pipe", "pipe"] }
 	);
 	let out = "";
@@ -159,6 +255,21 @@ function lastJson(run: ChildRun): Record<string, unknown> {
 }
 
 describe("guard: 用完 UDS 客户端之后进程必须能自己退出（pi-onedev#180）", () => {
+	it("前置：墓碑 import 的 dist 不比 src 旧（单跑 vitest 前必须先 build）", () => {
+		// r1 W-1：本文件的判据打在**编译产物**上。单独 `npx vitest run` 不先 build 时，
+		// 子进程 import 的是旧 dist ⇒ 墓对着一份早就不存在的代码假绿。
+		expect(
+			existsSync(CLIENT_ENTRY),
+			`缺少 ${path.relative(REPO_ROOT, CLIENT_ENTRY)}：先 npm run build 再跑本守卫`
+		).toBe(true);
+		const distMtime = statSync(CLIENT_ENTRY).mtimeMs;
+		const srcMtime = newestSourceMtime(SRC_DIR);
+		expect(
+			distMtime,
+			`dist/uds/client.js（${new Date(distMtime).toISOString()}）早于 src（${new Date(srcMtime).toISOString()}）：先 npm run build —— 否则墓碑对着旧产物假绿`
+		).toBeGreaterThanOrEqual(srcMtime);
+	});
+
 	it(
 		"对照：子进程显式 close() ⇒ 自行退出（证明夹具/管道本身不吊住进程）",
 		{ timeout: 60_000 },
@@ -215,6 +326,36 @@ describe("guard: 用完 UDS 客户端之后进程必须能自己退出（pi-oned
 			const code = await waitExit(run, EXIT_BUDGET_MS);
 			expect(code).toBe(0);
 			expect(lastJson(run)).toMatchObject({ ok: true, body: { slow: true } });
+		}
+	);
+
+	it(
+		"🔴 握手挂住的 daemon + close() ⇒ 子进程必须自行退出（close 要终止在建的连接）",
+		{ timeout: 60_000 },
+		async () => {
+			const run = spawnClientChild("/users/me", "silent-close", silent.socketPath);
+			const code = await waitExit(run, EXIT_BUDGET_MS);
+			expect(
+				code,
+				`握手途中 close() 之后子进程 ${String(EXIT_BUDGET_MS)}ms 仍未退出：close() 只清字段，没终止在握手中的 socket（r1 P1-2）`
+			).not.toBeNull();
+			expect(code).toBe(0);
+			expect(lastJson(run)).toMatchObject({ ok: true, closed: true, code: "DAEMON_DISCONNECTED" });
+		}
+	);
+
+	it(
+		"🔴 静默 daemon（永不回 hello）⇒ 建链预算到点后子进程自行退出",
+		{ timeout: 60_000 },
+		async () => {
+			const run = spawnClientChild("/users/me", "silent-timeout", silent.socketPath);
+			const code = await waitExit(run, EXIT_BUDGET_MS);
+			expect(
+				code,
+				`静默 daemon 让子进程 ${String(EXIT_BUDGET_MS)}ms 仍未退出：建链没有时间预算，握手永久 pending（r1 P1-2）`
+			).not.toBeNull();
+			expect(code).toBe(0);
+			expect(lastJson(run)).toMatchObject({ ok: false, code: "CONNECT_TIMEOUT" });
 		}
 	);
 });

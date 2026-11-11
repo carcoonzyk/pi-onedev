@@ -14,7 +14,7 @@
  * 协议注入：通过 before_agent_start 挂载《OneDev 施工闭环宪法》（Issue-as-Task-Anchor）。
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import { registerDoctorCommand } from "./doctor/command.js";
 import { ONEDEV_PROTOCOL_SECTION } from "./protocol.js";
@@ -26,6 +26,23 @@ import { closeAllLiveClients } from "./uds/live-clients.js";
 
 function asSectionsContainer(opts: unknown): opts is { sections?: Record<string, string> } {
 	return typeof opts === "object" && opts !== null;
+}
+
+/**
+ * 收尾：关掉本轮在册的 UDS 客户端（pi-onedev#180 `close()` 的**可达**入口）。
+ *
+ * 🔴 r1 P2-1：`closeAllLiveClients()` 返回 `{closed, failed}`，而唯一生产调用方丢弃了它 ——
+ * `uds/live-clients.ts` 声称的"失败计数返回、不静默吞掉"在生产上因此从未成立。收尾本身必须
+ * 尽力而为（一个客户端失败不阻断其余），但失败**必须被点名**：走宿主通知面（系统消息，
+ * 不进模型上下文，也不写日志）。
+ */
+function settleClients(ctx: ExtensionContext): void {
+	const report = closeAllLiveClients();
+	if (report.failed === 0) return;
+	ctx.ui.notify(
+		`onedev: ${String(report.failed)} 个 UDS 客户端关闭失败（已关闭 ${String(report.closed)}）；连接可能滞留到进程退出`,
+		"warning"
+	);
 }
 
 export default function register(api: ExtensionAPI): void {
@@ -43,11 +60,11 @@ export default function register(api: ExtensionAPI): void {
 		//    结束，把这一轮建过的客户端关掉（脚本模式 `pi -p` 也就是在这里收尾）；
 		//  - `session_shutdown`：退出/重载/切会话 ⇒ 兜底关掉所有在册客户端。
 		// 两者都由 `closeAllLiveClients()` 承担，幂等（先摘再关，每条只关一次）。
-		api.on("agent_settled", () => {
-			closeAllLiveClients();
+		api.on("agent_settled", (_event, ctx) => {
+			settleClients(ctx);
 		});
-		api.on("session_shutdown", () => {
-			closeAllLiveClients();
+		api.on("session_shutdown", (_event, ctx) => {
+			settleClients(ctx);
 		});
 	}
 

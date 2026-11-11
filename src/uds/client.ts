@@ -14,7 +14,6 @@
  * 那是 daemon 进程的事实，W3 通过 runtime.status / 会话描述接线，这里不编造数字。
  * `connections.observed` 仍是 W1 的 undici 建连账（UDS 不产生 undici 连接）。
  */
-import type * as net from "node:net";
 import { decodeBase64Binary, encodeBase64Binary } from "../protocol/binary.js";
 import { cancelledError, disconnectedError, protocolError } from "../protocol/errors.js";
 import { errorFromWire } from "../protocol/errors.js";
@@ -49,6 +48,15 @@ export interface UdsClientOptions {
 	/** 连接入口（默认 net.connect(socketPath)）；W3 的 ensureDaemon 从这里接管。 */
 	connect?: ConnectFn;
 	limits?: Partial<ProtocolLimits>;
+	/**
+	 * 建链+握手的**总预算**（毫秒，默认 10000）。
+	 *
+	 * 病史（r1 P1-2）：`ProtocolConnection.open` 既不接受取消、也没有任何时间预算 ——
+	 * 对端 accept 了却不回 `hello`（doctor 的 `withTimeout` 之后正是这种形态）时，
+	 * 客户端的握手 promise 永久 pending，socket 还被 hello 这次调用 ref 住 ⇒
+	 * 进程挂死，#180 的同型缺陷换了条路径复现。
+	 */
+	openTimeoutMs?: number;
 }
 
 /** 连接级只读观测（W6 doctor 的消费面；全部非秘密、全部幂等读）。 */
@@ -76,6 +84,14 @@ export class UdsOneDevClient implements OneDevClientContract {
 	private readonly metrics: ClientMetrics;
 	private conn: ProtocolConnection | null = null;
 	private connecting: Promise<ProtocolConnection> | null = null;
+	/**
+	 * 当前这一次建链尝试的作废开关（pi-onedev#180 / r1 P1-2）。
+	 *
+	 * `connecting` 只记住 promise，**不能**叫停它；对端 accept 了却不回 hello 时，
+	 * 那条握手的 pending 与它 ref 住的 socket 会一直留在事件循环里。close() 必须有一条
+	 * 真能"掐断进行中建链"的通道 —— 就是这个 controller。
+	 */
+	private attemptAbort: AbortController | null = null;
 	private violations = 0;
 	/**
 	 * 关闭代数（pi-onedev#180）：`close()` 自增。一次建连若跨越了一次关闭，就**不许**把结果
@@ -301,6 +317,11 @@ export class UdsOneDevClient implements OneDevClientContract {
 	 */
 	close(): void {
 		this.epoch += 1;
+		// 🔴 r1 P1-2：**在建/握手中**的连接也必须被终止。只清字段是不够的 —— 对端 accept 了
+		// 却不回 hello 时（doctor 的 withTimeout 之后正是这种形态），hello 的 pending 会永久
+		// 挂着并继续 ref 住 socket，close() 之后进程仍然退不出去。
+		this.attemptAbort?.abort();
+		this.attemptAbort = null;
 		this.conn?.close();
 		this.conn = null;
 		this.connecting = null;
@@ -314,15 +335,22 @@ export class UdsOneDevClient implements OneDevClientContract {
 		let attempt = this.connecting;
 		if (attempt === null) {
 			const epoch = this.epoch;
+			const abort = new AbortController();
+			this.attemptAbort = abort;
 			attempt = ProtocolConnection.open({
 				socketPath: this.options.socketPath,
 				...(this.options.connect === undefined ? {} : { connect: this.options.connect }),
 				limits: this.limits,
+				...(this.options.openTimeoutMs === undefined
+					? {}
+					: { openTimeoutMs: this.options.openTimeoutMs }),
+				signal: abort.signal,
 				onViolation: () => {
 					this.violations += 1;
 				},
 			}).then(
 				(conn) => {
+					if (this.attemptAbort === abort) this.attemptAbort = null;
 					// 🔴 关闭跨越了这次建连 ⇒ 就地销毁，绝不写回 this.conn（pi-onedev#180）。
 					if (this.epoch !== epoch) {
 						conn.close();
@@ -333,11 +361,15 @@ export class UdsOneDevClient implements OneDevClientContract {
 					return conn;
 				},
 				(err: unknown) => {
+					if (this.attemptAbort === abort) this.attemptAbort = null;
 					if (this.connecting === attempt) this.connecting = null;
 					throw err;
 				}
 			);
 			this.connecting = attempt;
+			// close() 可能在任何时刻 abort 掉这次尝试；若此刻没有调用方在 await（例如收尾钩子
+			// 关掉一个被放弃的客户端），拒绝必须被标记为已处理，不能变成 unhandled rejection。
+			void attempt.catch(() => undefined);
 		}
 		const conn = await attempt;
 		if (signal?.aborted) throw cancelledError();

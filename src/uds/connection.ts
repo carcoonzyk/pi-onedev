@@ -56,7 +56,31 @@ export interface ConnectionOptions {
 	clientVersion?: string;
 	/** 客户端侧协议违规计数回调（未知 id 响应 / 畸形帧 / 超限帧）。 */
 	onViolation: (reason: string) => void;
+	/**
+	 * 建链 + 握手的**总预算**（默认 {@link DEFAULT_OPEN_TIMEOUT_MS}）。
+	 *
+	 * 🔴 没有预算时，"对端 accept 了却不回 hello"会让握手 promise 永久 pending，而 hello
+	 * 这次调用又把 socket ref 住 ⇒ 宿主事件循环再也退不出去（pi-onedev#180 的同型缺陷换
+	 * 一条路径复现）。超时以 CONNECT_TIMEOUT 结束并销毁 socket。
+	 */
+	openTimeoutMs?: number;
+	/**
+	 * 作废**这一次**建链尝试（客户端 close() 的唯一入口）。
+	 *
+	 * 建链途中被 abort ⇒ 就地 failAll（socket destroy + pending 以 DAEMON_DISCONNECTED
+	 * 拒绝）；abort 之后**不会**有连接被交回调用方。
+	 */
+	signal?: AbortSignal;
 }
+
+/**
+ * 建链 + 握手的默认预算。
+ *
+ * 量级依据：ensureDaemon 已在**建连之前**等到 socket 就绪（冷启动的存在时间由它负责），
+ * 所以这条预算只需要覆盖"一行 UDS 连接 + 一次 hello 往返"，10s 是宽松上界而不是期望值；
+ * 它存在的意义是**有界**（防永久挂），不是掐紧慢机器。
+ */
+const DEFAULT_OPEN_TIMEOUT_MS = 10_000;
 
 /**
  * 「已作废 id」保留窗口的上限（pi-onedev#172 轮 2 / P2-3）。两个窗口（`voided` / `evicted`）
@@ -152,14 +176,39 @@ export class ProtocolConnection {
 
 	static async open(options: ConnectionOptions): Promise<ProtocolConnection> {
 		const limits: ProtocolLimits = { ...defaultLimits(), ...options.limits };
+		const signal = options.signal;
+		// 已经关闭/取消：一个字节都不发，也不留下 socket（幂等的空操作）。
+		if (signal?.aborted) throw disconnectedError("client closed while connecting");
 		const connect = options.connect ?? ((socketPath: string) => net.connect(socketPath));
 		const socket = connect(options.socketPath);
 		const connection = new ProtocolConnection(socket, limits, options.onViolation);
 		socket.on("data", (chunk: Buffer) => connection.consume(chunk));
 		socket.on("close", () => connection.failAll(disconnectedError()));
 		socket.on("error", () => connection.failAll(disconnectedError()));
-		await connection.handshake(options.clientVersion);
-		return connection;
+		// 🔴 建链途中的两种"收手"入口，都必须真的销毁这条半成品连接（r1 P1-2）：
+		//  ① 调用方 close() ⇒ abort（pending 以 DAEMON_DISCONNECTED 结束）；
+		//  ② 预算到点 ⇒ CONNECT_TIMEOUT（对端 accept 却不回帧时的唯一出路）。
+		const onAbort = (): void => {
+			connection.failAll(disconnectedError("client closed while connecting"));
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
+		const timeoutMs = options.openTimeoutMs ?? DEFAULT_OPEN_TIMEOUT_MS;
+		const timer = setTimeout(() => {
+			connection.failAll(
+				protocolError(
+					"CONNECT_TIMEOUT",
+					`daemon did not complete the protocol handshake within ${String(timeoutMs)}ms`,
+					{ hint: "daemon 可能已卡死或 socket 上不是本协议的进程；下次调用会重新建连" }
+				)
+			);
+		}, timeoutMs);
+		try {
+			await connection.handshake(options.clientVersion);
+			return connection;
+		} finally {
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", onAbort);
+		}
 	}
 
 	/** 发一个 RPC 并等它自己的响应；signal 取消只影响本次调用的 id。 */

@@ -14,7 +14,8 @@
  *    客户端关掉 —— 于是 `close()` 真的可达；
  *  - `close()` 必须幂等，且**在建连途中被调用时不得复活**（否则"关闭"之后 socket 还在）。
  */
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import * as net from "node:net";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createClient } from "../src/client-factory.js";
 import register from "../src/index.js";
@@ -34,13 +35,97 @@ import {
 	startFakeOneDev,
 	writeConfig,
 } from "./support/daemon-harness.js";
-import { ACCOUNT, tempSocketPath } from "./support/uds-fixtures.js";
+import { ACCOUNT, causeOf, tempSocketPath, waitFor } from "./support/uds-fixtures.js";
 
 const cleanups: Array<() => Promise<void> | void> = [];
+/**
+ * 🔴 顶层 afterEach **不做** `vi.unstubAllEnvs()`（r1 P1-3）。
+ *
+ * 病史：env stub 写在某个 describe 的 `beforeAll` 里、由这里统一 unstub，于是同一个
+ * describe 的**第二个**用例跑在真实环境上（读 `~/.config/pi-onedev`）—— 门禁绿只是
+ * "作者机器恰好有配置"的偶然，净环境/CI 必红，断言对象也不是夹具。现在 env 的
+ * stub/unstub 成对收在需要它的 describe 内。
+ */
 afterEach(async () => {
-	vi.unstubAllEnvs();
 	for (const fn of cleanups.splice(0).reverse()) await fn();
 });
+
+/** 替身客户端：只记录自己被打了几次 close()。 */
+function stubClient(): { close(): void; calls: number } {
+	const s = {
+		calls: 0,
+		close() {
+			s.calls += 1;
+		},
+	};
+	return s;
+}
+
+/** 在途 promise 的结算预算：close() 之后必须**立即**落地；等满这个预算就是挂住了。 */
+const SETTLE_BUDGET_MS = 2000;
+
+type Settled =
+	| { kind: "resolved"; value: unknown }
+	| { kind: "rejected"; error: unknown }
+	| { kind: "timeout" };
+
+/**
+ * 有界等待一个 promise 的结局。
+ *
+ * 为什么不用 `await expect(p).rejects`：close() 没拆掉 socket 时该 promise **永不结算**，
+ * 断言根本走不到，用例只会等 vitest 超时——红点被归因成"用例超时"而不是"机制缺失"。
+ * 有界等待把"永不落地"变成一个可点名的 `timeout` 结局。
+ */
+async function settleWithin(promise: Promise<unknown>, budgetMs: number): Promise<Settled> {
+	// 超时分支之后原 promise 仍可能**稍后**被清理路径拒绝（socket 最终被销毁）：先挂一个
+	// 空 catch，避免它变成 unhandled rejection 把红点搞成"STACK_TRACE_ERROR"。
+	void promise.catch(() => undefined);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<Settled>((resolve) => {
+		timer = setTimeout(() => resolve({ kind: "timeout" }), budgetMs);
+	});
+	try {
+		return await Promise.race([
+			promise.then(
+				(value): Settled => ({ kind: "resolved", value }),
+				(error): Settled => ({ kind: "rejected", error })
+			),
+			timeout,
+		]);
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
+
+/** 静默 daemon：只 accept、永不回帧（"对端活着但不说话"的真实形态）。 */
+interface SilentDaemon {
+	sockets: Set<net.Socket>;
+	close(): Promise<void>;
+}
+
+async function startSilentDaemon(socketPath: string): Promise<SilentDaemon> {
+	const sockets = new Set<net.Socket>();
+	const server = net.createServer((socket) => {
+		sockets.add(socket);
+		socket.on("close", () => sockets.delete(socket));
+		// 读但**不回**：握手永远等不到 ack。（必须真的把字节读掉，否则内核缓冲里积着
+		// 未读数据时 FIN 排在后面，'close' 永远不触发，夹具会误报"socket 还活着"。）
+		socket.resume();
+	});
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.once("listening", () => resolve());
+		server.listen(socketPath);
+	});
+	return {
+		sockets,
+		async close() {
+			for (const socket of sockets) socket.destroy();
+			sockets.clear();
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+		},
+	};
+}
 
 describe("close()：建连途中被调用不得复活连接", () => {
 	it("close() 发生在握手途中 ⇒ 该次调用以断开结束，且连接不会在之后被装回 this.conn", async () => {
@@ -75,21 +160,113 @@ describe("close()：建连途中被调用不得复活连接", () => {
 	});
 });
 
-describe("注册表：先摘再关，每条只关一次", () => {
-	/** 替身客户端：记录自己被打了几次 close()。 */
-	function stub(): { close(): void; calls: number } {
-		const s = {
-			calls: 0,
-			close() {
-				s.calls += 1;
+describe("close()：真的拆掉 socket（判据在服务端，不在客户端字段）", () => {
+	it("在途请求 + close() ⇒ pending 以 DAEMON_DISCONNECTED 结束，且服务端观测到连接归零", async () => {
+		// r1 P1-1：旧断言只看 `observation().connected`，而它与 `this.conn` **同源**
+		// （client.ts 的 observation 直接读 this.conn）—— 把字段置 null 就能满足，是机制的影子。
+		// 这里换成两条不受客户端字段影响的事实：
+		//  ① 在途 promise 的结局（conn.close() ⇒ failAll ⇒ 拒绝）；
+		//  ② 真实 server 的连接数（socket 真被 destroy 才会归零）。
+		const tmp = tempSocketPath("pi-onedev-w7-close-live-");
+		cleanups.push(() => tmp.cleanup());
+		const server = await createProtocolServer({
+			socketPath: tmp.socketPath,
+			instanceId: "close-live-instance",
+			serverVersion: "0.1.0-test",
+			handlers: {
+				me: async () => ({ id: 1, name: "close-user" }),
+				// 永不结算：请求确定停在服务端，断开只能由客户端侧的 close() 发起。
+				request: () => new Promise<never>(() => undefined),
+				invalidate: async () => ({ invalidated: true }),
+				status: async (facts) => facts,
 			},
-		};
-		return s;
-	}
+		});
+		cleanups.push(() => server.close());
 
+		const cli = new UdsOneDevClient({ socketPath: tmp.socketPath, account: ACCOUNT });
+		cleanups.push(() => cli.close());
+		const pending = cli.get("/slow");
+		await waitFor(() => server.activeRequestCount() === 1);
+		expect(server.connectionCount(), "夹具前提：客户端连接已建立").toBe(1);
+
+		cli.close();
+
+		const settled = await settleWithin(pending, SETTLE_BUDGET_MS);
+		expect(
+			settled.kind,
+			"close() 之后在途请求迟迟不结算：close() 只把字段置 null，socket 仍活着（fd/连接静默泄漏）"
+		).toBe("rejected");
+		expect(settled.kind === "rejected" ? causeOf(settled.error)?.code : null).toBe(
+			"DAEMON_DISCONNECTED"
+		);
+		await expect(
+			waitFor(() => server.connectionCount() === 0),
+			"close() 之后服务端仍看到这条连接：socket 没有被真正 destroy"
+		).resolves.toBeUndefined();
+	});
+});
+
+describe("建连/握手：close() 与预算都必须能收手（r1 P1-2）", () => {
+	it("握手途中 close() ⇒ 立刻以 DAEMON_DISCONNECTED 结束，并拆掉这条建了一半的连接", async () => {
+		const tmp = tempSocketPath("pi-onedev-w7-silent-close-");
+		cleanups.push(() => tmp.cleanup());
+		const silent = await startSilentDaemon(tmp.socketPath);
+		cleanups.push(() => silent.close());
+
+		const cli = new UdsOneDevClient({ socketPath: tmp.socketPath, account: ACCOUNT });
+		cleanups.push(() => cli.close());
+		const pending = cli.runtimeStatus();
+		// 等对面真的 accept 了这条连接：此刻 hello 已发出、ack 永不到 ⇒ 客户端停在"建连中"。
+		await waitFor(() => silent.sockets.size === 1);
+
+		cli.close();
+
+		const settled = await settleWithin(pending, SETTLE_BUDGET_MS);
+		expect(
+			settled.kind,
+			"close() 没能终止在握手中的建连：promise 永久 pending（#180 的同型挂死仍可达）"
+		).toBe("rejected");
+		expect(settled.kind === "rejected" ? causeOf(settled.error)?.code : null).toBe(
+			"DAEMON_DISCONNECTED"
+		);
+		await expect(
+			waitFor(() => silent.sockets.size === 0),
+			"close() 之后对端仍看到连接：建连中的 socket 没有被 destroy（fd 泄漏）"
+		).resolves.toBeUndefined();
+	});
+
+	it("静默 daemon ⇒ 建链预算到点即以 CONNECT_TIMEOUT 结束（不无限挂）", async () => {
+		const tmp = tempSocketPath("pi-onedev-w7-silent-timeout-");
+		cleanups.push(() => tmp.cleanup());
+		const silent = await startSilentDaemon(tmp.socketPath);
+		cleanups.push(() => silent.close());
+
+		const cli = new UdsOneDevClient({
+			socketPath: tmp.socketPath,
+			account: ACCOUNT,
+			openTimeoutMs: 250,
+		});
+		cleanups.push(() => cli.close());
+
+		const settled = await settleWithin(cli.runtimeStatus(), 5000);
+		expect(
+			settled.kind,
+			"静默 daemon 让握手无限挂住：建链没有时间预算（doctor 的 withTimeout 之后客户端仍挂）"
+		).toBe("rejected");
+		expect(settled.kind === "rejected" ? causeOf(settled.error)?.code : null).toBe(
+			"CONNECT_TIMEOUT"
+		);
+		await expect(
+			waitFor(() => silent.sockets.size === 0),
+			"预算到点后 socket 仍连着：超时只拒绝了调用，没有销毁连接"
+		).resolves.toBeUndefined();
+	});
+});
+
+describe("注册表：先摘再关，每条只关一次", () => {
 	it("closeAllLiveClients 关掉全部在册客户端，重复调用是真实的零（幂等）", () => {
-		const a = stub();
-		const b = stub();
+		const a = stubClient();
+		const b = stubClient();
 		registerLiveClient(a);
 		registerLiveClient(b);
 		expect(liveClientCount()).toBe(2);
@@ -103,7 +280,7 @@ describe("注册表：先摘再关，每条只关一次", () => {
 	});
 
 	it("重复登记同一条是幂等的；close() 自己摘除后收尾不会再关它", () => {
-		const s = stub();
+		const s = stubClient();
 		registerLiveClient(s);
 		registerLiveClient(s);
 		expect(liveClientCount()).toBe(1);
@@ -134,7 +311,7 @@ describe("注册表：先摘再关，每条只关一次", () => {
 				throw new Error("boom");
 			},
 		};
-		const good = stub();
+		const good = stubClient();
 		registerLiveClient(bad);
 		registerLiveClient(good);
 		expect(closeAllLiveClients()).toEqual({ closed: 1, failed: 1 });
@@ -146,7 +323,27 @@ describe("注册表：先摘再关，每条只关一次", () => {
 describe("宿主钩子：agent_settled / session_shutdown 必须真的关掉本轮客户端", () => {
 	let sandbox: Sandbox;
 	let fake: Awaited<ReturnType<typeof startFakeOneDev>>;
-	const handlers = new Map<string, (event?: unknown) => unknown>();
+	const handlers = new Map<string, (event?: unknown, ctx?: unknown) => unknown>();
+
+	/**
+	 * 🔴 env 的 stub/unstub **成对收在本 describe 内**（r1 P1-3）。
+	 *
+	 * 病史：五个 stub 写在 `beforeAll` 里、由顶层 `afterEach` 的 `unstubAllEnvs()` 清掉 ——
+	 * 于是本 describe 的第二个用例读到**真实** `~/.config/pi-onedev/config.json` 与真实
+	 * `XDG_RUNTIME_DIR`（复现：`PI_ONEDEV_CONFIG_FILE=<不存在>` ⇒ 1 failed，净环境/CI 必红）。
+	 * 现在每个用例开始前重新 stub，结束后只清本 describe 的 stub。
+	 */
+	beforeEach(() => {
+		vi.stubEnv("PI_ONEDEV_CONFIG_FILE", sandbox.configPath);
+		vi.stubEnv("PI_ONEDEV_SOCKET_PATH", sandbox.socketPath);
+		vi.stubEnv("PI_ONEDEV_DAEMON_LOG", sandbox.logPath);
+		vi.stubEnv("PI_ONEDEV_TOKEN", "");
+		vi.stubEnv("PI_ONEDEV_SERVER", "");
+	});
+
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
 
 	beforeAll(async () => {
 		sandbox = makeSandbox("w7-client-lifetime-");
@@ -156,14 +353,9 @@ describe("宿主钩子：agent_settled / session_shutdown 必须真的关掉本�
 			{ work: { server: fake.base, token: "tok-w7-lifetime-000000" } },
 			"work"
 		);
-		vi.stubEnv("PI_ONEDEV_CONFIG_FILE", sandbox.configPath);
-		vi.stubEnv("PI_ONEDEV_SOCKET_PATH", sandbox.socketPath);
-		vi.stubEnv("PI_ONEDEV_DAEMON_LOG", sandbox.logPath);
-		vi.stubEnv("PI_ONEDEV_TOKEN", "");
-		vi.stubEnv("PI_ONEDEV_SERVER", "");
 		// 真 import 扩展入口、真调默认导出：钩子接线只有这一条路。
 		register({
-			on: (event: string, handler: (e?: unknown) => unknown) => {
+			on: (event: string, handler: (e?: unknown, ctx?: unknown) => unknown) => {
 				handlers.set(event, handler);
 			},
 			registerTool: () => undefined,
@@ -212,5 +404,54 @@ describe("宿主钩子：agent_settled / session_shutdown 必须真的关掉本�
 		} finally {
 			cli.close();
 		}
+	});
+
+	it("真实 createClient → close() ⇒ 从在册集合摘除（liveClientCount 归零，不留着被二次关闭）", async () => {
+		// r1 P1-4：旧用例只用替身 + 手工 `releaseLiveClient(s)` 模拟，从没走真实的 close()，
+		// 于是 `close()` 里那行 `releaseLiveClient(this)` 删掉也全绿。判据钉在真实注册表计数上。
+		const before = liveClientCount();
+		const cli = (await createClient(undefined)) as unknown as UdsOneDevClient;
+		expect(
+			liveClientCount(),
+			"工厂没有登记客户端：收尾钩子永远扫不到它（close() 因此不可达）"
+		).toBe(before + 1);
+		cli.close();
+		expect(
+			liveClientCount(),
+			"close() 没有从在册集合摘除：已关闭对象滞留到下次 drain（计数失真 + 对死对象重复 close）"
+		).toBe(before);
+	});
+
+	it("收尾失败不许静默：failed>0 必须经宿主通知面上报（且不阻断其余关闭）", async () => {
+		// r1 P2-1：`closeAllLiveClients()` 返回 {closed, failed}，而唯一生产调用方不看返回值 ⇒
+		// 生产上仍然静默。判据：一个 close() 抛错的客户端，必须在宿主 ui 上被点名。
+		const notified: string[] = [];
+		const ctx = { ui: { notify: (message: string) => notified.push(message) } };
+		const bad = {
+			close() {
+				throw new Error("boom");
+			},
+		};
+		const good = stubClient();
+		registerLiveClient(bad);
+		registerLiveClient(good);
+		await handlers.get("agent_settled")?.({ type: "agent_settled" }, ctx);
+		expect(good.calls, "一个客户端失败拖累了其余关闭").toBe(1);
+		expect(
+			notified.length,
+			"failed>0 被静默吞掉：生产收尾看不到失败计数（live-clients 声称'不静默吞掉'但调用方丢弃了它）"
+		).toBe(1);
+		expect(notified[0]).toContain("1");
+		expect(liveClientCount()).toBe(0);
+	});
+
+	it("收尾全部成功 ⇒ 不 notify（不制造噪声）", async () => {
+		const notified: string[] = [];
+		const ctx = { ui: { notify: (message: string) => notified.push(message) } };
+		const good = stubClient();
+		registerLiveClient(good);
+		await handlers.get("agent_settled")?.({ type: "agent_settled" }, ctx);
+		expect(good.calls).toBe(1);
+		expect(notified).toEqual([]);
 	});
 });
