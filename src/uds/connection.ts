@@ -29,6 +29,7 @@ import type {
 } from "../protocol/messages.js";
 import { validateResponseFrame } from "../protocol/validate.js";
 import { OneDevError } from "../runtime/error.js";
+import { armOpenBudget } from "./open-budget.js";
 
 export type ConnectFn = (socketPath: string) => net.Socket;
 
@@ -57,7 +58,7 @@ export interface ConnectionOptions {
 	/** 客户端侧协议违规计数回调（未知 id 响应 / 畸形帧 / 超限帧）。 */
 	onViolation: (reason: string) => void;
 	/**
-	 * 建链 + 握手的**总预算**（默认 {@link DEFAULT_OPEN_TIMEOUT_MS}）。
+	 * 建链 + 握手的**总预算**（默认 `open-budget.ts` 的 `DEFAULT_OPEN_TIMEOUT_MS` = 10s）。
 	 *
 	 * 🔴 没有预算时，"对端 accept 了却不回 hello"会让握手 promise 永久 pending，而 hello
 	 * 这次调用又把 socket ref 住 ⇒ 宿主事件循环再也退不出去（pi-onedev#180 的同型缺陷换
@@ -72,15 +73,6 @@ export interface ConnectionOptions {
 	 */
 	signal?: AbortSignal;
 }
-
-/**
- * 建链 + 握手的默认预算。
- *
- * 量级依据：ensureDaemon 已在**建连之前**等到 socket 就绪（冷启动的存在时间由它负责），
- * 所以这条预算只需要覆盖"一行 UDS 连接 + 一次 hello 往返"，10s 是宽松上界而不是期望值；
- * 它存在的意义是**有界**（防永久挂），不是掐紧慢机器。
- */
-const DEFAULT_OPEN_TIMEOUT_MS = 10_000;
 
 /**
  * 「已作废 id」保留窗口的上限（pi-onedev#172 轮 2 / P2-3）。两个窗口（`voided` / `evicted`）
@@ -185,29 +177,36 @@ export class ProtocolConnection {
 		socket.on("data", (chunk: Buffer) => connection.consume(chunk));
 		socket.on("close", () => connection.failAll(disconnectedError()));
 		socket.on("error", () => connection.failAll(disconnectedError()));
-		// 🔴 建链途中的两种"收手"入口，都必须真的销毁这条半成品连接（r1 P1-2）：
+		// 🔴 建链途中的两种"收手"入口，都必须真的销毁这条半成品连接（r1 P1-2），并且必须
+		// **成对**解除（r2 P1-1）。装置本体在 `uds/open-budget.ts`：预算是纯对象，于是"默认
+		// 10s 到点""解除之后永不开火""解除之后不再响应 abort"都能用假时钟逐毫秒判，而不是靠
+		// 整条子进程的耗时去间接观测。
 		//  ① 调用方 close() ⇒ abort（pending 以 DAEMON_DISCONNECTED 结束）；
 		//  ② 预算到点 ⇒ CONNECT_TIMEOUT（对端 accept 却不回帧时的唯一出路）。
-		const onAbort = (): void => {
-			connection.failAll(disconnectedError("client closed while connecting"));
-		};
-		signal?.addEventListener("abort", onAbort, { once: true });
-		const timeoutMs = options.openTimeoutMs ?? DEFAULT_OPEN_TIMEOUT_MS;
-		const timer = setTimeout(() => {
-			connection.failAll(
-				protocolError(
-					"CONNECT_TIMEOUT",
-					`daemon did not complete the protocol handshake within ${String(timeoutMs)}ms`,
-					{ hint: "daemon 可能已卡死或 socket 上不是本协议的进程；下次调用会重新建连" }
-				)
-			);
-		}, timeoutMs);
+		const releaseBudget = armOpenBudget({
+			...(options.openTimeoutMs === undefined ? {} : { timeoutMs: options.openTimeoutMs }),
+			...(signal === undefined ? {} : { signal }),
+			onTimeout: (timeoutMs) => {
+				connection.failAll(
+					protocolError(
+						"CONNECT_TIMEOUT",
+						`daemon did not complete the protocol handshake within ${String(timeoutMs)}ms`,
+						{ hint: "daemon 可能已卡死或 socket 上不是本协议的进程；下次调用会重新建连" }
+					)
+				);
+			},
+			onAbort: () => {
+				connection.failAll(disconnectedError("client closed while connecting"));
+			},
+		});
 		try {
 			await connection.handshake(options.clientVersion);
 			return connection;
 		} finally {
-			clearTimeout(timer);
-			signal?.removeEventListener("abort", onAbort);
+			// 🔴 握手成功/失败都必须解除（唯一调用点）。漏掉这一行 ⇒ 计时器钉在**已握手**的
+			// 连接上：10s 后按 CONNECT_TIMEOUT 打死一条健康连接（跨预算的在途请求被误判建链
+			// 超时），并且把宿主事件循环多吊 10s —— #180 的同型缺陷，只是有界。
+			releaseBudget();
 		}
 	}
 

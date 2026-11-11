@@ -92,8 +92,16 @@ async function startSilentDaemon(): Promise<SilentDaemon> {
 
 /** 慢路径的上游延迟：负控要一个**确定**的在途窗口，不用 sleep 猜时序。 */
 const SLOW_MS = 1200;
-/** 子进程自行退出的预算（node 启动 + 一次真实 RPC 的量级是百毫秒）。 */
-const EXIT_BUDGET_MS = 15_000;
+/**
+ * 子进程自行退出的预算。
+ *
+ * 🔴 r2 P1-1：旧值 15_000 **大于** `DEFAULT_OPEN_TIMEOUT_MS`(10_000)，于是"建链预算的定时器
+ * 没被解除"这件事在退出耗时上完全不可见（reviewer 的 M-2：删掉 `clearTimeout` 后 4 个退出
+ * 机制用例仍在 10081–10085ms **通过**，唯一红点靠 silent-close 夹具的 30s 覆盖偶然兜住）。
+ * 实测正常退出耗时 77–1301ms ⇒ 3_000 有 ~2.3x 余量，同时严格小于 10s 的预算：订在任何一条
+ * 会吊住事件循环的定时器上，都必然红在**点名该机制的断言行**上。
+ */
+const EXIT_BUDGET_MS = 3_000;
 
 let sandbox: Sandbox;
 let fake: Awaited<ReturnType<typeof startFakeOneDev>>;
@@ -170,13 +178,16 @@ function spawnClientChild(apiPath: string, mode: ChildMode, socketOverride?: str
 		"    }",
 		"  } else if (mode === 'silent-close') {",
 		"    // 握手途中 close()：close() 必须终止这次建连（否则 pending 永久挂着、socket 还 ref 着事件循环）。",
+		"    // 预算刻意放大到 30s：close() 必须远早于预算收手，否则「是 close() 终止了建连」不可判别",
+		"    // （那只是等到预算到点顺带把连接打死）。",
+		"    const startedAt = Date.now();",
 		"    const cli = new UdsOneDevClient({ socketPath, account, openTimeoutMs: 30000 });",
 		"    const timer = setTimeout(() => cli.close(), 200);",
 		"    try {",
 		"      await cli.get(apiPath);",
 		"      emit({ ok: false, unexpectedlyResolved: true });",
 		"    } catch (err) {",
-		"      emit({ ok: true, closed: true, code: codeOf(err) });",
+		"      emit({ ok: true, closed: true, code: codeOf(err), elapsedMs: Date.now() - startedAt });",
 		"    } finally {",
 		"      clearTimeout(timer);",
 		"    }",
@@ -199,7 +210,9 @@ function spawnClientChild(apiPath: string, mode: ChildMode, socketOverride?: str
 		"    } else {",
 		"      const body = await cli.get(apiPath);",
 		"      if (mode === 'close') cli.close();",
-		"      emit({ ok: true, body });",
+		"      // 收手之后还剩哪些活动资源：Timeout 在场 ⇒ 建链预算的定时器还钉在已握手的连接上",
+		"      // （r2 P1-1 的直判据；socket 即使 unref 过也仍会在列，所以只判 Timeout，不判 socket）。",
+		"      emit({ ok: true, body, resources: process.getActiveResourcesInfo() });",
 		"    }",
 		"  }",
 		"} catch (err) {",
@@ -288,13 +301,22 @@ describe("guard: 用完 UDS 客户端之后进程必须能自己退出（pi-oned
 	it("🔴 墓碑：生产形态（不调用 close()）⇒ 子进程必须自行退出", { timeout: 60_000 }, async () => {
 		const run = spawnClientChild("/users/me", "hold");
 		const code = await waitExit(run, EXIT_BUDGET_MS);
-		// 失败信息点名机制：客户端 UDS socket 是活动 handle，吊住了宿主事件循环。
+		// 子进程在 RPC 落地时就把活动资源写了出来（与"能不能退出"无关）⇒ 先判它，归因才不会错位。
+		const payload = lastJson(run);
+		expect(payload).toMatchObject({ ok: true, body: { name: "alice" } });
+		// 🔴 r2 P1-1 的直判据：握手早已完成，预算必须已经解除。剩下的 Timeout 只可能来自
+		// `open()` 没释放的那只定时器 —— 它会在 10s 后按 CONNECT_TIMEOUT 打死健康连接。
+		// （socket 即使 unref 过也仍在 getActiveResourcesInfo 里，所以只判 Timeout。）
+		expect(
+			payload.resources as string[],
+			"子进程收手之后仍有活动资源 Timeout：建链预算的定时器钉在已握手的连接上（10s 后会把健康连接按 CONNECT_TIMEOUT 打死，并吊住宿主事件循环）"
+		).not.toContain("Timeout");
+		// 失败信息点名机制：客户端 UDS socket 是活动 handle，或预算定时器仍在，吊住了宿主事件循环。
 		expect(
 			code,
-			`子进程用完客户端后 ${String(EXIT_BUDGET_MS)}ms 仍未退出：UDS socket 没有 unref，宿主事件循环被吊住（pi-onedev#180）`
+			`子进程用完客户端后 ${String(EXIT_BUDGET_MS)}ms 仍未退出：UDS socket 没有 unref，或建链预算的定时器没解除（宿主事件循环被吊住，pi-onedev#180）`
 		).not.toBeNull();
 		expect(code).toBe(0);
-		expect(lastJson(run)).toMatchObject({ ok: true, body: { name: "alice" } });
 	});
 
 	it(
@@ -340,7 +362,16 @@ describe("guard: 用完 UDS 客户端之后进程必须能自己退出（pi-oned
 				`握手途中 close() 之后子进程 ${String(EXIT_BUDGET_MS)}ms 仍未退出：close() 只清字段，没终止在握手中的 socket（r1 P1-2）`
 			).not.toBeNull();
 			expect(code).toBe(0);
-			expect(lastJson(run)).toMatchObject({ ok: true, closed: true, code: "DAEMON_DISCONNECTED" });
+			const payload = lastJson(run);
+			expect(payload).toMatchObject({ ok: true, closed: true, code: "DAEMON_DISCONNECTED" });
+			// 🔴 r2 P1-1 ①：收手必须**远早于** openTimeoutMs(30_000) 发生。旧用例只判"最终退出了"，
+			// 于是"等到 30s 预算到点才收手"也能过 —— 那是预算在收手，不是 close()。
+			const elapsedMs = Number(payload.elapsedMs);
+			expect(Number.isFinite(elapsedMs), "子进程没有回报收手耗时（判据缺失）").toBe(true);
+			expect(
+				elapsedMs,
+				`close() 收手耗时 ${String(elapsedMs)}ms 不比 openTimeoutMs(30000ms) 低一个量级：create 阶段的 close() 没终止在建连接（只是等预算到点）`
+			).toBeLessThan(EXIT_BUDGET_MS);
 		}
 	);
 

@@ -21,6 +21,7 @@ import { createClient } from "../src/client-factory.js";
 import register from "../src/index.js";
 import { OneDevError } from "../src/runtime/error.js";
 import { UdsOneDevClient } from "../src/uds/client.js";
+import { ProtocolConnection } from "../src/uds/connection.js";
 import {
 	closeAllLiveClients,
 	liveClientCount,
@@ -248,6 +249,8 @@ describe("建连/握手：close() 与预算都必须能收手（r1 P1-2）", () 
 		});
 		cleanups.push(() => cli.close());
 
+		// r2 W-1：settleWithin 的 5000ms 预算**等于** vitest 默认 per-test 超时 ⇒ 挂住时红点
+		// 读作 `Test timed out in 5000ms`（归因成"用例超时"），而不是下面那句点名机制的断言。
 		const settled = await settleWithin(cli.runtimeStatus(), 5000);
 		expect(
 			settled.kind,
@@ -260,6 +263,83 @@ describe("建连/握手：close() 与预算都必须能收手（r1 P1-2）", () 
 			waitFor(() => silent.sockets.size === 0),
 			"预算到点后 socket 仍连着：超时只拒绝了调用，没有销毁连接"
 		).resolves.toBeUndefined();
+	}, 15_000);
+});
+
+/**
+ * 建链预算的**解除**（r2 P1-1）与建链入口的**早退**（r2 W-3）。
+ *
+ * 病史：`open()` 在 `finally` 里解除预算，但删掉那一行之后 20 条用例里 19 条仍然绿 ——
+ * 退出耗时从 77–1301ms 变成 10081–10085ms，全部"通过"，唯一红点还是夹具的 30s 恰好超过守卫
+ * 的 15s 预算。于是这条接线（本票新增机制）当时没有任何判别性守卫。
+ *
+ * 两个直判据：
+ *  1. **行为面**：预算 250ms、上游 900ms ⇒ 跨过预算的在途请求必须**成功**。定时器没解除时，
+ *     10s/250ms 到点的回调会以 CONNECT_TIMEOUT 打死这条**健康**连接（跨预算的请求被误判建链
+ *     超时）—— 这是 #180 的同型缺陷，只是有界。
+ *  2. **入口面**：已经作废的 signal ⇒ 一个字节都不发、也不建 socket（不留下半成品 fd）。
+ */
+describe("建链预算：握手完成后必须解除（r2 P1-1 / W-3）", () => {
+	it("跨过 openTimeoutMs 的在途请求仍然成功：预算不许打死已握手的连接", async () => {
+		const tmp = tempSocketPath("pi-onedev-w7-budget-disarm-");
+		cleanups.push(() => tmp.cleanup());
+		const SLOW_UPSTREAM_MS = 900;
+		const server = await createProtocolServer({
+			socketPath: tmp.socketPath,
+			instanceId: "budget-disarm-instance",
+			serverVersion: "0.1.0-test",
+			handlers: {
+				me: async () => ({ id: 1, name: "budget-user" }),
+				// 慢上游：响应**必然**落在建链预算（250ms）之后 ⇒ 预算若还钉在连接上，就会先开火。
+				request: async () => {
+					await new Promise((resolve) => setTimeout(resolve, SLOW_UPSTREAM_MS));
+					return { body: { ok: true } };
+				},
+				invalidate: async () => ({ invalidated: true }),
+				status: async (facts) => facts,
+			},
+		});
+		cleanups.push(() => server.close());
+
+		const cli = new UdsOneDevClient({
+			socketPath: tmp.socketPath,
+			account: ACCOUNT,
+			openTimeoutMs: 250,
+		});
+		cleanups.push(() => cli.close());
+
+		const settled = await settleWithin(cli.get("/slow"), SLOW_UPSTREAM_MS * 4);
+		// 判据：结局是"成功"（而不是"被 CONNECT_TIMEOUT 打死"）。拒绝时把 code 打进失败文案，
+		// 这样红点直接点名"预算开火了"，而不是读作一条泛泛的失败。
+		expect(
+			settled.kind === "rejected" ? causeOf(settled.error)?.code : "resolved",
+			"握手早已完成，建链预算却仍开火：定时器钉在健康连接上，跨过预算的在途请求被 CONNECT_TIMEOUT 打死（r2 P1-1）"
+		).toBe("resolved");
+		expect(settled.kind === "resolved" ? settled.value : null).toEqual({ ok: true });
+	});
+
+	it("已经作废的 signal ⇒ 一个字节都不发、也不建 socket（W-3：入口早退的直判据）", async () => {
+		const controller = new AbortController();
+		controller.abort();
+		let connects = 0;
+		const err = await ProtocolConnection.open({
+			socketPath: "/nonexistent/pi-onedev-w7-never.sock",
+			connect: () => {
+				connects += 1;
+				throw new Error("已作废的建链不该调用 connect");
+			},
+			signal: controller.signal,
+			onViolation: () => undefined,
+		}).then(
+			() => null,
+			(error: unknown) => error
+		);
+		expect(
+			err,
+			"已作废的 signal 没有在建链入口就收手（建连被调用了 / 抛的不是 DAEMON_DISCONNECTED）：close() 之后还会留下半成品 socket（fd 泄漏）"
+		).toBeInstanceOf(OneDevError);
+		expect(causeOf(err)?.code).toBe("DAEMON_DISCONNECTED");
+		expect(connects, "已作废的建链仍然调用了 connect：一个字节都不该发").toBe(0);
 	});
 });
 
