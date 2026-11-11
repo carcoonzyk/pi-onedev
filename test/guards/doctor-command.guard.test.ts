@@ -12,6 +12,8 @@
  * 本文件通过 `dist/index.js` 触达真实注册面（与 Pi 加载的是同一份产物），故在
  * `DIST_ENTRY_WHITELIST` 里登记：它不执行任何业务工具，也不装业务环境。
  */
+import { readFileSync, readdirSync } from "node:fs";
+import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 
 const mod = (await import("../../dist/index.js")) as { default: (api: unknown) => void };
@@ -26,7 +28,11 @@ const { DOCTOR_COMMAND_NAME, registerDoctorCommand } = (await import(
 		api: unknown,
 		deps?: {
 			run?: (invocation: { mode: string; account?: string; json: boolean }) => Promise<Report>;
-			jsonExit?: { stdoutIsTTY?: boolean; writeStdout?: (text: string) => void };
+			jsonExit?: {
+				stdoutIsTTY?: boolean;
+				writeStdout?: (text: string) => void;
+				writeStderr?: (text: string) => void;
+			};
 		}
 	) => void;
 };
@@ -105,17 +111,30 @@ interface Notify {
 	type: string | undefined;
 }
 
-function ctxOf(): {
-	ctx: { ui: { notify(message: string, type?: string): void } };
+/**
+ * 注入一个宿主 ctx。
+ *
+ * `hasUI: false` = print/json 模式的真实形态（宿主注入 `noOpUIContext`，`notify` 是空操作，
+ * docs/extensions.md「JSON and print modes have no UI」）。本文件用它断言"无 UI 时的通告
+ * 必须落到 stderr"——否则 `--help` / 未知参数在 `pi -p` 下 stdout/stderr 双空。
+ */
+interface HostCtx {
+	ui: { notify(message: string, type?: string): void };
+	hasUI?: boolean;
+	mode?: string;
+}
+
+function ctxOf(overrides: { hasUI?: boolean; mode?: string } = {}): {
+	ctx: HostCtx;
 	notices: Notify[];
 } {
 	const notices: Notify[] = [];
-	return {
-		ctx: {
-			ui: { notify: (message: string, type?: string) => void notices.push({ message, type }) },
-		},
-		notices,
+	const ctx: HostCtx = {
+		ui: { notify: (message: string, type?: string) => void notices.push({ message, type }) },
 	};
+	if (overrides.hasUI !== undefined) ctx.hasUI = overrides.hasUI;
+	if (overrides.mode !== undefined) ctx.mode = overrides.mode;
+	return { ctx, notices };
 }
 
 describe("guard: /onedev-doctor 的注册面与命令行为（pi-onedev#176）", () => {
@@ -202,6 +221,61 @@ describe("guard: /onedev-doctor 的注册面与命令行为（pi-onedev#176）",
 		expect(notices[0]?.message).toContain("DEGRADED");
 		expect(notices[0]?.message).toContain("upstream.me");
 		expect(notices[0]?.type).toBe("warning");
+	});
+
+	it("🔴 无 UI（print/json）时 --help / 未知参数也留下字节流（review r2 / P2-1）", async () => {
+		// 病史：这两个分支曾经直调 `ctx.ui.notify`，绕过 `announce` —— print/json 模式下
+		// notify 是空操作，于是 `pi -p "/onedev-doctor --help"` 实测 stdout 0B / stderr 0B /
+		// exit 0：命令"执行了"，但用户与机器都拿不到任何字节。参数语义不变，只是通告面
+		// 与报告出口用同一条判据（有 UI ⇒ notify，无 UI ⇒ stderr）。
+		const { api, captured } = collect();
+		const err: string[] = [];
+		registerDoctorCommand(api, {
+			run: async () => sampleReport(),
+			jsonExit: { writeStderr: (text) => void err.push(text) },
+		});
+		const handler = captured.commands[0]?.options.handler as unknown as (
+			args: string,
+			ctx: unknown
+		) => Promise<void>;
+
+		const help = ctxOf({ hasUI: false, mode: "print" });
+		await handler("--help", help.ctx);
+		expect(help.notices, "无 UI 时 notify 是空操作，不应依赖它").toHaveLength(0);
+		expect(err.join("")).toContain("/onedev-doctor [account]");
+
+		err.length = 0;
+		const bad = ctxOf({ hasUI: false, mode: "print" });
+		await handler("--jsno", bad.ctx);
+		expect(bad.notices).toHaveLength(0);
+		expect(err.join("")).toContain("--jsno");
+		expect(err.join("")).toContain("--json");
+	});
+
+	it("🔴 census：src/doctor/ 的通告只有一个出口（announce 体内的 ctx.ui.notify）", () => {
+		// 按**目录**枚举而不是"我记得有 2 处"：doctor 的命令面是 `src/doctor/**`，任何模块
+		// 直调 notify 都会在无 UI（print/json）下变成静默旁路（上一轮残留的两处正是如此）。
+		// `announce` 是唯一允许触碰 notify 的地方 ⇒ 全目录恰好 1 处，且就在 command.ts 里。
+		const dir = path.resolve(import.meta.dirname, "../../src/doctor");
+		const hits: string[] = [];
+		const walk = (d: string): void => {
+			for (const entry of readdirSync(d, { withFileTypes: true })) {
+				const full = path.join(d, entry.name);
+				if (entry.isDirectory()) walk(full);
+				else if (entry.isFile() && entry.name.endsWith(".ts")) {
+					const src = readFileSync(full, "utf8");
+					const n = src.match(/ctx\.ui\.notify\(/g)?.length ?? 0;
+					for (let i = 0; i < n; i += 1) hits.push(path.relative(dir, full));
+				}
+			}
+		};
+		walk(dir);
+		expect(hits, "src/doctor/ 里出现了 announce 之外的 ctx.ui.notify 调用点").toEqual([
+			"command.ts",
+		]);
+		const source = readFileSync(path.join(dir, "command.ts"), "utf8");
+		const idx = source.indexOf("ctx.ui.notify(");
+		expect(source.slice(Math.max(0, idx - 200), idx)).toContain("if (canNotify)");
 	});
 
 	it("🔴 --help 只打用法；未知参数响亮报错且都不触发体检", async () => {

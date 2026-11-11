@@ -83,30 +83,32 @@ export function registerDoctorCommand(api: DoctorCommandApi, deps: DoctorCommand
 	api.registerCommand(DOCTOR_COMMAND_NAME, {
 		description: "只读全链体检（扩展/配置/UDS/daemon/账号/池队列/me/上游）；--json 同源",
 		handler: async (args, ctx) => {
-			let invocation: DoctorInvocation;
-			try {
-				invocation = parseDoctorArgs(args);
-			} catch (err) {
-				if (err instanceof DoctorUsageError) {
-					ctx.ui.notify(err.message, "error");
-					return;
-				}
-				throw err;
-			}
-			if (invocation.mode === "help") {
-				ctx.ui.notify(DOCTOR_USAGE, "info");
-				return;
-			}
-			const report = await run(invocation);
-			const type = report.summary.verdict === "HEALTHY" ? "info" : "warning";
-			// 无 UI（print/json）时 notify 是空操作：所有"给人看"的通告必须落到 stderr，
-			// 否则 #182 的"命令执行了但零可观测产物"会以另一种形式复活。
+			// 🔴 无 UI（print/json）时 notify 是空操作：所有"给人看"的通告必须落到 stderr，
+			// 否则 #182 的"命令执行了但零可观测产物"会以另一种形式复活。**唯一出口就是
+			// `announce`**（review r2 / P2-1：usage 与 --help 曾绕过它，在 `pi -p` 下双空）。
+			// 因此它在任何分支之前定义 —— 参数错误与用法也不能走 notify 旁路。
 			const canNotify = ctx.hasUI !== false;
 			const toStderr = deps.jsonExit?.writeStderr ?? writeFd2;
 			const announce = (text: string, level: "info" | "warning" | "error"): void => {
 				if (canNotify) ctx.ui.notify(text, level);
 				else toStderr(`${text}\n`);
 			};
+			let invocation: DoctorInvocation;
+			try {
+				invocation = parseDoctorArgs(args);
+			} catch (err) {
+				if (err instanceof DoctorUsageError) {
+					announce(err.message, "error");
+					return;
+				}
+				throw err;
+			}
+			if (invocation.mode === "help") {
+				announce(DOCTOR_USAGE, "info");
+				return;
+			}
+			const report = await run(invocation);
+			const type = report.summary.verdict === "HEALTHY" ? "info" : "warning";
 			if (!invocation.json) {
 				announce(renderText(report), type);
 				return;
