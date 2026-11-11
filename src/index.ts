@@ -74,6 +74,7 @@ export default function register(api: ExtensionAPI): void {
 	registerReadyTool(api);
 	registerActTool(api);
 
-	// 用户命令（**不是**第五个 Agent 工具）：只读全链体检，报告只进 ui.notify（pi-onedev#176）。
+	// 用户命令（**不是**第五个 Agent 工具）：只读全链体检；文本进 ui.notify，--json 走
+	// stdout/文件机器出口（pi-onedev#176 / #182）。
 	registerDoctorCommand(api);
 }

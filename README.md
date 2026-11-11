@@ -63,7 +63,8 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 ```sh
 /onedev-doctor              # 检查当前解析账号
 /onedev-doctor work         # 只检查具名账号（不遍历触发其它账号的凭证）
-/onedev-doctor --json       # 与文本同源的结构化报告
+/onedev-doctor --json       # 与文本同源的结构化报告：`pi -p` 打到 stdout；TUI 写入
+                            #   $XDG_STATE_HOME/pi-onedev/doctor-<ts>.json（回退 /mnt/tmp/）并通知路径
 /onedev-doctor --help       # 用法
 ```
 

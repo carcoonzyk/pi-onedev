@@ -26,6 +26,7 @@ const { DOCTOR_COMMAND_NAME, registerDoctorCommand } = (await import(
 		api: unknown,
 		deps?: {
 			run?: (invocation: { mode: string; account?: string; json: boolean }) => Promise<Report>;
+			jsonExit?: { stdoutIsTTY?: boolean; writeStdout?: (text: string) => void };
 		}
 	) => void;
 };
@@ -163,28 +164,30 @@ describe("guard: /onedev-doctor 的注册面与命令行为（pi-onedev#176）",
 		expect(unknownHost[1]?.status).toBe("FAIL");
 	});
 
-	it("🔴 --json：通知内容可 JSON.parse，且 items 与注入的报告对象逐项相等", async () => {
+	it("🔴 --json：机器出口（stdout）可 JSON.parse，且 items 与注入的报告对象逐项相等", async () => {
 		const { api, captured } = collect();
 		const report = sampleReport();
 		const seen: Array<{ account?: string; json: boolean }> = [];
+		const chunks: string[] = [];
 		registerDoctorCommand(api, {
 			run: async (invocation) => {
 				seen.push({ account: invocation.account, json: invocation.json });
 				return report;
 			},
+			jsonExit: { stdoutIsTTY: false, writeStdout: (text) => void chunks.push(text) },
 		});
 		const handler = captured.commands[0]?.options.handler as unknown as (
 			args: string,
 			ctx: unknown
 		) => Promise<void>;
+		// pi-onedev#182：--json 的合同出口是机器字节流（非交互 ⇒ stdout），不再是被截断的 notify。
 		const { ctx, notices } = ctxOf();
-		await handler("--json work", ctx);
+		await handler("--json work", { ...ctx, mode: "print" });
 		expect(seen).toEqual([{ account: "work", json: true }]);
-		expect(notices).toHaveLength(1);
-		const parsed = JSON.parse(notices[0]?.message ?? "") as Report;
+		const parsed = JSON.parse(chunks.join("")) as Report;
 		expect(parsed.items).toEqual(report.items);
 		expect(parsed.summary).toEqual(report.summary);
-		expect(notices[0]?.type).toBe("info");
+		expect(notices).toHaveLength(0);
 	});
 
 	it("文本模式：同一份报告渲染成人读文本（含状态词与总分）", async () => {

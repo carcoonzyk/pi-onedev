@@ -2,7 +2,8 @@
  * /onedev-doctor 的编排（pi-onedev#176）：采集一次 → 纯映射成项 → 成形一份报告。
  *
  * **一份报告对象**是唯一产物：文本与 JSON 都是它的渲染（`render-text.ts` / `render-json.ts`）。
- * 这里不排版、不打印、不发消息给模型——命令层负责把渲染结果交给 `ctx.ui.notify`。
+ * 这里不排版、不打印、不发消息给模型——命令层决定交付：文本进 `ctx.ui.notify`，
+ * `--json` 的完整字节流走 `json-exit.ts`（stdout / 文件，pi-onedev#182）。
  */
 import { type Timeouts, gather } from "./gather.js";
 import { accountItems } from "./layers/account.js";
