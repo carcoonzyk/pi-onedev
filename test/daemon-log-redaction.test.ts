@@ -221,7 +221,22 @@ describe("daemon 日志脱敏（#173 轮 2 / P2-2）", () => {
 		const pid = daemonPid(sb);
 		expect(pid).not.toBeNull();
 		process.kill(pid as number, "SIGTERM");
-		await waitFor(() => !socketExists(sb), 10_000, "daemon exited after SIGTERM");
+		// 🔴 先等**日志**、再等 socket（pi-onedev#181 轮 5 / review r4 的 W-2）：`runtime.ts` 的
+		// shutdown 顺序是「删 socket → `disposeAll()`（异步回收 scoped 池）→ 写 daemon-stopped」，
+		// 只等 socket 消失时日志可能还没落盘 ⇒ 本用例在 gate 上偶发红（r4 gate run2 实测）。
+		// 两个事实**都仍然断言**，只是把等待条件对准真正的完成信号。
+		await waitFor(
+			() => {
+				try {
+					return readFileSync(sb.logPath, "utf8").includes("daemon-stopped");
+				} catch {
+					return false;
+				}
+			},
+			15_000,
+			"daemon logged daemon-stopped after SIGTERM"
+		);
+		await waitFor(() => !socketExists(sb), 10_000, "daemon socket removed after SIGTERM");
 
 		const text = readFileSync(sb.logPath, "utf8");
 		expect(text).toContain("daemon-started");

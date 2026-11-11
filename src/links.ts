@@ -22,7 +22,7 @@
  */
 
 import { type OneDevClient, OneDevError } from "./client.js";
-import { batchItemError, customSpecHintText, translatedError } from "./errors.js";
+import { batchItemError, customSpecHintText, translateInPlace } from "./errors.js";
 import { parseIssueRef } from "./format.js";
 import { type ResolvedIssue, resolveIssue } from "./issues.js";
 import {
@@ -131,9 +131,9 @@ export async function addLink(cli: OneDevClient, params: AddLinkInput): Promise<
 		// 🔴 pi-onedev#181 轮 3（review r2 / P1-1）：这里曾经先 `const msg = translateError(err)`
 		// 再 `new OneDevError(msg…)` —— 文案与状态搬了，`code`/`cause` 一起蒸发，于是这条
 		// **写**路径上按 Esc 与真实未知错误在信封上不可区分（字面量 census 也抓不到中转形态）。
-		// 现在只允许经唯一重建点，specId 提示是**文案装饰**，不参与分类。
+		// 🔴 轮 5：原地翻译（同一引用），specId 提示是**文案装饰**，不参与分类。
 		const specId = params.relation ? SPEC_BLOCKS : (params.specId ?? 1);
-		throw translatedError(
+		throw translateInPlace(
 			err,
 			specId > 2 ? { message: (msg) => `${msg}（${customSpecHintText(specId)}）` } : {}
 		);

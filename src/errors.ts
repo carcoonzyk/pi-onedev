@@ -110,65 +110,67 @@ export function translateError(err: unknown): string {
 }
 
 /**
- * 🔴 翻译层的**唯一**重建点（pi-onedev#181 轮 2 / review P1-1）。
+ * 🔴 翻译层 = **原地翻译**：绝不重建错误对象（pi-onedev#181 轮 5）。
  *
- * 病史：业务层有十几处 `throw new OneDevError(translateError(err), status, true)` ——
- * 只搬文案与状态，`code` 与 `cause` 一起蒸发。取消（`cancelledError`）在这些业务上
- * 于是落回 `errorCodeFromStatus(undefined) = UNKNOWN`：调用方在**信封唯一可分支的字段**
- * 上分不清"我按了 Esc"与"真的未知错误"。第一轮的 `envelopeCode`/cause 分支只补偿了
- * "保留 cause 的重建点"，对丢 cause 的那一族完全无效。
+ * ---------------------------------------------------------------------------
+ * 为什么把"重建"这个机制删掉
+ * ---------------------------------------------------------------------------
+ * 病史：业务层曾有十几处 `throw new OneDevError(translateError(err), status, true)` —— 只搬
+ * 文案与状态，`code` 与 `cause` 一起蒸发（取消于是回落 UNKNOWN）。r2–r4 试图用"唯一重建点"
+ * + census 堵住它，判据从字面量 → 中转变量 → AST 污点 → 包装器/跨模块，reviewer 每轮都能用
+ * **新写法**绕过（r4 用两个新文件：与 `batchItemError` 同形的 wrapper、`import { translateError
+ * as tr }`，census 全绿）。四次同类逃逸的共同前提是「重建」这个机制本身存在 —— 只要还在
+ * `new OneDevError(<已翻译文本>, …)`，病因就可能被下一代人写丢，而任何"按名字识别 wrapper /
+ * 污点传播"的判据都能被别名与新导出绕过。
  *
- * 判据：凡是要"翻译后重新抛出/返回"的地方都必须经过这里 —— 信封（code）与诊断面（cause）
- * 与病因同源。`test/guards/translated-rethrow.guard.test.ts` 逐站点钉住，并有一条**语义**
- * census（AST 污点传播）禁止 `src/` 再出现「translateError 的产物喂给 new OneDevError」
- * ——内联、中转变量、模板插值三种形态都算（review r2 / P1-1：字面量匹配会漏掉中转变量）。
- */
-
-/**
- * 重建时允许的**装饰**：只改文案 / 覆写 hint，绝不能绕过 code+cause 的搬运。
- *
- * 🔴 这里**没有** `code` 这个装饰（pi-onedev#181 轮 4 / review r3 的 P2-1）。曾经有，且只有
- * 一处用户（`comments-lifecycle` 的两条补偿写把"写已落地、随后失败"记成 `UPSTREAM`），
- * 结果是**同一失败两个答案**：进程内信封说 UPSTREAM，wire 只搬 `cause.code`，客户端重建后
- * 说 CANCELLED —— 生产只走 UDS，调用方拿到的永远是后一个。
- *
- * 结论：信封 code 是**病因的函数**（`classifyErrorCode`），重建点无权另立答案。"写已落地"
- * 这件事属于文案事实，由 `message`/`hint` 承担；真要另一个 code，就得在**病因**上说得出口
- * （即另立 FailureCauseCode），而不是在信封上贴标签。删掉这个装饰让该类缺陷在类型层不可表示。
+ * 于是 r5 删机制：`OneDevError` 的 `status`/`code`/`cause` 是 **readonly**（见
+ * `runtime/error.ts`），翻译只改**呈现层**（message / translated / hint）并返回**同一引用**。
+ * 「翻译后重抛」与「原地改文案」从此是同一件事 ⇒ 不存在可写的重建点，cause/code 物理上丢不了。
+ * 判据也随之回到**行为**：`test/guards/translate-in-place.guard.test.ts` 对每个站点断言
+ * "抛出的就是夹具抛出的那个实例" + 信封 code/cause。
  */
 export interface TranslatedErrorDecoration {
-	code?: ErrorCode;
 	/** 纯文案装饰（如追加"specId>2 是自定义 spec"的提示），不参与分类。 */
 	message?: (translated: string) => string;
-	/** 覆盖 hint（不传则沿用源错误的 hint —— 诊断提示不得因重建而蒸发）。 */
+	/** 覆盖 hint（不传则保留源错误的 hint —— 诊断提示不得因翻译而蒸发）。 */
 	hint?: string;
 }
 
-export function translatedError(
+/**
+ * 把翻译好的文案**挂回原对象**并返回同一引用。
+ *
+ * 🔴 这里**没有** `code` 装饰（pi-onedev#181 轮 4 / review r3 的 P2-1）：信封 code 是**病因的
+ * 函数**（`classifyErrorCode`），翻译层无权另立答案；"写已落地"这类事实由 `message`/`hint`
+ * 承担。真要另一个 code，就得在**病因**上说得出口（另立 FailureCauseCode），而不是贴标签。
+ *
+ * 唯一的"新建"分支是输入**根本不是** `OneDevError`（裸 Error / 字符串 / 任意抛出物）：
+ * 那种输入没有 cause/code 可丢，属于**转换**而不是重建。
+ */
+export function translateInPlace(
 	err: unknown,
 	decorate: TranslatedErrorDecoration = {}
 ): OneDevError {
-	const source = err instanceof OneDevError ? err : undefined;
-	const status = (err as { status?: number } | undefined)?.status;
-	// 唯一来源：病因（与 `errorEnvelope` 同一个判据）。重建点不提供覆写口 —— 见上方 P2-1 注释。
-	const code = source === undefined ? undefined : classifyErrorCode(source);
-	const hint = decorate.hint ?? source?.hint;
 	const translated = translateError(err);
+	const message = decorate.message ? decorate.message(translated) : translated;
+	if (err instanceof OneDevError) {
+		// 同一引用：status / code / cause 是 readonly，连"搬"都不需要。
+		err.message = message;
+		err.translated = true;
+		if (decorate.hint !== undefined) err.hint = decorate.hint;
+		return err;
+	}
+	const status = (err as { status?: number } | undefined)?.status;
 	return new OneDevError(
-		decorate.message ? decorate.message(translated) : translated,
+		message,
 		status,
 		true,
-		{
-			...(code === undefined ? {} : { code }),
-			...(hint === undefined ? {} : { hint }),
-			...(source?.cause === undefined ? {} : { cause: source.cause }),
-		}
+		decorate.hint === undefined ? undefined : { hint: decorate.hint }
 	);
 }
 
-/** `throw` 位置用的薄壳：与 `translatedError` 是同一个构造，不写第二份判据。 */
+/** `throw` 位置用的薄壳：与 `translateInPlace` 同一份实现，不写第二份判据。 */
 export function rethrowTranslated(err: unknown): never {
-	throw translatedError(err);
+	throw translateInPlace(err);
 }
 
 function truncate(s: string, n: number): string {
@@ -234,8 +236,8 @@ export async function withFoolproof<T>(fn: () => Promise<T>): Promise<T> {
 		return await fn();
 	} catch (err) {
 		// pi-onedev#171：结构化病因必须跟着翻译层走完，否则 doctor/诊断在这一层就把 cause
-		// 弄丢了。pi-onedev#181 轮 2：重建收敛到唯一构造点（code + cause 一起搬）。
-		throw translatedError(err);
+		// 弄丢了。pi-onedev#181 轮 5：原地翻译（改文案、不换对象）⇒ cause/code 不用"搬"。
+		throw translateInPlace(err);
 	}
 }
 

@@ -24,7 +24,7 @@
  */
 
 import { type OneDevClient, OneDevError } from "../client.js";
-import { translatedError } from "../errors.js";
+import { translateInPlace } from "../errors.js";
 import { type SchemaFieldsResult, schemaFields } from "../schema.js";
 
 /** 调用方给出的字段写入意图（键 = 字段 display name，值 = 标量或标量数组）。 */
@@ -180,5 +180,5 @@ export async function fieldWriteFailure(
 	err: unknown
 ): Promise<OneDevError> {
 	if (isFieldRejection(messageOf(err))) return explainFieldRejection(cli, fields, err);
-	return translatedError(err);
+	return translateInPlace(err);
 }

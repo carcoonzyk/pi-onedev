@@ -25,14 +25,23 @@ export interface OneDevErrorOptions {
 	cause?: FailureCause;
 }
 
+/**
+ * 🔴 字段可变性就是 pi-onedev#181 轮 5 的**结构性守卫**（见 `errors.ts` 的 `translateInPlace`）。
+ *
+ * 分两族：
+ *  - **病因/事实**（`status` / `code` / `cause`）：`readonly` —— 构造之后谁都写不了。
+ *    翻译层只能改呈现层，于是"翻译后重抛"**不可能**把 cause/code 写丢（r1–r4 四次逃逸
+ *    的共同病灶是"重建一个新对象、只搬文案"）。
+ *  - **呈现层**（`message` / `translated` / `hint`）：可变 —— 原地翻译改的就是这三个。
+ */
 export class OneDevError extends Error {
 	readonly status: number | undefined;
 	/** R2 #14: true when `message` is already foolproof-translated — batch paths must not run translateError again. */
-	readonly translated: boolean;
+	translated: boolean;
 	/** vNext: machine-readable classification (optional; derived from status at envelope time when absent). */
 	readonly code?: ErrorCode;
 	/** vNext: actionable follow-up hint, surfaced alongside message in tool envelopes. */
-	readonly hint?: string;
+	hint?: string;
 	/** pi-onedev#171: 结构化病因（可观测；不参与信封）。 */
 	readonly cause?: FailureCause;
 

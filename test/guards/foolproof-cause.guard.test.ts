@@ -97,7 +97,11 @@ describe("guard: withFoolproof 病因传播（pi-onedev#171 轮 2 / P1-2）", ()
 
 		expect(err.translated).toBe(true);
 		expect(err.status).toBe(401);
-		expect(err.code).toBe("AUTH");
+		// 🔴 pi-onedev#181 轮 5：翻译层改成**原地翻译**（不重建对象），于是不再在翻译时"钉"一份
+		// `code` 副本；判据移到**信封**上 —— 那才是调用方唯一可分支的面，答案仍是 AUTH
+		//（`errorEnvelope` → `classifyErrorCode` 的单一判据）。断言强度不变：status 与 code 两件事
+		// 各自仍被点名。
+		expect(errorEnvelope(err).code).toBe("AUTH");
 		// 有响应 ≠ 网络故障：阶段必须还是 response。
 		expect(err.cause?.code).toBe("HTTP_STATUS");
 		expect(err.cause?.phase).toBe("response");

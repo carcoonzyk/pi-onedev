@@ -4,10 +4,14 @@
  * ---------------------------------------------------------------------------
  * 病史
  * ---------------------------------------------------------------------------
- * 这两个分支在轮 3 才接上唯一重建点 `translatedError(err, …)`，但 `test/` 里没有任何用例
+ * 这两个分支在轮 3 才接上翻译层（当时的形态是重建 `translatedError(err, …)`），但 `test/` 里没有任何用例
  * 执行过它们（`grep -rn "editComment|deleteComment" test/` = 0）：`comment-edit` / `comment-delete`
  * 两个守卫只覆盖**成功路径与前置拒写**，补偿写永远是成功的。于是"把这两处消费调用删掉"
  * 门禁依然全绿 —— 这正是 P4 判据（保留事实源、只删一处消费调用、门禁仍绿 ⇒ P1）。
+ *
+ * 🔴 轮 5（#181）：这两处分支改成**原地翻译**，于是用例多一条结构性断言 —— 抛出的
+ * 必须是夹具扔出来的**那个实例**（`toBe`）。重建 ⇒ 身份断言当场红，cause/code 再也
+ * 不可能在重建点上被下一代写丢。
  *
  * 判据（两条站点 × 两种失败原因，逐条钉死，不是只跑一条代表路径）：
  *   1. **补偿写失败必须带着病因出信封**：`cause.code` 原样保留（取消就是 CANCELLED、上游 5xx
@@ -136,7 +140,8 @@ function expectOneAnswer(err: OneDevError): ReturnType<typeof errorEnvelope> {
 
 describe("guard: 评论补偿写失败（edit 更正 / delete 墓碑）一个答案 + 病因不丢（pi-onedev#181）", () => {
 	it("edit：更正评论被取消 ⇒ 回滚旧文且信封 CANCELLED（三面同源）", async () => {
-		const { cli, wire } = scriptedClient({ failCreateWith: () => cancelledError() });
+		const failure = cancelledError();
+		const { cli, wire } = scriptedClient({ failCreateWith: () => failure });
 		const err = await capture(() =>
 			editComment(cli, { ref: "demo/proj#2", commentId: COMMENT_ID, content: NEW_CONTENT })
 		);
@@ -151,12 +156,13 @@ describe("guard: 评论补偿写失败（edit 更正 / delete 墓碑）一个答
 			wire.calls.filter((c) => c === `post /issue-comments/${String(COMMENT_ID)}`)
 		).toHaveLength(2);
 		expect(wire.content).toBe(OLD_CONTENT);
+		// 🔴 身份不变：翻译层原地改文案，不新建对象 ⇒ cause/code 物理上还在。
+		expect(err, "翻译层重建了错误对象（重建点上 cause/code 就可能被写丢）").toBe(failure);
 	});
 
 	it("edit：更正评论 HTTP 503 ⇒ 回滚旧文且信封 UPSTREAM（三面同源）", async () => {
-		const { cli, wire } = scriptedClient({
-			failCreateWith: () => protocolError("HTTP_STATUS", "upstream 503", { status: 503 }),
-		});
+		const failure = protocolError("HTTP_STATUS", "upstream 503", { status: 503 });
+		const { cli, wire } = scriptedClient({ failCreateWith: () => failure });
 		const err = await capture(() =>
 			editComment(cli, { ref: "demo/proj#2", commentId: COMMENT_ID, content: NEW_CONTENT })
 		);
@@ -165,10 +171,12 @@ describe("guard: 评论补偿写失败（edit 更正 / delete 墓碑）一个答
 		expect(envelope.message).toContain("更正评论写入失败");
 		expect(err.cause?.code).toBe("HTTP_STATUS");
 		expect(wire.content).toBe(OLD_CONTENT);
+		expect(err, "翻译层重建了错误对象（重建点上 cause/code 就可能被写丢）").toBe(failure);
 	});
 
 	it("delete：墓碑写入被取消 ⇒ 删除已落地且信封 CANCELLED（三面同源）", async () => {
-		const { cli, wire } = scriptedClient({ failCreateWith: () => cancelledError() });
+		const failure = cancelledError();
+		const { cli, wire } = scriptedClient({ failCreateWith: () => failure });
 		const err = await capture(() =>
 			deleteComment(
 				cli,
@@ -186,12 +194,12 @@ describe("guard: 评论补偿写失败（edit 更正 / delete 墓碑）一个答
 		expect(envelope.hint).toBe("删除不可逆；墓碑是唯一痕迹，必须在同一次调用里落地");
 		expect(err.cause?.code).toBe("CANCELLED");
 		expect(wire.deleted, "夹具里删除没有被执行 —— 用例覆盖的不是补偿分支").toBe(true);
+		expect(err, "翻译层重建了错误对象（重建点上 cause/code 就可能被写丢）").toBe(failure);
 	});
 
 	it("delete：墓碑写入 HTTP 503 ⇒ 删除已落地且信封 UPSTREAM（三面同源）", async () => {
-		const { cli, wire } = scriptedClient({
-			failCreateWith: () => protocolError("HTTP_STATUS", "upstream 503", { status: 503 }),
-		});
+		const failure = protocolError("HTTP_STATUS", "upstream 503", { status: 503 });
+		const { cli, wire } = scriptedClient({ failCreateWith: () => failure });
 		const err = await capture(() =>
 			deleteComment(
 				cli,
@@ -204,5 +212,6 @@ describe("guard: 评论补偿写失败（edit 更正 / delete 墓碑）一个答
 		expect(envelope.message).toContain("墓碑写入失败");
 		expect(err.cause?.code).toBe("HTTP_STATUS");
 		expect(wire.deleted).toBe(true);
+		expect(err, "翻译层重建了错误对象（重建点上 cause/code 就可能被写丢）").toBe(failure);
 	});
 });
