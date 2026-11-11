@@ -14,6 +14,7 @@ import {
 	type DoctorJsonDelivery,
 	type DoctorJsonExitDeps,
 	deliverDoctorJson,
+	writeFd2,
 } from "./json-exit.js";
 import { renderJson } from "./render-json.js";
 import { renderText } from "./render-text.js";
@@ -40,6 +41,15 @@ export interface DoctorCommandContext {
 	 * 可选：老宿主 / 测试注入可能不传，此时出口判据退化到 "stdout 是否 TTY"。
 	 */
 	mode?: string;
+	/**
+	 * 宿主是否有可用的对话框 UI（`ExtensionContext.hasUI`）。
+	 *
+	 * 🔴 这是 **P2-1** 的判据：print/json 模式下宿主注入的是 `noOpUIContext`，`notify` 是
+	 * 空操作（docs/extensions.md：「JSON and print modes have no UI」）。把"报告已写入 <path>"
+	 * 交给 notify 等于**没有宣告** —— 与 #182 要治的"命令执行了但没有任何可观测产物"同类。
+	 * 未提供（老宿主 / 测试注入）时按"能通知"处理，保持既有行为。
+	 */
+	hasUI?: boolean;
 }
 
 export interface DoctorCommandDeps {
@@ -49,7 +59,9 @@ export interface DoctorCommandDeps {
 	 * 注入点只用于测试：覆盖 JSON 出口的 IO 适配（stdout 写手 / TTY / env）。
 	 * 生产不传 ⇒ fd 1 + `process.env`（见 json-exit.ts 的宿主接管说明）。
 	 */
-	jsonExit?: Partial<Pick<DoctorJsonExitDeps, "stdoutIsTTY" | "env" | "writeStdout">>;
+	jsonExit?: Partial<
+		Pick<DoctorJsonExitDeps, "stdoutIsTTY" | "env" | "writeStdout" | "writeStderr">
+	>;
 }
 
 export const DOCTOR_COMMAND_NAME = "onedev-doctor";
@@ -87,8 +99,16 @@ export function registerDoctorCommand(api: DoctorCommandApi, deps: DoctorCommand
 			}
 			const report = await run(invocation);
 			const type = report.summary.verdict === "HEALTHY" ? "info" : "warning";
+			// 无 UI（print/json）时 notify 是空操作：所有"给人看"的通告必须落到 stderr，
+			// 否则 #182 的"命令执行了但零可观测产物"会以另一种形式复活。
+			const canNotify = ctx.hasUI !== false;
+			const toStderr = deps.jsonExit?.writeStderr ?? writeFd2;
+			const announce = (text: string, level: "info" | "warning" | "error"): void => {
+				if (canNotify) ctx.ui.notify(text, level);
+				else toStderr(`${text}\n`);
+			};
 			if (!invocation.json) {
-				ctx.ui.notify(renderText(report), type);
+				announce(renderText(report), type);
 				return;
 			}
 			// `--json`：完整字节流走机器出口（stdout / 文件），与文本共用同一份报告对象。
@@ -103,16 +123,18 @@ export function registerDoctorCommand(api: DoctorCommandApi, deps: DoctorCommand
 					...(io.writeStdout === undefined ? {} : { writeStdout: io.writeStdout }),
 				});
 			} catch (err) {
-				// 写不出去就响亮失败（点名路径）；绝不把截断的 notify 伪装成"机器可读"。
-				ctx.ui.notify(
+				// 写不出去就响亮失败（点名原因）；绝不把截断的 notify 伪装成"机器可读"。
+				// 🔴 P2-2：print/json 模式下 notify 是空操作 ⇒ 旧实现在验收面上的主路径**完全静默**
+				// （pi -p exit 0、零输出）。失败必须走 announce（无 UI 时即 stderr）。
+				announce(
 					`doctor --json 写出失败：${err instanceof Error ? err.message : String(err)}`,
 					"error"
 				);
 				return;
 			}
-			// 非交互：stdout 就是出口，不能再 notify（会污染机器字节流，且 print/json 模式 UI 为空）。
+			// 非交互（stdout 出口）：不能再通告，否则污染机器字节流。
 			if (delivery.channel === "file") {
-				ctx.ui.notify(`doctor JSON 已写入 ${delivery.path ?? "<未知路径>"}`, type);
+				announce(`doctor JSON 已写入 ${delivery.path ?? "<未知路径>"}`, type);
 			}
 		},
 	});

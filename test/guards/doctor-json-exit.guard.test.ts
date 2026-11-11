@@ -43,6 +43,7 @@ const { DOCTOR_COMMAND_NAME, registerDoctorCommand } = (await import(
 				stdoutIsTTY?: boolean;
 				env?: Record<string, string | undefined>;
 				writeStdout?: (text: string) => void;
+				writeStderr?: (text: string) => void;
 			};
 		}
 	) => void;
@@ -110,7 +111,12 @@ function sampleReport(): Report {
 /** 真实注册面 → 命令 handler（与 index.ts 调用同一个 registerDoctorCommand）。 */
 function handlerOf(
 	report: Report,
-	jsonExit?: { stdoutIsTTY?: boolean; writeStdout?: (text: string) => void }
+	jsonExit?: {
+		stdoutIsTTY?: boolean;
+		env?: Record<string, string | undefined>;
+		writeStdout?: (text: string) => void;
+		writeStderr?: (text: string) => void;
+	}
 ): (args: string, ctx: unknown) => Promise<void> {
 	const { api, captured } = collect();
 	registerDoctorCommand(api, {
@@ -127,12 +133,18 @@ interface Notify {
 	type: string | undefined;
 }
 
-function ctxOf(mode: string | undefined): { ctx: unknown; notices: Notify[] } {
+/**
+ * 注入 `hasUI` 与 `mode`：宿主在 print/json 模式注入的是 `noOpUIContext`（notify 是**空操作**），
+ * docs/extensions.md 的原文是"JSON and print modes have no UI"。所以"用 notify 宣告路径"在
+ * 这两种模式下等于**没宣告**——P2-1 的病。
+ */
+function ctxOf(mode: string | undefined, hasUI?: boolean): { ctx: unknown; notices: Notify[] } {
 	const notices: Notify[] = [];
 	return {
 		ctx: {
 			ui: { notify: (message: string, type?: string) => void notices.push({ message, type }) },
 			mode,
+			...(hasUI === undefined ? {} : { hasUI }),
 		},
 		notices,
 	};
@@ -142,6 +154,12 @@ function ctxOf(mode: string | undefined): { ctx: unknown; notices: Notify[] } {
 function captureStdout(): { chunks: string[]; writeStdout: (text: string) => void } {
 	const chunks: string[] = [];
 	return { chunks, writeStdout: (text: string) => void chunks.push(text) };
+}
+
+/** stderr 字节捕获：无 UI 时"路径/失败"的唯一可观测出口（生产是 fd 2）。 */
+function captureStderr(): { chunks: string[]; writeStderr: (text: string) => void } {
+	const chunks: string[] = [];
+	return { chunks, writeStderr: (text: string) => void chunks.push(text) };
 }
 
 // 🚫 不写 /tmp：仓库纪律是测试/证据落 /mnt/tmp（其它环境允许显式覆盖或退化到系统临时目录）。
@@ -213,6 +231,68 @@ describe("guard: doctor --json 的机器可读出口（pi-onedev#182）", () => 
 			timeout: 20_000,
 		});
 		expect(JSON.parse(stdout)).toEqual({ probe: 42 });
+	});
+
+	it("🔴 headless（mode=json, hasUI=false）：文件写出 + 路径写 stderr（notify 是空操作）", async () => {
+		const stateHome = tempDir("pi-onedev-w8-headless-");
+		vi.stubEnv("XDG_STATE_HOME", stateHome);
+		const report = sampleReport();
+		const out = captureStdout();
+		const err = captureStderr();
+		const handler = handlerOf(report, {
+			writeStdout: out.writeStdout,
+			writeStderr: err.writeStderr,
+		});
+		const { ctx, notices } = ctxOf("json", false);
+		await handler("--json", ctx);
+
+		const filePath = path.join(
+			stateHome,
+			"pi-onedev",
+			`doctor-${report.generatedAt.replace(/[:.]/g, "-")}.json`
+		);
+		// 产物必须真的存在且可解析（不是"调了个函数"）。
+		expect(JSON.parse(readFileSync(filePath, "utf8"))).toEqual(report);
+		// 🔴 P2-1：json 模式的 stdout 是宿主事件流，路径只能走 stderr；notify 此时是空操作。
+		expect(err.chunks.join(""), "无 UI 时路径必须出现在 stderr").toContain(filePath);
+		expect(notices, "无 UI 时 notify 是空操作，不能作为唯一出口").toHaveLength(0);
+		expect(out.chunks, "裸 JSON 不得注入 json 模式的协议流").toEqual([]);
+	});
+
+	it("🔴 写失败且无 UI：stderr 响亮点名失败（不再被空 notify 吞掉）", async () => {
+		const err = captureStderr();
+		const boom = (): never => {
+			throw new Error("EPIPE: broken pipe");
+		};
+		const handler = handlerOf(sampleReport(), {
+			stdoutIsTTY: false,
+			writeStdout: boom,
+			writeStderr: err.writeStderr,
+		});
+		const { ctx, notices } = ctxOf("print", false);
+		await handler("--json", ctx);
+
+		const stderr = err.chunks.join("");
+		expect(stderr, "写失败必须留下可观测字节").toContain("doctor --json 写出失败");
+		expect(stderr).toContain("EPIPE");
+		expect(notices).toHaveLength(0);
+	});
+
+	it("🔴 落盘失败（真实 ENOTDIR）且无 UI：stderr 点名路径与原因", async () => {
+		const report = sampleReport();
+		const err = captureStderr();
+		const out = captureStdout();
+		const handler = handlerOf(report, {
+			// /dev/null 是字符设备 ⇒ 在它下面 mkdir 必然 ENOTDIR（真实失败，不是注入的假错）。
+			env: { XDG_STATE_HOME: "/dev/null/pi-onedev" },
+			writeStdout: out.writeStdout,
+			writeStderr: err.writeStderr,
+		});
+		const { ctx, notices } = ctxOf("tui", false);
+		await handler("--json", ctx);
+
+		expect(err.chunks.join("")).toContain("doctor --json 写出失败");
+		expect(notices).toHaveLength(0);
 	});
 
 	it("文本模式照旧：只 notify 人读报告，不写 stdout、不落盘", async () => {

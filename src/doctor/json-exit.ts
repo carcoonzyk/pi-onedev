@@ -17,6 +17,11 @@
  * 文本与 JSON 仍然同源：调用方传进来的就是 `renderJson(report)` 的字节，这里只决定
  * **交付到哪**，不做任何重新序列化（重新序列化就是第二条真相源）。
  *
+ * 🔴 无 UI 的通告面：`mode === "json"` 落盘，而 json/print 模式下宿主注入的 `notify` 是
+ * 空操作（docs/extensions.md「JSON and print modes have no UI」）。所以"已写入 <path>"与
+ * 写失败通告在无 UI 时由命令层走 **stderr**（`writeFd2`）—— 否则文件写了、路径永不呈现，
+ * 与 #182 要治的"命令执行了但零可观测产物"同类。
+ *
  * 🔴 为什么 stdout 走 `writeSync(1, …)` 而不是 `process.stdout.write`：
  * 宿主在 print/TUI 启动时**接管**了 `process.stdout.write` 并把它转投 stderr
  * （`@earendil-works/pi-coding-agent` 的 `core/output-guard.js`：`takeOverStdout()`；
@@ -48,11 +53,67 @@ export interface DoctorJsonExitDeps {
 	 * 仅测试注入：让"命令层交付了什么字节"可在进程内断言；生产路径不传。
 	 */
 	writeStdout?: (text: string) => void;
+	/**
+	 * stderr 字节出口（默认 fd 2）：**无 UI 时**路径与失败的唯一可观测面
+	 * （print/json 模式的 notify 是空操作，见 docs/extensions.md）。
+	 */
+	writeStderr?: (text: string) => void;
+}
+
+/** 单次写：返回**实际写入的字节数**（真实 fd 允许短写，0 = 对端不接）。 */
+export type FdWriteOnce = (buf: Buffer, offset: number) => number;
+
+/**
+ * 把一个 fd 写满（P2-3 的接缝）。
+ *
+ * 独立成导出函数是为了让"短写 / EAGAIN"能在进程内被真实驱动：真实 fd（管道、非阻塞
+ * tty）的 `writeSync` 返回值本来就可以小于请求长度，把返回值丢掉就是**静默截断**。
+ */
+export function writeAllToFd(
+	text: string,
+	writeOnce: FdWriteOnce,
+	sleep: (ms: number) => void = sleepSync
+): void {
+	const buf = Buffer.from(text, "utf8");
+	let offset = 0;
+	let retries = 0;
+	while (offset < buf.length) {
+		let written: number;
+		try {
+			written = writeOnce(buf, offset);
+		} catch (err) {
+			// 非阻塞 fd 满时会 EAGAIN：退避后从**同一个偏移**继续，绝不重写已交付的字节。
+			if ((err as NodeJS.ErrnoException)?.code === "EAGAIN" && retries < EAGAIN_RETRIES) {
+				retries += 1;
+				sleep(1);
+				continue;
+			}
+			throw err;
+		}
+		if (written <= 0) {
+			// 0 = 对端不再接收（管道读端关闭）。这不是"写完了"，不能当成功。
+			throw new Error(`doctor --json: fd write returned ${String(written)} bytes (peer closed?)`);
+		}
+		offset += written;
+	}
+}
+
+/** EAGAIN 的退避预算（1000 × 1ms）：给非阻塞 fd 一个机会，但绝不无限自旋。 */
+const EAGAIN_RETRIES = 1000;
+
+/** 同步退避（EAGAIN 用）：Node 没有同步 sleep，`Atomics.wait` 是唯一不阻塞事件循环之外的手段。 */
+function sleepSync(ms: number): void {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 /** 生产 stdout 出口：绕过宿主对 `process.stdout.write` 的接管，直接写 fd 1。 */
 function writeFd1(text: string): void {
-	writeSync(1, text);
+	writeAllToFd(text, (buf, offset) => writeSync(1, buf, offset));
+}
+
+/** 生产 stderr 出口：无 UI 时的路径/失败通告（print/json 模式 notify 是空操作）。 */
+export function writeFd2(text: string): void {
+	writeAllToFd(text, (buf, offset) => writeSync(2, buf, offset));
 }
 
 export function resolveDoctorJsonChannel(

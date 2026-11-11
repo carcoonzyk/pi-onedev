@@ -47,6 +47,9 @@ wayfinder「pi-onedev vNext」决议实施（契约 A–H）：
 - `onedev_ready` 排除 map 自身及父工单（pi-onedev#32）：在 frontier 扫描过滤中，排除 wayfinder:map 根工单（标题含 `wayfinder:map`）以及拥有 spec 1 Sub Issues 子边的主工单，确保 frontier 纯粹返回可认领施工的叶子工单；同步核验 blocking 入边方向性文档。
 - 评论窗口在 `offset > 0` 时 `truncated` 与 `nextOffset` 自相矛盾（读到最后一段仍报 `truncated:true` 而 `nextOffset:null`）：判据从 `returned < totalCount` 收紧为 `start + returned < totalCount`，于是 `truncated ⇔ nextOffset !== null` 恒成立（pi-onedev#112 顺带修正）
 
+- `/onedev-doctor --json` 的机器出口（pi-onedev#182）：此前 `--json` 只有 `ctx.ui.notify` 一个出口——TUI 里约 30 行后被截断/覆盖，`pi -p` 下 stdout **一个字节都没有**（命令确实执行了）。现在 `--json` 必然产出**完整可复制**的字节流：非交互（`print` / 非 TTY）写 stdout（直接 `writeSync(1,…)`，绕过宿主对 `process.stdout.write` 的转投），交互 TUI 写 `$XDG_STATE_HOME/pi-onedev/doctor-<ts>.json`（未设置时回退 `/mnt/tmp/pi-onedev-doctor-<ts>.json`，0600）并通告路径；**无 UI**（`hasUI=false`，即 print/json 模式）时路径与写失败改走 **stderr**（那些模式下 `notify` 是宿主注入的空操作，旧实现等于没宣告）；fd 写入循环写满并对 EAGAIN 退避重试，短写不再静默截断 JSON。文本与 JSON 仍同源（一份 `DoctorReport` + 两个渲染器），`--help`/未知参数语义不变
+  - 守卫：`test/guards/doctor-json-exit.guard.test.ts`（无 UI ⇒ stderr 点名路径 / 写失败响亮）+ `test/doctor-json-exit.test.ts`（短写续写、EAGAIN 退避、对端关闭必须抛错）
+
 ### Changed
 
 - **BREAKING** 旧复合标签字段退役，`Type` 成为地图/角色语义唯一承载（pi-onedev#155）：删掉 `isWayfinderMap` 的标签兜底分支与 `ready` 的 `not ("Tags" is "wayfinder:map")` 子句（地图排除只剩 `not ("Type" is "map")`）；`KNOWN_ISSUE_FIELDS` 同步移除该字段；`docs/agents/instance-bootstrap.md` 只剩 `Blocks`/`Blocked By` 侧（只读校验器从 14 轴降到 3 轴 `B1/B1a/C1`）；`smoke:live` 的 `pickMap` 改按 `"Type" is "map"` 找地图（此前找 `[wayfinder:map]` 标题，在真地图项目上直接 `REFUSED[NO_MAP]`）；新增 `test/guards/tags-retirement.guard.test.ts` 全域哨兵（`src/` 零 `Tags` 字面量（AST + 文本双判）、`KNOWN_ISSUE_FIELDS` 精确相等、`docs/`+`skills/` 不得再用标签表达 wayfinder 身份）
