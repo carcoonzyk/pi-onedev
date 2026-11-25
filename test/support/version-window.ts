@@ -7,14 +7,16 @@
  * ---------------------------------------------------------------------------
  * 为什么是这四条断言（缺一即方向错误）
  * ---------------------------------------------------------------------------
- * 地图 infra#21 裁定：**基准恒为 1.0**（devDependencies 锁 `^1.0.0`，类型检查与
- * 新代码 API 假设都以 1.0 为准，基准不随宿主回退）；**0.99.2 是兼容下界**
- * （当前唯一实测宿主），不是基准。于是：
+ * 基准由地图 infra#21 裁定的「恒为 1.0」**前移**到脚手架基线（地图 infra#46 的
+ * Destination 明令：pi 的 devDependencies 基准由 `^1.0.0` 前移到 `^1.6.0`，对齐
+ * pi-ts-toolkit 0.3.0）。前移不等于"跟着宿主当前版本走"：它仍是一条**只前移、
+ * 不随宿主回退**的基线。**0.99.2 是兼容下界**（实测过的最老宿主），不是基准。于是：
  *
  *  1. `pkg.pi-peer-window` —— peer 区间必须**覆盖全部已实测版本**（0.99.2 / 1.0.0）。
  *     上界砍回 `<1.0.0` 会把实测过的 1.0.0 排除在窗外 ⇒ 红。
- *  2. `pkg.pi-dev-baseline` —— devDep 必须**恰为** `^1.0.0`。写成 `^0.99.2`
- *     即"把兼容下界当前基准"，是 W0 报告 §9.4 明令的方向错误 ⇒ 红。
+ *  2. `pkg.pi-dev-baseline` —— devDep 必须**恰为** `^1.6.0`（脚手架基线）。写成
+ *     `^0.99.2` 是"把兼容下界当基准"（方向错误）；**回退到上一轮基准 `^1.0.0`
+ *     同样红**——基线只能前移，判据始终是对 `PI_DEV_BASELINE` 的**严格相等**。
  *  3. `pkg.host-modules-not-in-dependencies` —— pi 1.0 的
  *     `dist/core/resource-loader.js:18-29` 有 `HOST_PROVIDED_EXTENSION_PACKAGES`
  *     硬告警：宿主任定的扩展包若放进 `dependencies`，装载时告警
@@ -50,8 +52,12 @@ export const PI_PKG = "@earendil-works/pi-coding-agent";
  */
 export const PI_VERIFIED_VERSIONS: readonly string[] = ["0.99.2", "1.0.0"];
 
-/** devDependencies 的基准规格（恒为 1.0，不随宿主回退）。 */
-export const PI_DEV_BASELINE = "^1.0.0";
+/**
+ * devDependencies 的基准规格 —— 本仓对齐的**脚手架基线**
+ * （pi-ts-toolkit 0.3.0；地图 infra#46 Destination：`^1.0.0` → `^1.6.0`）。
+ * 语义是"只前移、不随宿主回退"，因此上一轮基准 `^1.0.0` 现在属于**违反项**。
+ */
+export const PI_DEV_BASELINE = "^1.6.0";
 
 /**
  * 宿主任定的扩展包全集，抄自 pi 1.0.0 实装的
@@ -130,7 +136,7 @@ function checkPeerWindow(
 	};
 }
 
-/** 2) devDep 必须恰为基准 ^1.0.0。 */
+/** 2) devDep 必须恰为基准（`PI_DEV_BASELINE`，现为脚手架基线 `^1.6.0`）。 */
 function checkDevBaseline(devDeps: Record<string, unknown>): VersionWindowVerdict {
 	const id = "pkg.pi-dev-baseline";
 	const dev = str(devDeps[PI_PKG]);
@@ -138,13 +144,13 @@ function checkDevBaseline(devDeps: Record<string, unknown>): VersionWindowVerdic
 		return {
 			id,
 			pass: false,
-			detail: `devDependencies ${PI_PKG}="${String(dev)}" ≠ 基准 "${PI_DEV_BASELINE}"。基准恒为 1.0 且不随宿主回退；写成 ^0.99.2 是把兼容下界当前基准（方向错误）。`,
+			detail: `devDependencies ${PI_PKG}="${String(dev)}" ≠ 基准 "${PI_DEV_BASELINE}"。基准随脚手架前移（pi-ts-toolkit 0.3.0 / infra#46）且不随宿主回退；写成 ^0.99.2 是把兼容下界当基准，回退到 ^1.0.0 是把上一轮基准当基准（同为方向错误）。`,
 		};
 	}
 	return {
 		id,
 		pass: true,
-		detail: `devDependencies ${PI_PKG}="${PI_DEV_BASELINE}"（基准恒为 1.0）`,
+		detail: `devDependencies ${PI_PKG}="${PI_DEV_BASELINE}"（脚手架基线，只前移不回退）`,
 	};
 }
 

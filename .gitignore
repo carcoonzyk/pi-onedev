@@ -17,6 +17,10 @@ dist/
 coverage/
 
 # workflow run artifacts（工作流与模拟器产物，不入库）
+# `/artifacts/` = pi-workflow-simulator 以 cwd=本仓 运行时落的 run 目录
+# （`artifacts/runs/<ref>/<run>/report.json`）。它不是本仓源码，却会被 biome 扫到，
+# 以格式错直接砸掉 `npm run check`（infra#46 实测）——所以必须对门禁隐形。
+/artifacts/
 .pi/artifacts/
 .pi/runs/
 .pi/workflows/**/artifacts/

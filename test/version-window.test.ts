@@ -37,7 +37,7 @@ const TYPEBOX = "typebox";
 /** 迁移后应然的合规 package.json（正例夹具）。 */
 const PASS_PKG = {
 	peerDependencies: { [PI_PKG]: ">=0.99.2 <2.0.0", [TYPEBOX]: ">=1.3.0 <2.0.0" },
-	devDependencies: { [PI_PKG]: "^1.0.0", [TYPEBOX]: "^1.3.0" },
+	devDependencies: { [PI_PKG]: PI_DEV_BASELINE, [TYPEBOX]: "^1.3.0" },
 };
 
 const ID_PEER = "pkg.pi-peer-window";
@@ -163,7 +163,7 @@ describe(`${ID_PEER}：peer 窗口必须覆盖已实测版本`, () => {
 
 // ---------------------------------------------------------------------------
 describe(`${ID_DEV}：devDep 必须恰为基准 ${PI_DEV_BASELINE}`, () => {
-	it("正例：^1.0.0 绿", () => {
+	it("正例：基准本身绿", () => {
 		expect(check(ID_DEV, PASS_PKG).pass).toBe(true);
 	});
 
@@ -181,6 +181,15 @@ describe(`${ID_DEV}：devDep 必须恰为基准 ${PI_DEV_BASELINE}`, () => {
 			failureDetail(ID_DEV, {
 				...PASS_PKG,
 				devDependencies: { ...PASS_PKG.devDependencies, [PI_PKG]: "^0.79.0" },
+			})
+		).not.toBeNull();
+	});
+
+	it("🔴 负控 2b：回退到上一轮基准 ^1.0.0（infra#46 的原子变异）必须变红", () => {
+		expect(
+			failureDetail(ID_DEV, {
+				...PASS_PKG,
+				devDependencies: { ...PASS_PKG.devDependencies, [PI_PKG]: "^1.0.0" },
 			})
 		).not.toBeNull();
 	});

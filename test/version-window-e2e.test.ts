@@ -69,7 +69,7 @@ describe("端到端：本仓真实 package.json 满足双窗（防自身配置�
 		expect(satisfies("2.0.0", peers[PI_PKG])).toBe(false);
 	});
 
-	it("真实 dev 基准恰为 ^1.0.0（恒为 1.0，不随宿主回退）", () => {
+	it("真实 dev 基准恰为脚手架基线（infra#46 前移，只前移不回退）", () => {
 		expect(devDeps[PI_PKG]).toBe(PI_DEV_BASELINE);
 	});
 
@@ -118,13 +118,18 @@ describe("端到端：本仓真实 package.json 满足双窗（防自身配置�
 		).not.toBeNull();
 	});
 
-	it("🔴 反证：把真实 devDep 改回 ^0.99.2 后，同一判定必须判红", () => {
-		expect(
-			failureDetail(ID_DEV, {
-				...pkg,
-				devDependencies: { ...devDeps, [PI_PKG]: "^0.99.2" },
-			})
-		).not.toBeNull();
+	it("🔴 反证：把真实 devDep 改回上一轮基准 ^1.0.0 / 兼容下界 ^0.99.2 后，同一判定必须判红", () => {
+		// 全域枚举（两个旧基准都要红，不是抽样）：^1.0.0 是 infra#46 前的基准，
+		// ^0.99.2 是兼容下界。基线只能前移，两者现在都属于“拿旧值当基准”。
+		for (const stale of ["^1.0.0", "^0.99.2"]) {
+			expect(
+				failureDetail(ID_DEV, {
+					...pkg,
+					devDependencies: { ...devDeps, [PI_PKG]: stale },
+				}),
+				`devDep=${stale} 未被判红（旧基准不得静默放行）`
+			).not.toBeNull();
+		}
 	});
 
 	it("🔴 反证：把真实 typebox 塞进 dependencies 后，同一判定必须判红", () => {

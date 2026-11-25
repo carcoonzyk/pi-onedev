@@ -1,10 +1,15 @@
 {
 	"toolkit": "pi-ts-toolkit",
-	"version": "0.1.0",
-	"installedAt": "2026-08-24T03:02:08.419Z",
+	"version": "0.3.0",
+	"installedAt": "2026-11-25T09:27:15.826Z",
 	"operation": "retrofit",
 	"name": "pi-onedev",
 	"flavors": [],
+	"tombs": [
+		"src/tools/greet.ts",
+		"skills/onedev/references/architecture.md",
+		"skills/onedev/SKILL.md"
+	],
 	"files": [
 		{
 			"path": ".github/workflows/ci.yml",
@@ -32,7 +37,7 @@
 		},
 		{
 			"path": "docs/agents/onedev.md",
-			"hash": "448874d6fc3e172bbcf758f9f6f4e980ef3fd96ec665c34718707f5fd852e096"
+			"hash": "304e9c5a00e12513e6266f041e80b6a66ff95b994f3a9db95dd29ee3cbb97b14"
 		},
 		{
 			"path": "knip.json",
@@ -44,31 +49,23 @@
 		},
 		{
 			"path": "package.json",
-			"hash": "f93f4a1ed9a00fbd4441d8eb3af63858f43794b75e2c067ead49fe220b7a5411"
+			"hash": "b0fb0b1ada94bc07eeeaf203fa2e80f16143f38a0237c867ff8145089c778a72"
 		},
 		{
 			"path": "README.md",
-			"hash": "5fb149013a8f7b6a7ae06ded4f7553888596780e77de93619805da7640ded537"
+			"hash": "14c36cc0a9f11bde334017c3adbeefecb1c80aab671c69bdffe0caee1f0d26c1"
 		},
 		{
 			"path": "RETROFIT.md",
-			"hash": "84f3370c54eb94f532f92a788634b3ec741be4b1c73e55b8bef330a15f9d8888"
+			"hash": "d8c1031b020a4262159ac6eeae3f00fd1f73e79c1de81094314fbaea8ed0b8e3"
 		},
 		{
 			"path": "scripts/check-md-links.mjs",
 			"hash": "e314ba18a938b7c47adc37703f999c71b2a226a95decae602f6d6d795882338a"
 		},
 		{
-			"path": "skills/onedev/references/architecture.md",
-			"hash": "ba919af1ca76bc9d9ebb6d0b95f32a8d4eccd4058fab555786c968aae45cf7cb"
-		},
-		{
-			"path": "skills/onedev/SKILL.md",
-			"hash": "a8e88b072fd9924d505d4f937c0c07c60107c607ec0c72523cc3243cd0565635"
-		},
-		{
 			"path": "src/index.ts",
-			"hash": "3aaa4cf7a3c1b9917784a66105732486d14e4d0ff9985b2279f819cf88f3736a"
+			"hash": "20e6a3be66315a85ce434fac9701886e9a4945e26e44a2b8d9989f546f6085b3"
 		},
 		{
 			"path": "test/smoke.test.ts",
@@ -76,14 +73,11 @@
 		},
 		{
 			"path": "test/toolkit-guard.test.ts",
-			"hash": "ca39dc268bf808891b3fbae37186e22a7e59efec0b02cf63e0865b808e853e1f"
+			"hash": "162e6246c639ce2810073b1a934578a3c0026ca5c0f853ad6cf881390a4eaaa6"
 		},
 		{
 			"path": "tsconfig.json",
 			"hash": "a22c685b5407cf35333627b46da19c2254407c58641ef38f1ebbe93fa497cc34"
 		}
-	],
-	"tombs": [
-		"src/tools/greet.ts"
 	]
 }

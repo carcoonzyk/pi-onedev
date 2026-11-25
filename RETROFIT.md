@@ -1,7 +1,7 @@
 # RETROFIT — 升级到本模板标准
 
 把旧脚手架或手工维护的 pi TS 插件对齐到本模板。推荐直接调用
-pi-ts-toolkit 的 `retrofit_ts_extension`（自动识别新旧 manifest、
+pi-ts-toolkit 的 `ts_extension(action: "retrofit", ...)`（自动识别新旧 manifest、
 hash 比对保护你的改动）；本清单供手工操作或理解工具行为。
 
 ## 1. package.json 对齐
@@ -10,10 +10,12 @@ hash 比对保护你的改动）；本清单供手工操作或理解工具行为
 - `exports: {".": "./dist/index.js"}` 与 `pi.extensions: ["./dist"]` 一致；
 - `pi.skills: ["./skills"]` 仅当 skills/ 存在且插件有可调用面
   （registerTool / registerCommand）时保留；否则 retrofit 会自动剥离，
-  防止悬空声明（#20）；
+  防止悬空声明（#20）。本插件不需要技能包时，用
+  `ts_extension({ action: "retrofit", targetDir: ".", skills: false })` 显式关闭：
+  不生成 skills/，并剥离该声明（#38）；此后各轮 retrofit 都不会把它补回来；
 - `typebox`→改用 `typebox` 且只放 devDependencies；
 - `@earendil-works/pi-coding-agent` peer+dev 双落（peer `>=0.99.2 <2.0.0`，
-  dev **`^1.0.0`**——基准恒为 1.0，不随宿主回退）；
+  dev **`^1.6.0`**——基准随宿主前移、不随宿主回退）；
 - devDeps 必含：biome ^1.9、typescript ^5.7、vitest、@types/node ^22、
   husky ^9、knip ^6、dpdm ^3。
 
@@ -77,3 +79,20 @@ scripts 固定为 build / check / test / check:deep / gate / prepare；
   确认覆盖时传 `force:true`——先备份到 `.pi-ts-toolkit-backup-<ts>/` 再写；
 - 你删除的模板文件进墓碑（manifest `tombs` 字段），后续升级一律不复活；
   手工重建同名文件即自动出清（#16/#20）。
+
+### ⚠️ 手工改 manifest 的 `files[].hash` 会摧毁 retrofit 的覆盖保护
+
+retrofit 判「基线一致（pristine）」的**唯一**证据就是 manifest 里那行 hash。一旦你把它
+刷成**当前磁盘内容**（例如为了让 verify 不再报 files-hash 漂移），pristine 就再也不代表
+「你没改过」——非 dryRun 的 retrofit 会拿模板骨架**覆盖你的真实源码**（实测：gate 脚本被毁、
+devDependency 消失、import 指向不存在的文件）。
+
+因为「真基线 hash」与「刷新后的内容 hash」在本地信息下不可区分，工具无法事后识别，
+所以刷新必须是**显式操作**：
+
+- 要重锚基线，传 `refreshBaseline:true` —— 把跟踪集对齐到磁盘当前内容，并在 manifest 盖
+  `baselineRefreshedAt`。它**零模板写入**、不会纳管你随手放的文件；
+- 此后受保护文件**须 `force:true`** 才覆盖（force 仍先备份到 `.pi-ts-toolkit-backup-<ts>/`）；
+- 若 manifest 尚未带该字段，但 retrofit 报告出现「**基线未自证**」告警（你刷新过 hash），
+  请改用 `refreshBaseline:true` 重锚，或显式 `force:true`；
+- 该字段由 retrofit 粘性保留（后续升级不会惄惄摘除闸门）。

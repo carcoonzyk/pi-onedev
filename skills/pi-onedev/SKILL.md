@@ -9,14 +9,17 @@ OneDev 施工闭环与工程记忆中枢。支持工单全生命周期、子母�
 
 ## 路由速查
 
-| 想要 | 优先使用 |
-|---|---|
-| 查看/创建/更新/关闭工单（含子母工单直挂与树状回读） | `onedev_issue`（Tier-1 核心） |
-| 改工单字段（`Type` / `Priority` / `Build` / `Assignees`，与实例字段池同名） | `onedev_issue{action:"update", fields:{…}}`（create 随建单写入；close/reopen 的 `fields` 是工作流 promptFields，语义不同） |
-| 重大架构决策（ADR）、排障反转铁证、门禁测试留痕 | `onedev_comment`（Tier-1 记忆） |
-| 扫描 Wayfinder 就绪前沿（无阻塞可认领叶子工单） | `onedev_ready`（Tier-1 探针） |
-| 认领 / 连线 / PR / CI日志 / 迭代 / 项目查询 | `onedev_act{action}`（Tier-2 聚合） |
-| 单回合内完成批量拆单、拓扑流转等复杂事务 | 进入 `codemode` 使用 `onedev.*` 高阶方法 |
+首列是**工具名**：`ts_extension verify` 的 `skill.surface` 以首列识别速查表，并与真实注册面**双向核对**（多列=幻影入口 error，少列=缺项 error）。新增/改名工具时必须同步本表。
+
+| 工具 | 类型 | 何时用 |
+| --- | --- | --- |
+| `onedev_issue` | tool | 查看/创建/更新/关闭工单（含子母工单直挂与树状回读）；改工单字段 `fields:{Type/Priority/Build/Assignees}`（与实例字段池同名；create 随建单写入，close/reopen 的 `fields` 是工作流 promptFields，语义不同） |
+| `onedev_comment` | tool | 重大架构决策（ADR）、排障反转铁证、门禁测试留痕（施工事实唯一锚点） |
+| `onedev_ready` | tool | 扫描 Wayfinder 就绪前沿（无阻塞、未指派、叶子工单） |
+| `onedev_act` | tool | 次级动作聚合：认领 / 连线 / PR / CI 日志 / 迭代 / 项目查询 / 检索 / 上下文 / 附件 / 审计 / 工时 / schema |
+
+- 单回合内完成批量拆单、拓扑流转等复杂事务 ⇒ 进入 `codemode` 使用 `onedev.*` 高阶方法。
+- 运行期自检 ⇒ 用户命令 `/onedev-doctor`（`registerCommand` 面，**不是**第五个 Agent 工具，故不在上表）。
 
 ## 四大绝对硬纪律（违背即失败）
 
