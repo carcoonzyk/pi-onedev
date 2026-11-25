@@ -19,6 +19,6 @@
 		}
 	},
 	"files": {
-		"ignore": ["dist", "node_modules", ".pi-ts-toolkit-manifest.json", ".pi", "artifacts"]
+		"ignore": ["dist", "node_modules", ".pi-ts-toolkit-manifest.json", ".pi"]
 	}
 }
