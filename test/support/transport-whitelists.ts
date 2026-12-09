@@ -136,6 +136,8 @@ export const DIST_ENTRY_WHITELIST: Record<string, string> = {
 		"环境由 startFakeIssues() 间接装（fake-issues-server 内部经 startBusinessClient）；本文件断言 ready 的阻塞轴，不执行工具",
 	"test/tool-transport-matrix.test.ts":
 		"薄传输探针：自建 sandbox + writeConfig 装环境（不经业务夹具）",
+	"test/guards/tool-contract.guard.test.ts":
+		"声明面守卫：只读产物入口的 registerTool 定义（exposure / outputSchema / structuredContent），不执行任何工具",
 };
 
 /**

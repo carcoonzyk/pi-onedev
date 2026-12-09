@@ -22,8 +22,7 @@
 	},
 	"files": ["dist", "skills", "README.md", "CHANGELOG.md", "LICENSE"],
 	"pi": {
-		"extensions": ["./dist"],
-		"skills": ["./skills/pi-onedev"]
+		"extensions": ["./dist"]
 	},
 	"scripts": {
 		"build": "tsc",

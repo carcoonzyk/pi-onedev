@@ -7,6 +7,12 @@ description: OneDev 工程记忆中枢与任务编排——支持工单生命周
 
 OneDev 施工闭环与工程记忆中枢。支持工单全生命周期、子母工单（Sub-issues）树状拓扑、防竞态认领与 Codemode 批量编排。
 
+## 怎么被“看见”（pi-onedev#200 / pi-app-drawer#20）
+
+本包的全部工具 `exposure: "deferred"`：它们**不常驻系统提示词**，模型经 `app_drawer`
+按需发现，并读本文件与 `references/` 深水区。说明书由抽屉的 `AppManifest.skills` 纳管
+（`package.json` 已摘除 `pi.skills`，不再由 `/skills` 常驻列出）。
+
 ## 路由速查
 
 首列是**工具名**：`ts_extension verify` 的 `skill.surface` 以首列识别速查表，并与真实注册面**双向核对**（多列=幻影入口 error，少列=缺项 error）。新增/改名工具时必须同步本表。

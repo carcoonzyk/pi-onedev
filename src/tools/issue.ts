@@ -35,7 +35,7 @@ import {
 import { closeIssue, reopenIssue } from "../issues/transition.js";
 import { updateIssue } from "../issues/update.js";
 import { StringEnum, accountParam, verboseParam } from "../tool-params.js";
-import { makeClient, run, stateConfig } from "../tool-runtime.js";
+import { BASE_OUTPUT_SCHEMA, makeClient, run, stateConfig } from "../tool-runtime.js";
 import { createIssueFlow } from "./issue-create.js";
 
 export function registerIssueTool(api: ExtensionAPI): void {
@@ -44,6 +44,8 @@ export function registerIssueTool(api: ExtensionAPI): void {
 		label: "OneDev Issue",
 		description: `onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 "all" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:["all"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填；⑦ fields 是工单字段（${knownFieldNames()} 与本实例字段池同名，非「自定义」专属）：create/update 写入（写后回读校验），close/reopen 是工作流 promptFields；非法值/不存在的字段 ⇒ VALIDATION 信封点名字段并列可选值；⑧ update 支持 targetState（真名或 config states 别名）+ comment 留痕：别名解析与 closed 守卫零 HTTP（关单入口只允许 close，Map Guard 因而不可绕过）；已在目标态 ⇒ 零 POST + noop:true；流转后回读，被实例自动流转改写 ⇒ stateWarning。`,
 		promptSnippet: "OneDev issue lifecycle & sub-issues tree management",
+		// pi-onedev#200：经应用抽屉按需露出（不常驻系统提示词）；信封粒度见 `../tool-runtime.ts`。
+		exposure: "deferred",
 		parameters: Type.Object({
 			action: StringEnum(["get", "create", "update", "close", "reopen", "list", "template"], {
 				description: "Issue action: get | create | update | close | reopen | list | template",
@@ -171,6 +173,7 @@ export function registerIssueTool(api: ExtensionAPI): void {
 				})
 			),
 		}),
+		outputSchema: BASE_OUTPUT_SCHEMA,
 		async execute(_id, params, signal) {
 			return run(async () => {
 				// 参数只在其作用动作上有意义：静默忽略会让调用方以为生效了（零 HTTP 即报错）。

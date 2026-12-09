@@ -21,9 +21,15 @@
  * ---------------------------------------------------------------------------
  * 本模块的契约
  * ---------------------------------------------------------------------------
- * 快照 = 4 条**按注册顺序**（数组下标即注册序）的条目，每条 7 个字段：
+ * 快照 = 每条**按注册顺序**（数组下标即注册序）的条目，每条 9 个字段：
  * `name` / `label` / `description` / `promptSnippet` / `parameters`（完整 JSON Schema）
- * / `executeArity`（execute 形参个数） / `executeDigest`（execute 实现体指纹）。
+ * / `executeArity`（execute 形参个数） / `executeDigest`（execute 实现体指纹）
+ * / `exposure`（模型如何触达该工具，pi-onedev#200 起全 `deferred`）
+ * / `outputSchema`（`structuredContent` 的声明，pi-app-drawer#20 决策 3A）。
+ *
+ * 后两个字段是**声明面**的一部分：它们不参与 `execute` 的运行时行为，却直接决定
+ * 系统提示词里还剩几个工具、以及 codemode 脚本拿到的是对象还是文本。缺一个
+ * `exposure:"deferred"` 就等于该工具重新常驻提示词，所以在快照里逐值钉住，不靠人眼。
  * **顺序是契约的一部分**（`src/index.ts` 头注「🔴 注册顺序即工具面契约的一部分」），
  * 因此比对**禁止 sort**。
  *
@@ -68,7 +74,18 @@ interface ToolSurfaceEntry {
 	executeArity: number;
 	/** `execute` 实现体指纹（去注释 + 空白归一的 sha256）：调换实现体必须被它抓到。 */
 	executeDigest: string;
+	/** 声明面：`exposure`（缺省写哨兵，见 `UNSPECIFIED_EXPOSURE`）。 */
+	exposure: string;
+	/** 声明面：`outputSchema`（未声明为 `null`，由 `snapshotProblems` 判红）。 */
+	outputSchema: Record<string, unknown> | null;
 }
+
+/**
+ * 未声明 `exposure` 时的**哨兵**：`exposure` 缺省在宿主语义里等于 `"direct"`（常驻提示词）。
+ * 用字符串哨兵而不是 `null`，是为了让 golden 里的差异可读、且让 `snapshotProblems`
+ * 能把"没声明"与"声明成 direct"区分开。
+ */
+const UNSPECIFIED_EXPOSURE = "<未声明 exposure>";
 
 /** 注册面快照：`tools` 的**数组下标即注册顺序**。 */
 export interface ToolSurfaceSnapshot {
@@ -82,6 +99,8 @@ interface RawToolDef {
 	description?: string;
 	promptSnippet?: string;
 	parameters?: unknown;
+	exposure?: unknown;
+	outputSchema?: unknown;
 	execute?: (...args: unknown[]) => unknown;
 }
 
@@ -153,6 +172,14 @@ export async function collectToolSurface(entryUrl: string): Promise<ToolSurfaceS
 			parameters: schema,
 			executeArity: def.execute.length,
 			executeDigest: executeBodyDigest(def.execute),
+			exposure:
+				typeof def.exposure === "string" && def.exposure.length > 0
+					? def.exposure
+					: UNSPECIFIED_EXPOSURE,
+			outputSchema:
+				def.outputSchema === undefined || def.outputSchema === null
+					? null
+					: normalizeSchema(def.outputSchema),
 		};
 	});
 	return { tools };
@@ -210,6 +237,21 @@ export function snapshotProblems(snapshot: ToolSurfaceSnapshot): string[] {
 				problems.push(`tools[${i}].${f} 非非空字符串`);
 		}
 		if (typeof t.executeArity !== "number") problems.push(`tools[${i}].executeArity 非数字`);
+		if (typeof t.exposure !== "string" || t.exposure.length === 0) {
+			problems.push(`tools[${i}].exposure 非非空字符串（防数据面归一掏空）`);
+		} else if (t.exposure === UNSPECIFIED_EXPOSURE) {
+			problems.push(
+				`tools[${i}]（${t.name}）未声明 exposure —— 缺省等于 "direct"，即常驻系统提示词（pi-onedev#200 要求全 deferred）`
+			);
+		}
+		const o = t.outputSchema;
+		if (o === null || typeof o !== "object" || Array.isArray(o)) {
+			problems.push(
+				`tools[${i}]（${t.name}）未声明 outputSchema 对象 —— 声明了才必须填 structuredContent（pi-app-drawer#20 决策 3A）`
+			);
+		} else if (o.type !== "object") {
+			problems.push(`tools[${i}].outputSchema 顶层 type 不是 "object"（#28：禁裸 anyOf/oneOf）`);
+		}
 		if (typeof t.executeDigest !== "string" || !/^[0-9a-f]{64}$/.test(t.executeDigest)) {
 			problems.push(`tools[${i}].executeDigest 不是 64 位 sha256 十六进制（防实现体指纹缺失）`);
 		}

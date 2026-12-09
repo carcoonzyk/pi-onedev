@@ -11,7 +11,52 @@ import { Type } from "typebox";
 
 import * as readyOps from "../ready.js";
 import { accountParam, verboseParam } from "../tool-params.js";
-import { makeClient, run, stateConfig } from "../tool-runtime.js";
+import { BASE_OUTPUT_PROPERTIES, makeClient, run, stateConfig } from "../tool-runtime.js";
+
+/**
+ * `onedev_ready` 的**精确**输出 schema（决策 3A 的“写明具体字段”档）。
+ *
+ * 载荷键 = `ReadyResult`（`../ready.ts`）的**全部**顶层字段，逐字段加描述；`issues[]` 的
+ * 行是 `IssueBrief`（`../types.ts`），列稳定的 8 个键，其余靠 `additionalProperties`。
+ * 非载荷出口（`{text}` 裸文本兜底 / vNext 错误信封）从基础信封**复用**，不另写一套：
+ * 本工具的错误路径与其他工具同一个 `run()`，信封字段必须逐字相同。
+ */
+const READY_OUTPUT_SCHEMA = Type.Object(
+	{
+		...BASE_OUTPUT_PROPERTIES,
+		project: Type.String({ description: "实际扫描的项目路径（完整 flat projectPath）" }),
+		mapRef: Type.Union([Type.String(), Type.Null()], {
+			description: "锚定的地图引用；null = 整项目扫描",
+		}),
+		checked: Type.Number({ description: "服务端返回的前沿候选行数（下推后 = 命中行数）" }),
+		readyCount: Type.Number({ description: "ready 工单条数（= issues.length）" }),
+		blockingLinkNames: Type.Array(Type.String(), {
+			description:
+				"实际生效的阻塞 link **名**（恒开启的服务端谓词；没有 `filter disabled` 这个状态）",
+		}),
+		note: Type.Union([Type.String(), Type.Null()], { description: "口径提醒；null = 无" }),
+		issues: Type.Array(
+			Type.Object(
+				{
+					project: Type.Union([Type.String(), Type.Null()]),
+					id: Type.Number(),
+					number: Type.Number(),
+					title: Type.String(),
+					state: Type.String(),
+					assignees: Type.Union([Type.Array(Type.String()), Type.Null()]),
+					submitDate: Type.Union([Type.String(), Type.Null()]),
+					urlHint: Type.String(),
+				},
+				{ additionalProperties: true, description: "IssueBrief 行" }
+			),
+			{ description: "ready 工单 brief 行（按服务端返回顺序）" }
+		),
+	},
+	{
+		additionalProperties: true,
+		description: "onedev_ready 输出：前沿载荷 + 基础信封（text / status,code,message,hint）",
+	}
+);
 
 export function registerReadyTool(api: ExtensionAPI): void {
 	// ------------------------------------------------------------------
@@ -24,6 +69,8 @@ export function registerReadyTool(api: ExtensionAPI): void {
 		description:
 			'onedev_ready(project | mapRef[, ...]) — wayfinder frontier：非终态（closedStates 配置，默认 ["Closed"]）+ 未指派 + 叶子工单（无 Sub Issues）+ （mapRef 给定时）属于该地图 + 无开放阻塞链。全部下推为单条 query（恒 1 请求，零 per-issue 跟单）。触发：wayfinder 地图推进——找可认领 ticket、查 ready frontier；mapRef 把前沿锚定到某张地图（如 "pi-onedev#84"），省略则按整项目扫描。关键契约（pi-onedev#72）：阻塞过滤恒开且由服务端执行——blockingLinkNames 默认 ["Blocked By"]（#97 给 Blocks 补的入边 opposite 名；写成 "Blocks" 是反向语义），不需要也不能关闭（[] 是 VALIDATION 错误），因此不存在 "忘传就不过滤" 的降级；实例没配该 link spec 时服务端会拒绝，工具报结构化错误点名叫缺哪个并指路 ~administration/settings/issue-links，绝不退回未过滤集合。方向性——仅入边阻塞，自己作为 source 阻塞别人不影响自身就绪。失败：结构化信封按 code 分支。',
 		promptSnippet: "OneDev ready: open+unassigned+unblocked frontier",
+		// pi-onedev#200：经应用抽屉按需露出（不常驻系统提示词）。
+		exposure: "deferred",
 		parameters: Type.Object({
 			project: Type.Optional(
 				Type.String({
@@ -59,6 +106,7 @@ export function registerReadyTool(api: ExtensionAPI): void {
 			verbose: verboseParam(),
 			account: accountParam(),
 		}),
+		outputSchema: READY_OUTPUT_SCHEMA,
 		async execute(_id, params, signal) {
 			return run(async () => {
 				const cli = await makeClient(params.account, signal);

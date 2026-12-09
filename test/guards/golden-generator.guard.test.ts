@@ -29,6 +29,7 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { EXPECTED_ONEDEV_TOOLS } from "../../dist/tool-surface.js";
 import {
 	GOLDEN_REL,
 	REPO_ROOT,
@@ -167,8 +168,9 @@ describe("轴①/⑤：干净树上幂等 + 产出顺序即契约", () => {
 		const root = makeFixture();
 		expect(runGenerator(root).status).toBe(0);
 		const snapshot = parseGoldenSnapshot(goldenBytes(root), "fixture/golden");
+		// 名单取真相源（不硬编码 4 / 5）：新增工具应由这条直接跟上，而不是先改测试。
 		const names = snapshot.tools.map((t: { name: string }) => t.name);
-		expect(names).toEqual(["onedev_issue", "onedev_comment", "onedev_ready", "onedev_act"]);
+		expect(names).toEqual([...EXPECTED_ONEDEV_TOOLS]);
 		expect(Object.keys(snapshot.tools[0])).toEqual([
 			"name",
 			"label",
@@ -177,6 +179,8 @@ describe("轴①/⑤：干净树上幂等 + 产出顺序即契约", () => {
 			"parameters",
 			"executeArity",
 			"executeDigest",
+			"exposure",
+			"outputSchema",
 		]);
 	});
 });

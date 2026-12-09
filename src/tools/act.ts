@@ -37,7 +37,7 @@ import * as schemaRulesOps from "../schema-rules.js";
 import * as schemaOps from "../schema.js";
 import * as searchOps from "../search.js";
 import { run } from "../tool-runtime.js";
-import { makeClient, stateConfig } from "../tool-runtime.js";
+import { BASE_OUTPUT_SCHEMA, makeClient, stateConfig } from "../tool-runtime.js";
 import * as worklogOps from "../worklog.js";
 import { ACT_ACTIONS, ACT_PARAMETERS, type ActParams } from "./act-params.js";
 
@@ -70,7 +70,10 @@ export function registerActTool(api: ExtensionAPI): void {
 		description: `onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: ${ACT_ACTIONS.join(" | ")}。特性：① claim 认领（防竞争：写前复查 + 写后回读）+ 可选 start:true 认领成功后切到 config states.inProgress（失败分离：claimed:true + stateWarning）；② attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；③ audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；④ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；⑤ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）；⑥ link 语义化依赖（list 用 view: blocked_by|blocking|all，每条边带 direction/peerRef/peerState/open；add/remove 用 relation 换算 source=blocker/target=blocked，旧 specId 形态保留；source===target 自环拒绝）。`,
 		promptSnippet:
 			"OneDev secondary action aggregator (claim/link/pulls/builds/iterations/projects/search/context/attachment/audit/worklog/schema)",
+		// pi-onedev#200：经应用抽屉按需露出（不常驻系统提示词）。
+		exposure: "deferred",
 		parameters: ACT_PARAMETERS,
+		outputSchema: BASE_OUTPUT_SCHEMA,
 		async execute(_id, rawParams, signal) {
 			return run(async () => {
 				const params = asActParams(rawParams);

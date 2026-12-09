@@ -1,7 +1,7 @@
 /**
  * v2 架构升级单元测试：
  *   - Tier-1 onedev_issue（子母工单直挂、批量派生、树状全景回读）
- *   - 动态协议挂载（before_agent_start 注入宪法）
+ *   - 领域宪法的**去向**：pi-onedev#200 起不再注入系统提示词（只走应用抽屉 `mustReadRules`）
  *   - Codemode 沙箱编排引擎（decompose / getTree / closeBatch）
  */
 
@@ -136,16 +136,17 @@ afterAll(async () => {
 	await stopServer(server);
 });
 
-describe("v2 架构升级：动态协议注入", () => {
-	it("在 before_agent_start 钩子中成功挂载《OneDev 施工闭环宪法》", () => {
-		let registeredHandler:
-			| ((event: { systemPromptOptions: { sections: Record<string, string> } }) => void)
-			| undefined;
+describe("v2 架构升级：领域宪法的去向（pi-onedev#200）", () => {
+	/**
+	 * 🔴 机制反转的守卫：旧行为是 `before_agent_start` 往 `sections.onedev_protocol` 写宪法。
+	 * 现在宪法是抽屉 App 的 `mustReadRules`，系统提示词里不该再出现它。
+	 * 变异靶点：把 `src/index.ts` 的注入 handler 加回去 ⇒ 本条点名 `sections` 判红。
+	 */
+	it("不再向系统提示词注入《OneDev 施工闭环宪法》（收纳到应用抽屉）", () => {
+		const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
 		const fakeApi = {
-			on: (event: string, handler: unknown) => {
-				if (event === "before_agent_start") {
-					registeredHandler = handler as typeof registeredHandler;
-				}
+			on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => {
+				handlers.set(event, handler);
 			},
 			registerTool: vi.fn(),
 			// 宿主 API 的一等成员（/onedev-doctor 用它注册命令，pi-onedev#176）：假 api 必须
@@ -154,15 +155,11 @@ describe("v2 架构升级：动态协议注入", () => {
 		};
 
 		register(fakeApi as unknown as import("@earendil-works/pi-coding-agent").ExtensionAPI);
-		expect(registeredHandler).toBeDefined();
+		expect([...handlers.keys()]).not.toContain("before_agent_start");
 
-		const event = { systemPromptOptions: { sections: {} } };
-		registeredHandler?.(event);
-		expect(event.systemPromptOptions.sections.onedev_protocol).toBe(ONEDEV_PROTOCOL_SECTION);
-		expect(event.systemPromptOptions.sections.onedev_protocol).toContain("工单即施工事实唯一锚点");
-		expect(event.systemPromptOptions.sections.onedev_protocol).toContain(
-			"独立 Reviewer 闭环与无守卫不关单"
-		);
+		// 宪法仍在场上，且仍只有一份原文（只换了投递通道，不是删规则）。
+		expect(ONEDEV_PROTOCOL_SECTION).toContain("工单即施工事实唯一锚点");
+		expect(ONEDEV_PROTOCOL_SECTION).toContain("独立 Reviewer 闭环与无守卫不关单");
 	});
 });
 

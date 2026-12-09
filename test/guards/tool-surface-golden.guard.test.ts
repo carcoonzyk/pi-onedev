@@ -109,8 +109,9 @@ describe("guard: 工具注册面 golden 全等（pi-onedev#54）", () => {
 	it("实际快照与 golden 各自合法：非空 + parameters 非空壳（防空集恒真 / 防 JSON 归一掏空）", () => {
 		expect(snapshotProblems(actual)).toEqual([]);
 		expect(snapshotProblems(golden)).toEqual([]);
-		expect(actual.tools).toHaveLength(4);
-		expect(golden.tools).toHaveLength(4);
+		// 数量取真相源（不硬编码 4 / 5）：新工具合入时由 census 自适应，而不是先改测试。
+		expect(actual.tools).toHaveLength(EXPECTED_ONEDEV_TOOLS.length);
+		expect(golden.tools).toHaveLength(EXPECTED_ONEDEV_TOOLS.length);
 	});
 
 	it("golden 的 name 序列 == tool-surface.ts 真相源（单改 golden 蒙混不过）", () => {
