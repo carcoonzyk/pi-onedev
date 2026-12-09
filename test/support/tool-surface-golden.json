@@ -252,7 +252,35 @@
 				}
 			},
 			"executeArity": 3,
-			"executeDigest": "42b136f38e8756ccee61e8d3e8158573c7710500db0278618abfd18728b8b296"
+			"executeDigest": "42b136f38e8756ccee61e8d3e8158573c7710500db0278618abfd18728b8b296",
+			"exposure": "deferred",
+			"outputSchema": {
+				"type": "object",
+				"properties": {
+					"text": {
+						"type": "string",
+						"description": "非 JSON 载荷的原文（裸错误字符串 / 数组载荷一律装进这个键，避免输出不是对象）"
+					},
+					"status": {
+						"type": "string",
+						"description": "错误信封：恒为 \"error\"（成功载荷不带该键）"
+					},
+					"code": {
+						"type": "string",
+						"description": "错误信封：机器可分支的错误码"
+					},
+					"message": {
+						"type": "string",
+						"description": "错误信封：面向人的成品文案"
+					},
+					"hint": {
+						"type": "string",
+						"description": "错误信封：可选的行动指引"
+					}
+				},
+				"additionalProperties": true,
+				"description": "基础输出信封：成功时是载荷对象；裸文本/数组载荷装进 text；失败时是 {status,code,message,hint?} 错误信封"
+			}
 		},
 		{
 			"name": "onedev_comment",
@@ -337,7 +365,35 @@
 				}
 			},
 			"executeArity": 3,
-			"executeDigest": "bb7a93b9557df816cb20ed80c1d27afc4c7833aee6063b5964b504ea43a749fb"
+			"executeDigest": "bb7a93b9557df816cb20ed80c1d27afc4c7833aee6063b5964b504ea43a749fb",
+			"exposure": "deferred",
+			"outputSchema": {
+				"type": "object",
+				"properties": {
+					"text": {
+						"type": "string",
+						"description": "非 JSON 载荷的原文（裸错误字符串 / 数组载荷一律装进这个键，避免输出不是对象）"
+					},
+					"status": {
+						"type": "string",
+						"description": "错误信封：恒为 \"error\"（成功载荷不带该键）"
+					},
+					"code": {
+						"type": "string",
+						"description": "错误信封：机器可分支的错误码"
+					},
+					"message": {
+						"type": "string",
+						"description": "错误信封：面向人的成品文案"
+					},
+					"hint": {
+						"type": "string",
+						"description": "错误信封：可选的行动指引"
+					}
+				},
+				"additionalProperties": true,
+				"description": "基础输出信封：成功时是载荷对象；裸文本/数组载荷装进 text；失败时是 {status,code,message,hint?} 错误信封"
+			}
 		},
 		{
 			"name": "onedev_ready",
@@ -394,7 +450,154 @@
 				}
 			},
 			"executeArity": 3,
-			"executeDigest": "ac8f6e673d3ee4c6a01c94aedcbcad862b42add5042a5e385f81c85d5c706b4d"
+			"executeDigest": "ac8f6e673d3ee4c6a01c94aedcbcad862b42add5042a5e385f81c85d5c706b4d",
+			"exposure": "deferred",
+			"outputSchema": {
+				"type": "object",
+				"required": [
+					"project",
+					"mapRef",
+					"checked",
+					"readyCount",
+					"blockingLinkNames",
+					"note",
+					"issues"
+				],
+				"properties": {
+					"text": {
+						"type": "string",
+						"description": "非 JSON 载荷的原文（裸错误字符串 / 数组载荷一律装进这个键，避免输出不是对象）"
+					},
+					"status": {
+						"type": "string",
+						"description": "错误信封：恒为 \"error\"（成功载荷不带该键）"
+					},
+					"code": {
+						"type": "string",
+						"description": "错误信封：机器可分支的错误码"
+					},
+					"message": {
+						"type": "string",
+						"description": "错误信封：面向人的成品文案"
+					},
+					"hint": {
+						"type": "string",
+						"description": "错误信封：可选的行动指引"
+					},
+					"project": {
+						"type": "string",
+						"description": "实际扫描的项目路径（完整 flat projectPath）"
+					},
+					"mapRef": {
+						"anyOf": [
+							{
+								"type": "string"
+							},
+							{
+								"type": "null"
+							}
+						],
+						"description": "锚定的地图引用；null = 整项目扫描"
+					},
+					"checked": {
+						"type": "number",
+						"description": "服务端返回的前沿候选行数（下推后 = 命中行数）"
+					},
+					"readyCount": {
+						"type": "number",
+						"description": "ready 工单条数（= issues.length）"
+					},
+					"blockingLinkNames": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "实际生效的阻塞 link **名**（恒开启的服务端谓词；没有 `filter disabled` 这个状态）"
+					},
+					"note": {
+						"anyOf": [
+							{
+								"type": "string"
+							},
+							{
+								"type": "null"
+							}
+						],
+						"description": "口径提醒；null = 无"
+					},
+					"issues": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"required": [
+								"project",
+								"id",
+								"number",
+								"title",
+								"state",
+								"assignees",
+								"submitDate",
+								"urlHint"
+							],
+							"properties": {
+								"project": {
+									"anyOf": [
+										{
+											"type": "string"
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"id": {
+									"type": "number"
+								},
+								"number": {
+									"type": "number"
+								},
+								"title": {
+									"type": "string"
+								},
+								"state": {
+									"type": "string"
+								},
+								"assignees": {
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"submitDate": {
+									"anyOf": [
+										{
+											"type": "string"
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"urlHint": {
+									"type": "string"
+								}
+							},
+							"additionalProperties": true,
+							"description": "IssueBrief 行"
+						},
+						"description": "ready 工单 brief 行（按服务端返回顺序）"
+					}
+				},
+				"additionalProperties": true,
+				"description": "onedev_ready 输出：前沿载荷 + 基础信封（text / status,code,message,hint）"
+			}
 		},
 		{
 			"name": "onedev_act",
@@ -712,7 +915,35 @@
 				}
 			},
 			"executeArity": 3,
-			"executeDigest": "fa52358e2ac4d5463c4b130ef55543846030a8335b52c2a02045635f6fea5e50"
+			"executeDigest": "fa52358e2ac4d5463c4b130ef55543846030a8335b52c2a02045635f6fea5e50",
+			"exposure": "deferred",
+			"outputSchema": {
+				"type": "object",
+				"properties": {
+					"text": {
+						"type": "string",
+						"description": "非 JSON 载荷的原文（裸错误字符串 / 数组载荷一律装进这个键，避免输出不是对象）"
+					},
+					"status": {
+						"type": "string",
+						"description": "错误信封：恒为 \"error\"（成功载荷不带该键）"
+					},
+					"code": {
+						"type": "string",
+						"description": "错误信封：机器可分支的错误码"
+					},
+					"message": {
+						"type": "string",
+						"description": "错误信封：面向人的成品文案"
+					},
+					"hint": {
+						"type": "string",
+						"description": "错误信封：可选的行动指引"
+					}
+				},
+				"additionalProperties": true,
+				"description": "基础输出信封：成功时是载荷对象；裸文本/数组载荷装进 text；失败时是 {status,code,message,hint?} 错误信封"
+			}
 		}
 	]
 }
