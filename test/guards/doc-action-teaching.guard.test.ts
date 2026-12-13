@@ -43,7 +43,9 @@
  * 变异靶点（评审可复现）：
  *   - 往任一扫描域文档里插一行 `onedev_act({action:"claim"})` ⇒ A 判红并点名文件与行号；
  *   - 把某工具面表格行的 action 列加回 `claim` ⇒ B 判红；
- *   - 在代码块里写 `await tools.onedev_act({ action: "link" })` ⇒ C 判红（块起始行点名）。
+ *   - 在代码块里写 `await tools.onedev_act({ action: "link" })` ⇒ C 判红（块起始行点名）；
+ *   - 往任一扫描域文档写 `onedev_act({action:"attachment"})` ⇒ D 判红（**不看 action 是否在迁移集里**，
+ *     这正是 B2 的活体反例：attachment/audit/schema 三个面都不在 A/B/C 的判据域内）。
  */
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
@@ -79,7 +81,7 @@ const SCANNED_DOCS = [
 const DECLARED_DEBT: readonly { rel: string; reason: string }[] = [];
 
 interface Violation {
-	/** 教法签名 A / B / C。 */
+	/** 教法签名 A / B / C（D 走 `deadCallViolations`，返回形状不同）。 */
 	kind: "A" | "B" | "C";
 	/** 1-based 行号（C 报围栏起始行）。 */
 	line: number;
