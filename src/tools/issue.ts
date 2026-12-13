@@ -40,6 +40,7 @@ import {
 import { closeIssue, reopenIssue } from "../issues/transition.js";
 import { updateIssue } from "../issues/update.js";
 import * as linksOps from "../links.js";
+import { assertParamFace } from "../runtime/param-face.js";
 import { StringEnum, accountParam, verboseParam } from "../tool-params.js";
 import { BASE_OUTPUT_SCHEMA, makeClient, run, stateConfig } from "../tool-runtime.js";
 import { createIssueFlow } from "./issue-create.js";
@@ -268,28 +269,11 @@ export function registerIssueTool(api: ExtensionAPI): void {
 		outputSchema: BASE_OUTPUT_SCHEMA,
 		async execute(_id, params, signal) {
 			return run(async () => {
-				// 参数只在其作用动作上有意义：静默忽略会让调用方以为生效了（零 HTTP 即报错）。
-				if (params.action !== "update" && params.descriptionEdits !== undefined)
-					throw new OneDevError(
-						`descriptionEdits 只用于 action=update（当前 action=${String(params.action)}，未发出任何请求）`,
-						undefined,
-						true,
-						{
-							code: "VALIDATION",
-							hint: '要改正文请用 onedev_issue({action:"update", ref, descriptionEdits})',
-						}
-					);
-				// #156：`start` 只用于 claim（从 onedev_act 回并后判据跟着搬，零 HTTP 即报错）。
-				if (params.action !== "claim" && params.start !== undefined)
-					throw new OneDevError(
-						`start 只用于 action=claim（当前 action=${String(params.action)}，未发出任何请求）`,
-						undefined,
-						true,
-						{
-							code: "VALIDATION",
-							hint: '要把票切到进行中请用 onedev_issue({action:"claim", ref, start:true})',
-						}
-					);
+				// 参数面硬校验（pi-onedev#216 ②）：未知键 / 跨 action 的键 ⇒ 零 HTTP VALIDATION，点名并
+				// 列合法键。判据的唯一事实源是 `../runtime/param-face.ts` 的 `action → allowed params`
+				// 映射 —— `descriptionEdits`（只 update）与 `start`（只 claim，`#156`）两条手写守卫
+				// 也收进那张表，不再各写一遍。
+				assertParamFace("onedev_issue", params);
 				// #81：template 是**纯本地渲染**（零 HTTP / 零凭据）⇒ 必须在 makeClient 之前返回。
 				// 不带 templateKind ⇒ 返回模板目录（自省），而**不**猜一个默认模板。
 				if (params.action === "template") {

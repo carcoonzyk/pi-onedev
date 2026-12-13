@@ -15,6 +15,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 import * as readyOps from "../ready.js";
+import { assertParamFace } from "../runtime/param-face.js";
 import { accountParam, verboseParam } from "../tool-params.js";
 import { BASE_OUTPUT_PROPERTIES, makeClient, run, stateConfig } from "../tool-runtime.js";
 
@@ -114,6 +115,8 @@ export function registerFrontierTool(api: ExtensionAPI): void {
 		outputSchema: READY_OUTPUT_SCHEMA,
 		async execute(_id, params, signal) {
 			return run(async () => {
+				// 参数面硬校验（pi-onedev#216 ②）：单动作叶 —— 未知键一律零 HTTP VALIDATION。
+				assertParamFace("onedev_frontier", params);
 				const cli = await makeClient(params.account, signal);
 				const r = await readyOps.readyIssues(cli, {
 					...(params.project ? { project: params.project } : {}),

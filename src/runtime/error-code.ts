@@ -21,6 +21,45 @@
 import type { ErrorCode } from "./contract.js";
 
 /**
+ * 错误码**声明集合**（pi-onedev#216 ③；判据 = `#206` resolution 13562 §3「错误码封闭」）。
+ *
+ * = `ErrorCode` 联合的**运行时投影**：类型在编译期挡住「写一个新码」，本集合挡住
+ * 「**返回**一个没声明过的码」（反射式字符串 / 类型断言 / 未来某个 classifyErrorCode 分支）。
+ * 封闭**不禁止** `UNKNOWN`：classifyErrorCode 是启发式映射，新错误落 `UNKNOWN` 合法；
+ * 封闭只保证「返回了没声明过的码」在 CI 立刻现形。
+ *
+ * 唯一性由下一条类型级哨兵保证：枚举加了成员却没进本集合 ⇒ **编译期**红，不必等守卫。
+ */
+export const DECLARED_ERROR_CODES = [
+	"AUTH",
+	"NOT_FOUND",
+	"REF_AMBIGUOUS",
+	"VALIDATION",
+	"STATE_TRANSITION",
+	"CONFLICT",
+	"WIRE_HYGIENE",
+	"UPSTREAM",
+	"CANCELLED",
+	"UNKNOWN",
+] as const satisfies readonly ErrorCode[];
+
+/** 类型级哨兵：`ErrorCode` 里**不在**声明集合内的成员（正常是 never）。 */
+type MissingErrorCode = Exclude<ErrorCode, (typeof DECLARED_ERROR_CODES)[number]>;
+
+/**
+ * 编译期穷尽性证据：枚举增成员却没进 `DECLARED_ERROR_CODES` ⇒ 这里不是 true，tsc 红。
+ * （导出是为了让守卫读它 —— 一个没人引用的常量挡不住任何人。）
+ */
+export const DECLARED_ERROR_CODES_ARE_EXHAUSTIVE: [MissingErrorCode] extends [never]
+	? true
+	: MissingErrorCode = true;
+
+/** 某个码是否在声明集合内（工具信封「返回码封闭」判据的单一实现）。 */
+export function isDeclaredErrorCode(code: string): boolean {
+	return (DECLARED_ERROR_CODES as readonly string[]).includes(code);
+}
+
+/**
  * 映射：401/403→AUTH、404→NOT_FOUND、400/422→VALIDATION、406→STATE_TRANSITION、
  * 409→CONFLICT、408/429→UPSTREAM、其余 ≥500→UPSTREAM、其余（含 undefined）→UNKNOWN。
  *
