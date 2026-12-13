@@ -38,6 +38,22 @@
  * ③ **禁止被 `gate.sh` / 任何自动化腿调用**——门禁自动改基线比手工改更危险；
  * ④ 负控：手工改坏 digest ⇒ 守卫红；再跑本脚本 ⇒ 回绿且 diff 只有那一行（脚本只修漂移、不夹带）。
  *
+ * ---------------------------------------------------------------------------
+ * 第五道约束（pi-onedev#211）：map ⇄ golden 的 action 枚举**交叉校验**，写盘之前
+ * ---------------------------------------------------------------------------
+ * 判决面（`{slot → leaf}` 的 24 行）住在 `src/tool-surface-map.ts`；本脚本是 golden 的
+ * **唯一**写入口，所以"两份是否还说得上话"必须在这里回答，而不是等人眼对照（`#209`
+ * resolution 13561 §2：由生成器与 golden 枚举交叉校验）。
+ *
+ * 方向是**单向**的（同决议末段）：golden（事实）→ map（判决）。本脚本**只读** map 做 census，
+ * map 绝不回写 golden —— 本文件里只有一处 `writeFileSync`，它的入参恒为"从注册面采集并
+ * 渲染出的字节"，与 map 无关。census 不一致 ⇒ 抛错（退出码 1）且 golden **零字节改动**：
+ * 校验发生在 `writeFileSync` 之前，不是写完之后再抱怨。
+ *
+ * 被判的槽全集**从 golden 的 action 枚举派生**（`test/support/tool-surface-census.ts`），
+ * 不是手写清单；本脚本判的是"将要落盘的那份字节"——先渲染、再解析回来、再派生、再对账，
+ * 于是 biome 格式化或序列化若改动过结构，也逃不过这条腿。
+ *
  * 退出码：0 = 写成功（含"逐字节未变"）｜1 = 采集/校验/格式化失败｜2 = 前置拒绝（基线不安全）。
  *
  * 选项（`--root` / `--out` 只供守卫测试注入合成夹具，正常使用不需要）：
@@ -59,6 +75,9 @@ export const GOLDEN_REL = "test/support/tool-surface-golden.json";
 const ENTRY_REL = "dist/index.js";
 const SURFACE_REL = "dist/tool-surface.js";
 const COLLECTOR_REL = "test/support/tool-surface-snapshot.ts";
+/** 判决面（`{slot → leaf}`）与"golden → 槽全集"的派生器；两者只用不写。 */
+const MAP_REL = "dist/tool-surface-map.js";
+const CENSUS_REL = "test/support/tool-surface-census.ts";
 const SRC_REL = "src";
 const BIOME_REL = "node_modules/@biomejs/biome/bin/biome";
 const BIOME_CONFIG_REL = "biome.json";
@@ -181,6 +200,28 @@ function renderGolden(snapshot) {
 }
 
 /**
+ * 第五道约束的判据本体：**将要落盘的字节** → 槽全集 → 与 map 双向对账。
+ *
+ * 四个缺口（`unmapped` / `ghost` / `orphanLeaves` / `duplicated`）任一非空即抛错，
+ * 于是"golden 出现未归位槽"与"map 出现幽灵槽"两个方向都在**写盘之前**拦下。
+ */
+function assertCensus(text, map, census) {
+	const slots = census.goldenSlotIds(JSON.parse(text));
+	const verdict = map.slotCensus(slots);
+	if (map.censusOk(verdict)) return;
+	const gaps = [
+		`unmapped=${JSON.stringify(verdict.unmapped)}`,
+		`ghost=${JSON.stringify(verdict.ghost)}`,
+		`orphanLeaves=${JSON.stringify(verdict.orphanLeaves)}`,
+		`duplicated=${JSON.stringify(verdict.duplicated)}`,
+		`quotaViolations=${JSON.stringify(verdict.quotaViolations)}`,
+	].join(" ");
+	throw new Error(
+		`map 与 golden 的 action 枚举不一致（${verdict.derivedCount} 槽 / map ${verdict.mappedCount} 槽）：${gaps} —— 先修 src/tool-surface-map.ts 的 {slot → leaf}，不要动 golden（golden 只能由本脚本写）`
+	);
+}
+
+/**
  * 真 import 编译产物、复用守卫同一条采集器 —— 走 Vite 的 SSR 变换（见文件头）。
  * 用后即 `server.close()`：本脚本是一次性维护工具，不留后台 watcher。
  */
@@ -195,10 +236,12 @@ async function collect(root) {
 	try {
 		const collector = await server.ssrLoadModule(`/${COLLECTOR_REL}`);
 		const surface = await server.ssrLoadModule(`/${SURFACE_REL}`);
+		const map = await server.ssrLoadModule(`/${MAP_REL}`);
+		const census = await server.ssrLoadModule(`/${CENSUS_REL}`);
 		const snapshot = await collector.collectToolSurface(
 			pathToFileURL(path.join(root, ENTRY_REL)).href
 		);
-		return { snapshot, collector, surface };
+		return { snapshot, collector, surface, map, census };
 	} finally {
 		await server.close();
 	}
@@ -206,7 +249,7 @@ async function collect(root) {
 
 /** 采集 → 校验（非空壳 / 顺序即契约）→ 渲染。任何一步不对都在**写盘之前**抛错。 */
 async function buildGolden(root) {
-	const { snapshot, collector, surface } = await collect(root);
+	const { snapshot, collector, surface, map, census } = await collect(root);
 	const problems = collector.snapshotProblems(snapshot);
 	if (problems.length > 0) throw new Error(`采集到的快照不合法：${problems.join("; ")}`);
 	const expected = [...surface.EXPECTED_ONEDEV_TOOLS];
@@ -215,7 +258,9 @@ async function buildGolden(root) {
 	if (names.length !== expected.length || names.some((n, i) => n !== expected[i])) {
 		throw new Error(`注册序与 EXPECTED_ONEDEV_TOOLS 不一致：实际 ${names.join(",")}`);
 	}
-	return { text: renderGolden(snapshot), count: snapshot.tools.length };
+	const text = renderGolden(snapshot);
+	assertCensus(text, map, census);
+	return { text, count: snapshot.tools.length };
 }
 
 function parseArgs(argv) {

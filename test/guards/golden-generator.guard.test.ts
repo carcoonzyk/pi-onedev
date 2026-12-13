@@ -25,6 +25,7 @@ import {
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -70,6 +71,12 @@ function makeFixture({ withDist = true } = {}): string {
 	cpSync(
 		path.join(REPO_ROOT, "test/support/tool-surface-snapshot.ts"),
 		path.join(root, "test/support/tool-surface-snapshot.ts")
+	);
+	// 同形生产：census 派生器（golden → 槽全集）是 #211 交叉校验腿的一半，夹具必须带上它，
+	// 否则生成器在夹具里会因"缺模块"而不是因"判据"失败 —— 那是夹具缺陷，不是判据。
+	cpSync(
+		path.join(REPO_ROOT, "test/support/tool-surface-census.ts"),
+		path.join(root, "test/support/tool-surface-census.ts")
 	);
 	cpSync(path.join(REPO_ROOT, GOLDEN_REL), path.join(root, GOLDEN_REL));
 	mkdirSync(path.join(root, "node_modules"), { recursive: true });
@@ -219,6 +226,74 @@ describe("轴②/③：脏树拒绝 + 负控（改坏 → 红 → 跑脚本 → 
 		expect(
 			diffToolSurfaceSnapshot(actual, parseGoldenSnapshot(goldenBytes(root), "fixture/repaired"))
 		).toEqual([]);
+	});
+});
+
+describe("轴⑤（pi-onedev#211）：map ⇄ golden 的 action 枚举交叉校验，写盘之前", () => {
+	/**
+	 * 改坏合成仓的**判决面**（`dist/tool-surface-map.js`，由 `src/tool-surface-map.ts` 编译而来）。
+	 *
+	 * 不需要（也不能）提交：`dist/` 在夹具的 `.gitignore` 里，脏树判据看不见它 —— 于是这次红
+	 * **只能**来自 census 内容判据，正好是这条腿要证明的事。（若它靠"树脏"变红，那验的是 preflight。）
+	 */
+	function corruptCompiledMap(root: string, from: string, to: string): void {
+		const p = path.join(root, "dist/tool-surface-map.js");
+		const before = readFileSync(p, "utf8");
+		const after = before.replace(from, to);
+		expect(after, `夹具失效：dist/tool-surface-map.js 里没找到 ${from}`).not.toBe(before);
+		writeFileSync(p, after);
+	}
+
+	/** 拒绝形态的统一断言：exit 1、点名两侧缺口、golden **零字节改动**、工作区无任何 diff。 */
+	function expectRefusedWithGoldenUntouched(root: string, needle: string): void {
+		const before = goldenBytes(root);
+		const r = runGenerator(root);
+		expect(r.status, `stderr=${r.stderr}`).toBe(1);
+		expect(r.stderr).toContain("map 与 golden 的 action 枚举不一致");
+		expect(r.stderr).toContain(needle);
+		expect(r.stderr.trimEnd().split("\n").at(-1)).toContain("GOLDEN: FAILED");
+		// fail-closed 且**零副作用**：一个字节都没落盘，git 侧看不到任何改动。
+		expect(goldenBytes(root)).toBe(before);
+		expect(goldenBytes(root)).toBe(committedGolden);
+		expect(sh("git", ["diff", "--stat"], root).stdout).toBe("");
+		expect(sh("git", ["status", "--porcelain"], root).stdout).toBe("");
+	}
+
+	it("槽改名：golden 侧未归位 + map 侧幽灵 ⇒ exit 1 且不写盘", () => {
+		const root = makeFixture();
+		corruptCompiledMap(root, '"onedev_act.search": "issue",', '"onedev_act.searchX": "issue",');
+		expectRefusedWithGoldenUntouched(root, '"onedev_act.search"');
+	});
+
+	it("槽搬到别的叶（集合不变、配额破）⇒ exit 1：覆盖对账看不出的搬运在这里出声", () => {
+		const root = makeFixture();
+		corruptCompiledMap(root, '"onedev_issue.get": "issue",', '"onedev_issue.get": "meta",');
+		expectRefusedWithGoldenUntouched(root, "issue: 9 ≠ 10");
+	});
+
+	it("生成器全文恰好一处 writeFileSync（map 只读，不许出现第二个写盘点）", () => {
+		const tsApi = createRequire(import.meta.url)("typescript") as typeof import("typescript");
+		const source = readFileSync(SCRIPT, "utf8");
+		const sf = tsApi.createSourceFile(
+			"gen-tool-surface-golden.mjs",
+			source,
+			tsApi.ScriptTarget.ESNext,
+			true,
+			tsApi.ScriptKind.JS
+		);
+		const writes: number[] = [];
+		const visit = (node: import("typescript").Node): void => {
+			if (tsApi.isCallExpression(node)) {
+				const callee = node.expression;
+				if (tsApi.isIdentifier(callee) && callee.text === "writeFileSync") {
+					writes.push(sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1);
+				}
+			}
+			tsApi.forEachChild(node, visit);
+		};
+		visit(sf);
+		// 防空集恒真：一个写点都没有说明夹具/解析坏了，不是"合规"。
+		expect(writes).toHaveLength(1);
 	});
 });
 
