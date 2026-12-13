@@ -29,8 +29,11 @@ const ENVELOPE_KEYS = ["code", "hint", "message", "status", "text"];
 const FRONTIER_KEYS = [
 	"blockingLinkNames",
 	"checked",
+	"containersScanned",
+	"depth",
 	"issues",
 	"mapRef",
+	"nestedContainers",
 	"note",
 	"project",
 	"readyCount",

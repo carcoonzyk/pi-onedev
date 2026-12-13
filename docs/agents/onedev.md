@@ -219,7 +219,7 @@ npm run gen:golden   # scripts/gen-tool-surface-golden.mjs
   - 脚本每轮还会自建一张 `PROBE-FOREIGN-guard-*` 模拟「并行会话的票」，全程在场，并在删完自己的票之后断言它**仍在**（无广播删除负控）。
 - **不硬编码外盘数据**（`#44`）：期望值只有两类 —— 代码常量（`MINIMAL_KEYS` / `PROBE_PREFIX` / 页大小）或**从已取回的数据集推导**（`order:"desc"` 首条 id == 全量列表最大 id；子树节点数 == 同票 `sub_issues_summary.total`）。被测主体同样由数据推导：地图 = 项目内 `"Type" is "map"` 且子票最多的票，评论窗口主体 = 首页 `commentCount` 最大的票。
 - **退出码契约**：`0` 全绿 / `1` 有轴 FAIL / `2` 前置拒绝（dist 陈旧或缺失、无凭据、实例不可达、项目不存在、项目内无开放地图、参数误用）。
-- `ready` 的「恒 1 次请求」由**实测计数**证明（三条 `ready` 轴各自断言 `httpCalls === 1`），不靠读代码。
+- `frontier` 的请求预算由**实测计数**证明（`ready-pushdown` / `ready-blocking-filter` 两条守卫断言地图锚定路径恒 **2** 次 list —— 前沿 + 容器探测 —— 且与候选票数 N 无关；`frontier-recursion` 守卫断言 `2 × (1 + containersScanned)`），不靠读代码。
 
 ## 约定
 

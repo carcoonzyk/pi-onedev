@@ -75,6 +75,13 @@ function anchor(scope: { projectPath: string; number: number }): string {
 	return `"Project" is ${qv(scope.projectPath)} and "Number" is ${qv(String(scope.number))}`;
 }
 
+/**
+ * ⚠️ [存量债务，已挂账 pi-onedev#226] 下面 `childQuery` 复用的 {@link anchor} 是
+ * `issues/ready-query.ts` 的 `parentAnchorClause` **之外的第二份生产者**：两者字节可等价，
+ * 但不在同一条读路径上（前沿面一份、读路径面一份），改一处不会连带另一处。
+ * 本票（pi-onedev#221 收口）**只登记不动逻辑**；合流（消费 `parentAnchorClause` 或断言等价）
+ * 与「census 域扩到全仓 grep 域」的守卫见 pi-onedev#226。
+ */
 /** 直接子票的 query：候选票的 `Parent Issue` 侧匹配 P#N。 */
 function childQuery(scope: { projectPath: string; number: number }): string {
 	return `any "Parent Issue" matching (${anchor(scope)})`;
