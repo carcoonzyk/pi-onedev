@@ -71,6 +71,11 @@ export interface FakeIssueServerOptions {
 	/** state-transitions 的失败注入：返回非 null 时以该状态码 + 该 body 拒绝。 */
 	transitionFailure?: { status: number; body: string } | null;
 	/**
+	 * `POST /issues` 的失败注入（pi-onedev#218）：标题**包含**任一片段 ⇒ 500。
+	 * 用来让「批量派生只失败一条」成为服务端事实，而不是靠实现返回值自嗨。
+	 */
+	failCreateForTitles?: readonly string[];
+	/**
 	 * 模拟工作流 `promptFields` 强约束：body.fields 未给这些字段之一 ⇒ 400
 	 * `Field "<name>" is required for this transition`（#69 的判据形态）。
 	 */
@@ -317,6 +322,9 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 				record.body = b;
 				const body = JSON.parse(b) as Record<string, unknown>;
 				creates.push(body);
+				// pi-onedev#218：定向让某条子票建单失败（部分失败路径的服务端事实）。
+				if (opts.failCreateForTitles?.some((frag) => String(body.title ?? "").includes(frag)))
+					return reply(res, 500, { error: "create boom" });
 				// #61：建单体的 fields 同样先校验；非法 ⇒ **一张票都不建**（与 FieldUtils 调用顺序同构）。
 				const givenFields = body.fields;
 				if (givenFields !== undefined && givenFields !== null) {
@@ -421,6 +429,28 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 				if (hit && field === "description") hit.description = b;
 				res.writeHead(200, { "content-type": "text/plain" });
 				res.end("");
+			});
+			return;
+		}
+
+		// pi-onedev#218：`POST /issue-links` 真落库（与 fake-links-server 同形的写端点），
+		// 否则「子票真的挂成 Spec 1」只能断言在实现自己的返回值上。
+		if (path === "/~api/issue-links" && req.method === "POST") {
+			readBody(req, (b) => {
+				record.body = b;
+				const body = JSON.parse(b) as {
+					sourceId?: number;
+					targetId?: number;
+					specId?: number;
+				};
+				const id = Math.max(0, ...links.map((l) => l.id)) + 1;
+				links.push({
+					id,
+					sourceId: Number(body.sourceId),
+					targetId: Number(body.targetId),
+					specId: Number(body.specId ?? 1),
+				});
+				reply(res, 200, id);
 			});
 			return;
 		}

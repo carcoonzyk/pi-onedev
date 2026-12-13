@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DirectOneDevClient } from "../src/client.js";
 import { closeBatch, decompose, getTree } from "../src/codemode.js";
 import register from "../src/index.js";
+import { issueRead } from "../src/issues/read-ops.js";
 import { ONEDEV_PROTOCOL_SECTION } from "../src/protocol.js";
 import { startBusinessClient, stopServer } from "./support/business-runtime-fixture.js";
 
@@ -176,12 +177,28 @@ describe("v2 架构升级：Codemode 高阶编排引擎", () => {
 		expect(result.subIssues[1].title).toBe("Subtask 2");
 	});
 
-	it("getTree 递归提取子工单树状结构与状态", async () => {
-		const tree = await getTree(client, "my-proj#1");
-		expect(tree.title).toBe("Parent Task");
-		expect(tree.subIssuesCount).toBeGreaterThanOrEqual(2);
-		expect(tree.subIssues[0].title).toBe("Child 1");
-		expect(tree.subIssues[1].title).toBe("Child 2");
+	/**
+	 * pi-onedev#218：`getTree` 不再是第二套树投影，而是**读面 `get_sub_issues` 的入口**。
+	 * 判据因此不是"树长什么样"（那由 read-method 守卫在真求值器上钉），而是**逐键相等**：
+	 * 两者必须是同一份输出，否则又一次出现"两套实现、只有一套可达"。
+	 */
+	it("getTree 与读面 get_sub_issues 逐键同一份输出（#218 单源）", async () => {
+		const tree = JSON.parse(await getTree(client, "my-proj#1", { depth: 1 })) as {
+			ref: string;
+			number: number;
+			depth: number | "all";
+			subIssues: unknown[];
+		};
+		expect(tree.ref).toBe("my-proj#1");
+		expect(tree.number).toBe(1);
+		expect(tree.depth).toBe(1);
+		const direct = await issueRead(client, {
+			ref: "my-proj#1",
+			method: "get_sub_issues",
+			depth: 1,
+			closedStates: ["Closed"],
+		});
+		expect(tree).toEqual(JSON.parse(direct));
 	});
 
 	it("closeBatch 正确批量关闭工单", async () => {
