@@ -36,8 +36,9 @@
  *  - **正向**：夹具交付客户端时**自己**断言拿到的是 `UdsOneDevClient` 且 socket 真的存在
  *    （判据在 `business-runtime-fixture.ts` 的 `assertUdsBusinessClient`，不靠拼写）。
  *
- * 39 条来自一次**实测**（把夹具的每次安装按 testPath 记账，跑全量套件后逐条落成数据），
- * 不是按目录猜的；`test/guards/business-uds-transport.guard.test.ts` 会把这 39 条与
+ * 40 条来自**实测**（把夹具的每次安装按 testPath 记账，跑全量套件后逐条落成数据；
+ * pi-onedev#214 返工新增的 leaf-action-reject 走同一条对账入口，不是手填放行），
+ * 不是按目录猜的；`test/guards/business-uds-transport.guard.test.ts` 会把这 40 条与
  * "调用装环境原语的文件"做双向对账，防止清单腐坏。
  */
 export const BUSINESS_UDS_FILES: readonly string[] = [
@@ -62,6 +63,7 @@ export const BUSINESS_UDS_FILES: readonly string[] = [
 	"test/guards/issue-fields-write.guard.test.ts",
 	"test/guards/issue-templates.guard.test.ts",
 	"test/guards/link-direction.guard.test.ts",
+	"test/guards/leaf-action-reject.guard.test.ts",
 	"test/guards/list-completeness.guard.test.ts",
 	"test/guards/map-guard.guard.test.ts",
 	"test/guards/output-projection.guard.test.ts",
