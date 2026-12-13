@@ -18,7 +18,7 @@
  * `allowEmpty` 决定，服务端会给出含字段名与枚举池的 400（见 `./field-errors.ts`）。
  */
 
-import { fieldValidation } from "./field-errors.js";
+import { SCHEMA_HINT, fieldValidation } from "./field-errors.js";
 
 /** 把值的形态说清楚（错误文案用；不进 JSON）。 */
 function describeValue(value: unknown): string {
@@ -32,14 +32,14 @@ export function assertFieldsShape(fields: unknown): asserts fields is Record<str
 	if (fields === null || typeof fields !== "object" || Array.isArray(fields)) {
 		throw fieldValidation(
 			`fields 必须是对象（形如 {"Type":["Bug","wayfinder"]}），实际是 ${describeValue(fields)}`,
-			'onedev_act({action:"schema", schemaAction:"fields"}) 可读出本实例的字段池与枚举值'
+			SCHEMA_HINT
 		);
 	}
 	const entries = Object.entries(fields as Record<string, unknown>);
 	if (entries.length === 0) {
 		throw fieldValidation(
 			"fields 是空对象：一次字段写入都没发生（静默无操作形态）。要写字段请给出至少一个键，否则直接省略 fields",
-			'onedev_act({action:"schema", schemaAction:"fields"}) 可读出本实例的字段池与枚举值'
+			SCHEMA_HINT
 		);
 	}
 	for (const [name, value] of entries) {

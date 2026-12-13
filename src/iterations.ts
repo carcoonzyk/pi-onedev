@@ -187,7 +187,7 @@ export async function setIssueIterations(
 				true,
 				{
 					code: "VALIDATION",
-					hint: '先用 onedev_act({action:"iterations"}) 列出项目迭代拿 id；清空用 iterationAction:"unschedule"',
+					hint: '先用 onedev_plan({action:"iterations"}) 列出项目迭代拿 id；清空用 iterationAction:"unschedule"',
 				}
 			);
 		return id;
@@ -203,7 +203,7 @@ export async function setIssueIterations(
 		if (status === 406 && /iteration/i.test((err as Error).message))
 			throw new OneDevError((err as Error).message, 406, true, {
 				code: "VALIDATION",
-				hint: '迭代必须在工单所属项目的自/祖先层级内；用 onedev_act({action:"iterations"}) 查看该项目的迭代',
+				hint: '迭代必须在工单所属项目的自/祖先层级内；用 onedev_plan({action:"iterations"}) 查看该项目的迭代',
 			});
 		// 取消/断连等非 406 病因同样走唯一重建点（code + cause 一起搬）。
 		rethrowTranslated(err);
