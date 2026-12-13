@@ -111,11 +111,11 @@ describe("buildReadyQuery (vNext E / pi-onedev#72)", () => {
 		);
 	});
 
-	it('map anchor = two separate Project conjuncts (pi-onedev#96 / #87: "Number" is "path#N" is a 406)', () => {
+	it('parent anchor = two separate Project conjuncts (pi-onedev#96 / #87: "Number" is "path#N" is a 406)', () => {
 		const q = buildReadyQuery({
 			closedStates: ["Closed"],
 			blockingLinkNames: BLOCKING,
-			map: { projectPath: "demo/proj", number: 84 },
+			anchor: { projectPath: "demo/proj", number: 84 },
 		});
 		expect(q).toBe(
 			'"State" is not "Closed" and any "Parent Issue" matching ("Project" is "demo/proj" and "Number" is "84") and not (has any "Sub Issues") and not ("Type" is "map") and "Assignees" is empty and not (any "Blocked By" matching ("State" is not "Closed"))'
@@ -126,7 +126,7 @@ describe("buildReadyQuery (vNext E / pi-onedev#72)", () => {
 		expect(q).not.toMatch(/not has any/);
 	});
 
-	it("without a map the anchor clause is absent (project-wide scan preserved)", () => {
+	it("without an anchor the anchor clause is absent (project-wide scan preserved)", () => {
 		expect(
 			buildReadyQuery({ closedStates: ["Closed"], blockingLinkNames: BLOCKING })
 		).not.toContain('"Parent Issue"');

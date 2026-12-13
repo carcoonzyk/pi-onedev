@@ -93,7 +93,7 @@ describe("guard: ready 下推的 query 形态（pi-onedev#96 / #72）", () => {
 	const withMap = buildReadyQuery({
 		closedStates: ["Closed"],
 		blockingLinkNames,
-		map: { projectPath: PROJECT, number: 84 },
+		anchor: { projectPath: PROJECT, number: 84 },
 	});
 	const projectWide = buildReadyQuery({ closedStates: ["Closed"], blockingLinkNames });
 
@@ -188,13 +188,17 @@ describe("guard: ready 下推的 query 形态（pi-onedev#96 / #72）", () => {
 	});
 });
 
-describe("guard: 请求上界恒 1（pi-onedev#96 的轴在 #72 之后覆盖全部候选）", () => {
-	it("默认参数（阻塞过滤恒开）⇒ 恒 1 请求（N=1/25/60；60 已越过单页窗口 ⇒ 必须给截断提示）", async () => {
+describe("guard: 请求上界与票数无关（pi-onedev#96 的轴在 #72 之后覆盖全部候选）", () => {
+	it("默认参数（阻塞过滤恒开）⇒ 恒 2 请求：前沿 1 + 容器探测 1（N=1/25/60；60 已越过单页窗口 ⇒ 必须给截断提示）", async () => {
 		for (const n of [1, 25, 60]) {
 			const srv = await startFakeIssues(childWorld(n));
 			try {
 				const r = await readyIssues(srv.cli, { mapRef: MAP_REF });
-				expect(srv.requests.length, `N=${n} 的请求数`).toBe(1);
+				// pi-onedev#221：常量 2 = 前沿 query + **容器探测** query（后者是「这一层还有没有
+				// 容器」的唯一来源：`has any "Sub Issues"` 是判定而非投影，行载荷里没有字段能区分
+				// 叶子与容器）。载人的不变量是「与 N 无关」，逐 N 断言它；请求数**不得**随票数增长。
+				expect(srv.requests.length, `N=${n} 的请求数（前沿+探测，与票数无关）`).toBe(2);
+				expect(srv.requests.filter((q) => /\/(fields|links)$/.test(q.path))).toEqual([]);
 				const truncated = r.note?.includes("截断") ?? false;
 				expect(truncated, `N=${n} 的截断提示缺失（note=${r.note}）`).toBe(n > 51);
 			} finally {

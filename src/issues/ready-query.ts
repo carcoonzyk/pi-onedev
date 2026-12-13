@@ -8,7 +8,7 @@
  *   GET /issues?query=
  *     "Project" is "<P>"                                                    (scope)
  *     and "State" is not "<X>" [and …]                                      (closedStates)
- *     and any "Parent Issue" matching ("Project" is "<P>" and "Number" is "<N>")  (mapRef only)
+ *     and any "Parent Issue" matching ("Project" is "<P>" and "Number" is "<N>")  (anchor only)
  *     and not (has any "Sub Issues")                                        (leaf-only)
  *     and not ("Type" is "map")                                             (map exclusion)
  *     and "Assignees" is empty
@@ -44,7 +44,7 @@
  * 绝不静默退回未过滤集合（见 `src/ready.ts` 的 `wrapBlockingPushdownFailure`）。
  *
  * REQUEST BUDGET (machine-checked by `test/guards/ready-pushdown.guard.test.ts`):
- *   **exactly 1**, independent of N (the project's non-terminal issue count) and
+ *   **1 per anchor**, independent of N (the anchor's non-terminal issue count) and
  *   independent of whether blocking is filtered — since `#72` the blocking axis
  *   is a query predicate, so there is no `1 + K + M` tail any more. Structural,
  *   not luck: the list is fetched as a SINGLE-PAGE WINDOW (the `offset` path),
@@ -54,6 +54,19 @@
  *   truncation provable instead of silently paged away. (getPaged would still
  *   cost 1 for `limit < 100`, but its bound then depends on that arithmetic;
  *   the window removes the dependency.)
+ *
+ * ---------------------------------------------------------------------------
+ * pi-onedev#221 — 锚点不再等于「地图」：`Sub Issues` 是 1:N 层级树，必须能递归
+ * ---------------------------------------------------------------------------
+ * 修前实现只认地图锚点，于是「地图 → 容器票 → 叶子票」两层结构下**全部就绪叶子被静默
+ * 漏掉**（`readyCount:0`，与「地图没活了」不可区分）。本模块因此把「父级锚点」抽成
+ * {@link parentAnchorClause}：地图根与递归时的容器票是**同一个**谓词形状，不存在第二份
+ * 真相源（`buildReadyQuery` 的 `anchor` 与 {@link buildContainerProbeQuery} 共用它）。
+ *
+ * 递归的**结构轴**需要第二条 query（`has any "Sub Issues"`）——它是**判定**不是**投影**，
+ * 行载荷里没有任何字段能区分叶子与容器，所以「这一层还有没有容器」只能单独问一次。
+ * 预算因此是「每锚点 2 次（前沿 1 + 容器探测 1）」，只随**容器数**增长、不随票数增长；
+ * 见 `frontier-walk.ts` 头注释与 `test/guards/frontier-recursion.guard.test.ts`。
  *
  * QUERY GRAMMAR TRAPS (live-verified 406s, #86/#87 — all three are load-bearing):
  *   1. `not` MUST carry parentheses: `not (has any "Sub Issues")`. A bare
@@ -98,6 +111,28 @@ export const DEFAULT_READY_BLOCKING_LINK_NAMES: readonly string[] = ["Blocked By
  */
 function mapExclusionClauses(): string[] {
 	return [`not (${qv(TYPE_FIELD)} is ${qv(WAYFINDER_MAP_TYPE)})`];
+}
+
+/**
+ * 父级锚点谓词（**唯一事实源**）：`any "Parent Issue" matching (P#N)`。
+ *
+ * `"Number" is "path#N"` 是 406（Invalid number，trap 3），所以外层 `"Project"` 与括号内
+ * 的 `"Project"` 各自成形一次。地图根与递归容器票共用本函数（pi-onedev#221），
+ * 任何第二份手写锚点都会让「递归和首层查的不是同一个关系」这种病无声复活。
+ */
+export function parentAnchorClause(projectPath: string, number: number): string {
+	return `any "Parent Issue" matching ("Project" is ${qv(projectPath)} and "Number" is ${qv(String(number))})`;
+}
+
+/**
+ * 容器探测 query（pi-onedev#221）：该父级下**有 Sub Issues** 的子票。
+ *
+ * 结构轴，刻意**不**看状态 / 认领人 / 阻塞：容器只是「这一层下面还有票」的事实，
+ * 状态与可认领性属于前沿行（`buildReadyQuery`）。也不排除地图 —— 嵌套地图是异常但
+ * 真实存在的形态，把它算成容器并点名，比静默漏掉它下面的票要诚实。
+ */
+export function buildContainerProbeQuery(anchor: { projectPath: string; number: number }): string {
+	return `${parentAnchorClause(anchor.projectPath, anchor.number)} and has any ${qv(SUB_ISSUES_LINK_NAME)}`;
 }
 
 export interface ReadyScope {
@@ -165,10 +200,13 @@ export function resolveReadyScope(params: { project?: string; mapRef?: string })
 
 /**
  * Compose the non-Project part of the ready query: the closedStates `not`
- * chain, the optional map anchor, the leaf-only / unassigned predicates, the
+ * chain, the optional parent anchor, the leaf-only / unassigned predicates, the
  * blocking predicates (#72), the optional title prefix, then any raw caller
  * query verbatim (last, wins precedence on collision). Every injected value
  * passes through qv() escaping.
+ *
+ * `anchor` 是**父级锚点**，不是「地图」（pi-onedev#221）：地图根与递归下潜时的容器票
+ * 用同一条谓词（{@link parentAnchorClause}）。省略 = 整项目扫描。
  */
 export function buildReadyQuery(params: {
 	closedStates: readonly string[];
@@ -178,16 +216,14 @@ export function buildReadyQuery(params: {
 	 * caller, so there is exactly one place that decides "what blocks us".
 	 */
 	blockingLinkNames: readonly string[];
-	map?: { projectPath: string; number: number };
+	anchor?: { projectPath: string; number: number };
 	titlePrefix?: string;
 	query?: string;
 }): string {
 	const parts: string[] = [];
 	for (const cs of params.closedStates) parts.push(`"State" is not ${qv(cs)}`);
-	if (params.map)
-		parts.push(
-			`any "Parent Issue" matching ("Project" is ${qv(params.map.projectPath)} and "Number" is ${qv(String(params.map.number))})`
-		);
+	if (params.anchor)
+		parts.push(parentAnchorClause(params.anchor.projectPath, params.anchor.number));
 	// Leaf-only: a map root or any parent with Sub Issues is not claimable.
 	// Parens are grammar, not layout (trap 1); the operator name is unquoted (trap 2).
 	parts.push(`not (has any ${qv(SUB_ISSUES_LINK_NAME)})`);

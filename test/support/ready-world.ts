@@ -134,9 +134,53 @@ export function openIncomingBlockerIds(
 }
 
 /**
+ * 递归下潜的**本地 oracle**（pi-onedev#221）：沿 spec 1 逐层展开，返回每一层的
+ * `{ level, nodes }`。`depth` 用尽即停；`"all"` 递归到底（`visited` 防环）。
+ *
+ * 与实现侧的 `frontier-walk.ts` **互不调用**：这里只看夹具的 link 表，那边只看
+ * 服务端 query 的返回行。两边逐 id 相等才算「递归语义对」，否则就是自己跟自己。
+ */
+function localLevels(
+	world: { links: readonly EvalLink[] },
+	rootId: number,
+	depth: number | "all"
+): { levels: number[][]; boundary: number[] } {
+	const visited = new Set<number>([rootId]);
+	const levels: number[][] = [];
+	let current = [rootId];
+	const maxLevels = depth === "all" ? Number.POSITIVE_INFINITY : depth;
+	for (let level = 1; level <= maxLevels; level += 1) {
+		const next: number[] = [];
+		for (const id of current) {
+			for (const child of childIdsLocal(world.links, id)) {
+				if (visited.has(child)) continue;
+				visited.add(child);
+				next.push(child);
+			}
+		}
+		if (next.length === 0) {
+			current = [];
+			break;
+		}
+		levels.push(next);
+		current = next;
+	}
+	return { levels, boundary: current };
+}
+
+/** 一张票是不是**容器**（有 spec 1 子边；自环不算）。 */
+function isContainerLocal(links: readonly EvalLink[], id: number): boolean {
+	return links.some((l) => l.specId === 1 && l.sourceId === id && l.targetId !== id);
+}
+
+/**
  * **旧算法的完整前沿**（`#96`/`#82` 形态）：服务端候选筛选（非终态 / 未指派 / 叶子 /
  * 图归属）+ 逐候选入边扫边。`pi-onedev#72` 把最后那一步下推成 DSL 谓词，本函数就是
  * “下推前的答案”——拿它跟下推结果**逐 id 相等**，才是两条独立真相源对账。
+ *
+ * `pi-onedev#221`：`depth` 省略 = 1（只看锚点直接子票，与修前同义）；数字 = 下潜层数；
+ * `"all"` = 递归到底。层内候选仍走同一套四条过滤（非终态 / 未指派 / 非地图 / 叶子 /
+ * 无开放入边），因此「递归之后过滤还在不在」也由这条对账判死。
  *
  * 地图判据与 `src/map-guard.ts` **同轴**（pi-onedev#153 → #155：`Type` 含 `map`，标题不参与），
  * 但在这里**重写一份**（oracle 不得直接调用被测实现，否则那一条判据就变成自己跟自己対）。
@@ -149,10 +193,15 @@ export function localFrontierIds(
 		/** 只算该地图的 Sub Issues 子单（省略 = 项目级扫描）。 */
 		mapId?: number;
 		closedStates?: readonly string[];
+		/** 下潜层数（默认 1 = 只看锚点直接子票；`"all"` = 递归到底）。 */
+		depth?: number | "all";
 	} = {}
 ): number[] {
 	const closed = new Set((opts.closedStates ?? ["Closed"]).map((s) => s.trim().toLowerCase()));
-	const children = opts.mapId === undefined ? null : childIdsLocal(world.links, opts.mapId);
+	const children =
+		opts.mapId === undefined
+			? null
+			: new Set(localLevels(world, opts.mapId, opts.depth ?? 1).levels.flat());
 	// `Type` 是地图身份的**唯一**承载（pi-onedev#155：旧的复合标签字段已退役）。
 	const isMap = (i: EvalIssue): boolean => multiValueOf(i.type).includes("map");
 	return sortedIds(
@@ -161,11 +210,40 @@ export function localFrontierIds(
 			.filter((i) => !closed.has(i.state.trim().toLowerCase()))
 			.filter((i) => (i.assignees ?? []).length === 0)
 			.filter((i) => !isMap(i))
-			.filter((i) => children === null || children.includes(i.id))
+			.filter((i) => children === null || children.has(i.id))
 			.filter((i) => !world.links.some((l) => l.specId === 1 && l.sourceId === i.id))
 			.filter(
 				(i) => openIncomingBlockerIds(world, i.id, { closedStates: [...closed] }).length === 0
 			)
 			.map((i) => i.id)
 	);
+}
+
+/**
+ * 深度/预算**边界**上的容器票（pi-onedev#221）：`depth` 用尽时那一层发现的容器 ——
+ * 它们的子票**没有**被扫描，实现侧必须逐 id 点名（`nestedContainers`），不许静默。
+ */
+export function localBoundaryContainers(
+	world: { links: readonly EvalLink[] },
+	opts: { mapId: number; depth: number | "all" }
+): number[] {
+	const { levels, boundary } = localLevels(world, opts.mapId, opts.depth);
+	if (opts.depth === "all" || levels.length < opts.depth) return [];
+	return sortedIds(boundary.filter((id) => isContainerLocal(world.links, id)));
+}
+
+/**
+ * 实现侧 `containersScanned` 的 oracle：**被下潜过**的容器数。
+ *
+ * 语义边界（与 `frontier-walk.ts` 的循环同形）：第 L 层锚点发现的容器只有在
+ * `L < depth` 时才会被下潜；第 `depth` 层发现的容器是**边界**（只点名、不扫）。
+ * `"all"` 没有边界（一直下潜到没有子票为止）。
+ */
+export function localContainersScanned(
+	world: { links: readonly EvalLink[] },
+	opts: { mapId: number; depth: number | "all" }
+): number {
+	const { levels } = localLevels(world, opts.mapId, opts.depth);
+	const descended = opts.depth === "all" ? levels : levels.slice(0, Math.max(0, opts.depth - 1));
+	return descended.flat().filter((id) => isContainerLocal(world.links, id)).length;
 }

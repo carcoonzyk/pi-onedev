@@ -21,7 +21,7 @@ OneDev 施工闭环与工程记忆中枢。支持工单全生命周期、子母�
 | --- | --- | --- |
 | `onedev_issue` | tool | 查看/创建/更新/关闭工单（含子母工单直挂与树状回读）；改工单字段 `fields:{Type/Priority/Build/Assignees}`（与实例字段池同名；create 随建单写入，close/reopen 的 `fields` 是工作流 promptFields，语义不同）；工单域的认领（claim）/ 关系边（link）/ 检索（search，与 list 同一条读路径） |
 | `onedev_comment` | tool | 重大架构决策（ADR）、排障反转铁证、门禁测试留痕（施工事实唯一锚点） |
-| `onedev_frontier` | tool | 扫描 Wayfinder 就绪前沿（已关闭/已认领/被 open 入边阻塞/非叶子均排除；`project` 或 `mapRef` 锚定扫描域） |
+| `onedev_frontier` | tool | 扫描 Wayfinder 就绪前沿（已关闭/已认领/被 open 入边阻塞/非叶子均排除；`project` 或 `mapRef` 锚定扫描域；`depth` 决定下潜层数——缺省 1 只看锚点直接子票，`"all"` 递归到底；**非递归时若锚点下还有容器票，载荷必给 `nestedContainers`**，绝不静默返回空集） |
 | `onedev_pull` | tool | 拉取请求面：列表 / 详情（只读；单动作叶，无 action 开关） |
 | `onedev_build` | tool | 构建面：列表 / 单次状态 / 构建日志（只读；单动作叶，无 action 开关） |
 | `onedev_plan` | tool | 规划面 `action`：iterations（迭代 list/get/schedule/unschedule）\| projects \| worklog（流水/填报/预估工时）\| audit（变更审计） |
@@ -44,6 +44,6 @@ OneDev 施工闭环与工程记忆中枢。支持工单全生命周期、子母�
 ## 深水区宝典（按需翻开，严禁通读）
 
 - `references/protocols.md` — 施工闭环全文（唯一事实源）、留痕与独立审阅标准
-- `references/issue-tree.md` — 子母工单（Spec 1）与 Blocks（Spec 3）DAG 拓扑建模指南
+- `references/issue-tree.md` — 子母工单（Spec 1，**1:N**）与 Blocks（Spec 3）DAG 拓扑建模指南 + 前沿递归语义（`depth` / `nestedContainers`）
 - `references/codemode-recipes.md` — Codemode 沙箱批量拆单与流转的代码配方
 - `../../docs/agents/instance-bootstrap.md` — **新实例 bootstrap**：`Blocks` 的 `Blocked By` 人工清单（走 Admin UI，不写 REST）+ 只读校验器 `node scripts/verify-instance-bootstrap.mjs <snap.json>`

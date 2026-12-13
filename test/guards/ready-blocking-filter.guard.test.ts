@@ -95,14 +95,16 @@ function requestProblems(requests: readonly Req[]): string[] {
 	const problems: string[] = [];
 	const listCount = requests.filter((r) => r.path === "/~api/issues").length;
 	if (listCount === 0) problems.push("no-list-request");
-	if (listCount > 1) problems.push(`list-requests=${listCount}`);
+	// pi-onedev#221：地图锚定路径固定 2 条 list —— 前沿 query + 容器探测 query。
+	// 判据仍是「**常量**，与票数无关」（per-candidate 扫边的退化由下面三条路径判死）。
+	if (listCount > 2) problems.push(`list-requests=${listCount}`);
 	if (requests.some((r) => /^\/~api\/issues\/\d+\/links$/.test(r.path)))
 		problems.push("per-candidate-link-scan");
 	if (requests.some((r) => /^\/~api\/issues\/\d+$/.test(r.path)))
 		problems.push("per-issue-neighbour-fetch");
 	if (requests.some((r) => /^\/~api\/issues\/\d+\/fields$/.test(r.path)))
 		problems.push("per-issue-fields-fetch");
-	if (requests.length !== 1) problems.push(`total-requests=${requests.length}`);
+	if (requests.length !== 2) problems.push(`total-requests=${requests.length}`);
 	return problems;
 }
 
@@ -199,7 +201,7 @@ function schemaProblems(params: unknown): string[] {
 }
 
 describe("guard A · 阻塞轴下推后请求面恒 1（pi-onedev#72）", () => {
-	it("默认调用（不给任何阻塞参数）⇒ 恰好 1 次 list，零 /links、零 /issues/{id}、零 /fields", async () => {
+	it("默认调用（不给任何阻塞参数）⇒ 恰好 2 次 list（前沿+探测），零 /links、零 /issues/{id}、零 /fields", async () => {
 		const srv = await startFakeIssues(makeWorld());
 		try {
 			const r: ReadyResult = await readyIssues(srv.cli, { mapRef: MAP_REF, verbose: true });
@@ -212,21 +214,30 @@ describe("guard A · 阻塞轴下推后请求面恒 1（pi-onedev#72）", () => 
 	});
 
 	it("🔴 反证 · 合成一条 /links 请求（逐候选扫边的形态）⇒ 点名 per-candidate-link-scan", () => {
-		expect(requestProblems([{ path: "/~api/issues" }, { path: "/~api/issues/10/links" }])).toEqual([
-			"per-candidate-link-scan",
-			"total-requests=2",
-		]);
+		expect(
+			requestProblems([
+				{ path: "/~api/issues" },
+				{ path: "/~api/issues" },
+				{ path: "/~api/issues/10/links" },
+			])
+		).toEqual(["per-candidate-link-scan", "total-requests=3"]);
 	});
 
-	it("🔴 反证 · 合成邻居状态请求 ⇒ 点名 per-issue-neighbour-fetch；两次 list ⇒ 点名 list-requests", () => {
-		expect(requestProblems([{ path: "/~api/issues" }, { path: "/~api/issues/25" }])).toEqual([
-			"per-issue-neighbour-fetch",
-			"total-requests=2",
-		]);
-		expect(requestProblems([{ path: "/~api/issues" }, { path: "/~api/issues" }])).toEqual([
-			"list-requests=2",
-			"total-requests=2",
-		]);
+	it("🔴 反证 · 合成邻居状态请求 ⇒ 点名 per-issue-neighbour-fetch；三条 list ⇒ 点名 list-requests", () => {
+		expect(
+			requestProblems([
+				{ path: "/~api/issues" },
+				{ path: "/~api/issues" },
+				{ path: "/~api/issues/25" },
+			])
+		).toEqual(["per-issue-neighbour-fetch", "total-requests=3"]);
+		expect(
+			requestProblems([
+				{ path: "/~api/issues" },
+				{ path: "/~api/issues" },
+				{ path: "/~api/issues" },
+			])
+		).toEqual(["list-requests=3", "total-requests=3"]);
 	});
 
 	it("🔴 反证 · 一条请求都没发 ⇒ 点名 no-list-request（防「空日志恒真」）", () => {
@@ -393,7 +404,13 @@ describe("guard E · 值域非法 ⇒ VALIDATION + 零 HTTP（[] 不再能表达
 			expect(a.blockingLinkNames).toEqual([BLOCKED_BY]);
 			expect(b.blockingLinkNames).toEqual([BLOCKED_BY]);
 			expect(sortedIds(a.issues)).toEqual(sortedIds(b.issues));
-			expect(srv.queries.every((q) => q.includes(`not (any "${BLOCKED_BY}" matching`))).toBe(true);
+			// 容器探测 query 是**结构轴**（`has any "Sub Issues"`），刻意不带阻塞谓词；
+			// 阻塞子句的恒开判据打在前沿 query 上（= 非探测的那几条）。
+			const frontierQueries = srv.queries.filter((q) => q.includes('"Assignees" is empty'));
+			expect(frontierQueries.length).toBeGreaterThan(0);
+			expect(frontierQueries.every((q) => q.includes(`not (any "${BLOCKED_BY}" matching`))).toBe(
+				true
+			);
 		} finally {
 			await srv.close();
 		}

@@ -65,7 +65,7 @@ function mapWithChildren(count: number): { issues: EvalIssue[]; links: EvalLink[
 const MAP_REF = `${PROJECT}#84`;
 
 describe("#72 轴 1 · 请求数与集合等价（断言在真实 HTTP 往返上，不是「变快了」）", () => {
-	it("默认参数 ⇒ 恰好 1 次请求，且与候选数 N 无关（改造前 2N，改造中 1+K+M）", async () => {
+	it("默认参数 ⇒ 恰好 2 次请求（前沿 1 + 容器探测 1），且与候选数 N 无关（改造前 2N，改造中 1+K+M）", async () => {
 		for (const n of [1, 5, 25]) {
 			const world = mapWithChildren(n);
 			const srv = await startFakeIssues(world);
@@ -73,7 +73,11 @@ describe("#72 轴 1 · 请求数与集合等价（断言在真实 HTTP 往返上
 				const r = await readyIssues(srv.cli, { mapRef: MAP_REF, verbose: true });
 				expect(r.readyCount, `N=${n} 的前沿应含全部未指派叶子子单`).toBe(n);
 				expect(sortedIds(r.issues), `N=${n}`).toEqual(sortedIds(world.issues.slice(1)));
-				expect(srv.requests.length, `N=${n}: 下推后必须恒 1 次请求`).toBe(1);
+				// pi-onedev#221：地图锚定路径 = 前沿 query 1 次 + **容器探测** 1 次。
+				// 常量 2 是递归能力的必要代价（「这一层还有没有容器」是判定而非投影，行载荷
+				// 里没有字段能区分叶子与容器，见 src/issues/frontier-walk.ts 头注释）；
+				// 载人的不变量是「与 N 无关」——这里逐 N 断言的就是它。
+				expect(srv.requests.length, `N=${n}: 前沿+探测恒 2 次（与票数无关）`).toBe(2);
 				expect(srv.requests.filter((q) => /\/(fields|links)$/.test(q.path))).toEqual([]);
 				expect(srv.requests[0].path).toBe("/~api/issues");
 			} finally {
@@ -164,7 +168,7 @@ describe('#96 轴 2 · "Assignees" is empty 与逐票 /fields 对账', () => {
 			const full = buildReadyQuery({
 				closedStates: ["Closed"],
 				blockingLinkNames: BLOCKING_LINK_NAMES,
-				map: { projectPath: PROJECT, number: 84 },
+				anchor: { projectPath: PROJECT, number: 84 },
 			});
 			const base = `"Project" is "${PROJECT}"`;
 			const withAssigneesClause = sortedIds(await srv.runQuery(`${base} and ${full}`));
@@ -225,7 +229,7 @@ describe('#96 轴 3 · 叶子性下推与 "Sub Issues" 链接名负控', () => {
 			const built = buildReadyQuery({
 				closedStates: ["Closed"],
 				blockingLinkNames: BLOCKING_LINK_NAMES,
-				map: { projectPath: PROJECT, number: 84 },
+				anchor: { projectPath: PROJECT, number: 84 },
 			});
 			const server = sortedIds(await srv.runQuery(`${base} and ${built}`));
 			// 本地 oracle 对齐同一语义（含 #72 的阻塞轴）：该地图子单 × 非终态 × 未指派 × 无子边 × 无开放入边。

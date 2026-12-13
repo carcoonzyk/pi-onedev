@@ -165,6 +165,7 @@ export const PARAM_FACE: Readonly<Record<string, ToolParamFace>> = {
 		accepted: {
 			project: [ANY],
 			mapRef: [ANY],
+			depth: [ANY],
 			blockingLinkNames: [ANY],
 			limit: [ANY],
 			titlePrefix: [ANY],
