@@ -1,18 +1,28 @@
 /**
- * onedev_* 工具注册面的**唯一真相源**（pi-onedev#54 现代化收敛定稿）。
+ * onedev_* 工具注册面的**唯一真相源**（pi-onedev#54 现代化收敛定稿；pi-onedev#214 起 8 叶）。
  *
- * 现代化 4 工具体系：
- *   - onedev_issue   : 工单生命周期与子母工单一体化中枢
- *   - onedev_comment : 施工留痕与工程事实锚点
- *   - onedev_ready   : Wayfinder 就绪前沿探针
- *   - onedev_act     : 统一平台运维操作聚合
+ * 8 叶（`#204` resolution 13558 §3 的 24 槽 × 8 叶终态）：
+ *   - onedev_issue    : 工单生命周期与子母工单一体化中枢（10 槽，含 claim/link/search）
+ *   - onedev_comment  : 施工留痕与工程事实锚点（4 槽）
+ *   - onedev_frontier : Wayfinder 就绪前沿探针（1 槽；`#204` §4：原名 onedev_ready 硬切）
+ *   - onedev_pull     : PR（拉取请求）读取面（1 槽）
+ *   - onedev_build    : 构建状态与日志面（1 槽）
+ *   - onedev_plan     : 迭代 / 项目 / 工时 / 审计（4 槽）
+ *   - onedev_meta     : 环境自检 / 契约自省（2 槽）
+ *   - onedev_attach   : 二进制附件上传（1 槽）
+ *
+ * 🔴 **名单不在这里手写第二遍**：叶 → 工具名的判决在 `./tool-surface-map.ts`
+ * （`LEAF_TOOL_NAMES`，`satisfies Record<ToolSurfaceLeaf, string>` 钉死键集）。
+ * 本文件只按叶的顺序把它摊平成名单 —— 于是「`EXPECTED_ONEDEV_TOOLS` 与
+ * `tool-surface-map.ts` 一致」是**结构上成立**的（同一个常量），而不是靠人眼对照
+ * （`#209` resolution 13561 已否决"手写常量做第二份枚举"）。顺序即注册序契约：
+ * `src/index.ts` 依次注册，golden 的数组下标即注册序。
  */
-export const EXPECTED_ONEDEV_TOOLS: readonly string[] = [
-	"onedev_issue",
-	"onedev_comment",
-	"onedev_ready",
-	"onedev_act",
-];
+import { LEAF_TOOL_NAMES, TOOL_SURFACE_LEAVES } from "./tool-surface-map.js";
+
+export const EXPECTED_ONEDEV_TOOLS: readonly string[] = TOOL_SURFACE_LEAVES.map(
+	(leaf) => LEAF_TOOL_NAMES[leaf]
+);
 
 /** 名单为空时的哨兵名——用于把"空集恒真"变成可判红的显式差异。 */
 const EMPTY_SENTINEL = "<工具名单为空：防空集恒真>";

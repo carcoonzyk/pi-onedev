@@ -151,7 +151,7 @@ describe("guard: /onedev-doctor 的注册面与命令行为（pi-onedev#176）",
 		expect(typeof captured.commands[0]?.options.handler).toBe("function");
 	});
 
-	it("🔴 surfaceItems：4 个工具 PASS；多一个 onedev_* 工具或少了工具必须 FAIL 并点名", () => {
+	it("🔴 surfaceItems：8 个工具 PASS；多一个 onedev_* 工具或少了工具必须 FAIL 并点名", () => {
 		const ok = surfaceItems({
 			version: "0.1.0",
 			modulePath: "/dist/index.js",
@@ -176,7 +176,7 @@ describe("guard: /onedev-doctor 的注册面与命令行为（pi-onedev#176）",
 			toolNames: ["onedev_issue"],
 		});
 		expect(missing[1]?.status).toBe("FAIL");
-		expect(missing[1]?.detail).toContain("onedev_ready");
+		expect(missing[1]?.detail).toContain("onedev_frontier");
 
 		const unknownHost = surfaceItems({ version: "", modulePath: "", toolNames: null });
 		expect(unknownHost[0]?.status).toBe("FAIL");

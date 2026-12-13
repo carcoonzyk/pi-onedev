@@ -74,10 +74,16 @@ const CALLS: Array<[string, Record<string, unknown>]> = [
 	// include:["links"] ⇒ 这一条同时覆盖 `GET /issues/{id}` 与 `GET /issues/{id}/links`（读 + 边两类端点）。
 	["onedev_issue", { action: "get", ref: "demo/proj#1", include: ["links"] }],
 	["onedev_comment", { action: "list", ref: "demo/proj#2" }],
-	["onedev_ready", { project: "demo/proj" }],
-	// pi-onedev#213：矩阵是**薄探针**（每工具最多 1 条，`business-uds-transport` 守卫钉住）；
-	// `onedev_issue` 已在首行代表，故 `onedev_act` 取一条只读自省调用（GET /users/me）。
-	["onedev_act", { action: "context", contextAction: "whoami" }],
+	["onedev_frontier", { project: "demo/proj" }],
+	["onedev_pull", { limit: 1 }],
+	["onedev_build", { limit: 1 }],
+	// 读 /~api/projects（夹具支持）；audit / worklog / iterations 的业务判据在自己的用例里，
+	// 矩阵是**薄探针**：每工具 1 条，只证"走 UDS + 回可解析载荷"。
+	["onedev_plan", { action: "projects", limit: 1 }],
+	// 只读自省调用（GET /users/me）：矩阵每工具**最多 1 条**，`business-uds-transport` 守卫钉住。
+	["onedev_meta", { action: "context", contextAction: "whoami" }],
+	// 本仓内一个真实可读文件：附件探针只验传输链路，字节级判据在 act-attachment-audit.test.ts。
+	["onedev_attach", { ref: "demo/proj#2", attachmentPath: "package.json" }],
 ];
 
 interface World {

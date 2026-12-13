@@ -480,10 +480,10 @@
 			}
 		},
 		{
-			"name": "onedev_ready",
-			"label": "OneDev Ready",
-			"description": "onedev_ready(project | mapRef[, ...]) — wayfinder frontier：非终态（closedStates 配置，默认 [\"Closed\"]）+ 未指派 + 叶子工单（无 Sub Issues）+ （mapRef 给定时）属于该地图 + 无开放阻塞链。全部下推为单条 query（恒 1 请求，零 per-issue 跟单）。触发：wayfinder 地图推进——找可认领 ticket、查 ready frontier；mapRef 把前沿锚定到某张地图（如 \"pi-onedev#84\"），省略则按整项目扫描。关键契约（pi-onedev#72）：阻塞过滤恒开且由服务端执行——blockingLinkNames 默认 [\"Blocked By\"]（#97 给 Blocks 补的入边 opposite 名；写成 \"Blocks\" 是反向语义），不需要也不能关闭（[] 是 VALIDATION 错误），因此不存在 \"忘传就不过滤\" 的降级；实例没配该 link spec 时服务端会拒绝，工具报结构化错误点名叫缺哪个并指路 ~administration/settings/issue-links，绝不退回未过滤集合。方向性——仅入边阻塞，自己作为 source 阻塞别人不影响自身就绪。失败：结构化信封按 code 分支。",
-			"promptSnippet": "OneDev ready: open+unassigned+unblocked frontier",
+			"name": "onedev_frontier",
+			"label": "OneDev Frontier",
+			"description": "onedev_frontier(project | mapRef[, ...]) — 探明 wayfinder 前沿：非终态（closedStates 配置，默认 [\"Closed\"]）+ 未指派 + 叶子工单（无 Sub Issues）+ （mapRef 给定时）属于该地图 + 无开放阻塞链。全部下推为单条 query（恒 1 请求，零 per-issue 跟单）。触发：wayfinder 地图推进——找可认领 ticket、查 ready frontier；mapRef 把前沿锚定到某张地图（如 \"pi-onedev#84\"），省略则按整项目扫描。关键契约（pi-onedev#72）：阻塞过滤恒开且由服务端执行——blockingLinkNames 默认 [\"Blocked By\"]（#97 给 Blocks 补的入边 opposite 名；写成 \"Blocks\" 是反向语义），不需要也不能关闭（[] 是 VALIDATION 错误），因此不存在 \"忘传就不过滤\" 的降级；实例没配该 link spec 时服务端会拒绝，工具报结构化错误点名叫缺哪个并指路 ~administration/settings/issue-links，绝不退回未过滤集合。方向性——仅入边阻塞，自己作为 source 阻塞别人不影响自身就绪。失败：结构化信封按 code 分支。",
+			"promptSnippet": "OneDev frontier: open+unassigned+unblocked ready issues",
 			"parameters": {
 				"type": "object",
 				"properties": {
@@ -680,28 +680,140 @@
 					}
 				},
 				"additionalProperties": true,
-				"description": "onedev_ready 输出：前沿载荷 + 基础信封（text / status,code,message,hint）"
+				"description": "onedev_frontier 输出：前沿载荷 + 基础信封（text / status,code,message,hint）"
 			}
 		},
 		{
-			"name": "onedev_act",
-			"label": "OneDev Act",
-			"description": "onedev_act(action[, ...]) — OneDev 平台运维聚合。action: pulls | builds | iterations | projects | context | attachment | audit | worklog | schema。特性：① attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；② audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；③ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；④ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）；⑤ pulls/builds/iterations/projects 只读聚合。claim / link / search 已于 pi-onedev#213 迁入 onedev_issue（同工单域、同信封），本工具传这三者 ⇒ 零 HTTP VALIDATION 点名合法 action。",
-			"promptSnippet": "OneDev platform ops aggregator (pulls/builds/iterations/projects/context/attachment/audit/worklog/schema)",
+			"name": "onedev_pull",
+			"label": "OneDev Pull",
+			"description": "onedev_pull(...) — 读 OneDev PR（拉取请求）：列表（query/limit，信封带 returned/truncated/nextOffset）或按 pullId 取单条详情。只读面，无写路径；写/合入/评审属 PR 写工具票（pi-onedev#36 未落地），本叶不冒充。失败走结构化信封（AUTH / NOT_FOUND / UPSTREAM / CANCELLED），按 code 分支。",
+			"promptSnippet": "OneDev pull requests: list/detail (read-only)",
+			"parameters": {
+				"type": "object",
+				"properties": {
+					"pullId": {
+						"type": "number",
+						"description": "pulls get: PR ID"
+					},
+					"query": {
+						"type": "string",
+						"description": "pulls: 查询语法过滤字符串"
+					},
+					"limit": {
+						"type": "number",
+						"description": "列表查询最大条数 (默认 50)",
+						"default": 50
+					},
+					"account": {
+						"type": "string",
+						"description": "Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+					}
+				}
+			},
+			"executeArity": 3,
+			"executeDigest": "0774bd4ae41c337c2e64236e569578f7d037035db29e8cbb02d6d7e0d9c35050",
+			"exposure": "deferred",
+			"outputSchema": {
+				"type": "object",
+				"properties": {
+					"text": {
+						"type": "string",
+						"description": "非 JSON 载荷的原文（裸错误字符串 / 数组载荷一律装进这个键，避免输出不是对象）"
+					},
+					"status": {
+						"type": "string",
+						"description": "错误信封：恒为 \"error\"（成功载荷不带该键）"
+					},
+					"code": {
+						"type": "string",
+						"description": "错误信封：机器可分支的错误码"
+					},
+					"message": {
+						"type": "string",
+						"description": "错误信封：面向人的成品文案"
+					},
+					"hint": {
+						"type": "string",
+						"description": "错误信封：可选的行动指引"
+					}
+				},
+				"additionalProperties": true,
+				"description": "基础输出信封：成功时是载荷对象；裸文本/数组载荷装进 text；失败时是 {status,code,message,hint?} 错误信封"
+			}
+		},
+		{
+			"name": "onedev_build",
+			"label": "OneDev Build",
+			"description": "onedev_build(...) — 读 OneDev 构建：列表（query/limit）、单条状态（buildId）或构建日志（buildId + buildLogs:true → GET /builds/{id}/log）。日志是流式/二进制载荷，中断会以 UPSTREAM / CANCELLED 信封出现；只读面，触发 CI 不在此叶。失败按 code 分支（AUTH / NOT_FOUND / UPSTREAM / CANCELLED）。",
+			"promptSnippet": "OneDev builds: list/status/logs (read-only)",
+			"parameters": {
+				"type": "object",
+				"properties": {
+					"buildId": {
+						"type": "number",
+						"description": "builds get/logs: 构建 ID"
+					},
+					"buildLogs": {
+						"type": "boolean",
+						"description": "builds: 是否抓取构建日志流 (默认 false)"
+					},
+					"query": {
+						"type": "string",
+						"description": "builds: 查询语法过滤字符串"
+					},
+					"limit": {
+						"type": "number",
+						"description": "列表查询最大条数 (默认 50)",
+						"default": 50
+					},
+					"account": {
+						"type": "string",
+						"description": "Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+					}
+				}
+			},
+			"executeArity": 3,
+			"executeDigest": "77a4b39837f292604705c0749723a894a35028616552bc82d06dc603b3d8a136",
+			"exposure": "deferred",
+			"outputSchema": {
+				"type": "object",
+				"properties": {
+					"text": {
+						"type": "string",
+						"description": "非 JSON 载荷的原文（裸错误字符串 / 数组载荷一律装进这个键，避免输出不是对象）"
+					},
+					"status": {
+						"type": "string",
+						"description": "错误信封：恒为 \"error\"（成功载荷不带该键）"
+					},
+					"code": {
+						"type": "string",
+						"description": "错误信封：机器可分支的错误码"
+					},
+					"message": {
+						"type": "string",
+						"description": "错误信封：面向人的成品文案"
+					},
+					"hint": {
+						"type": "string",
+						"description": "错误信封：可选的行动指引"
+					}
+				},
+				"additionalProperties": true,
+				"description": "基础输出信封：成功时是载荷对象；裸文本/数组载荷装进 text；失败时是 {status,code,message,hint?} 错误信封"
+			}
+		},
+		{
+			"name": "onedev_plan",
+			"label": "OneDev Plan",
+			"description": "onedev_plan(action[, ...]) — OneDev 规划与流水面。action: iterations | projects | worklog | audit。特性：① iterations 看板迭代周期与进度 + **工单排期**（list 工单所属迭代 / get 按 id / schedule 需 ref+iterationIds / unschedule 清空）；② projects 查找项目、取 cloneUrl 或创建项目；③ worklog 工时（list 读消耗流水 / log 填一条消耗 / estimate 覆写预估，406 能力缺口与 403 无权限分别结论）；④ audit 变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）。失败：结构化信封按 code 分支。",
+			"promptSnippet": "OneDev plan: iterations/projects/worklog/audit",
 			"parameters": {
 				"type": "object",
 				"required": ["action"],
 				"properties": {
 					"action": {
 						"anyOf": [
-							{
-								"type": "string",
-								"const": "pulls"
-							},
-							{
-								"type": "string",
-								"const": "builds"
-							},
 							{
 								"type": "string",
 								"const": "iterations"
@@ -712,43 +824,14 @@
 							},
 							{
 								"type": "string",
-								"const": "context"
-							},
-							{
-								"type": "string",
-								"const": "attachment"
-							},
-							{
-								"type": "string",
-								"const": "audit"
-							},
-							{
-								"type": "string",
 								"const": "worklog"
 							},
 							{
 								"type": "string",
-								"const": "schema"
+								"const": "audit"
 							}
 						],
-						"description": "Act action: pulls | builds | iterations | projects | context | attachment | audit | worklog | schema"
-					},
-					"contextAction": {
-						"anyOf": [
-							{
-								"type": "string",
-								"const": "whoami"
-							},
-							{
-								"type": "string",
-								"const": "health"
-							},
-							{
-								"type": "string",
-								"const": "config"
-							}
-						],
-						"description": "context: 子动作 whoami | health | config"
+						"description": "Plan action: iterations | projects | worklog | audit"
 					},
 					"account": {
 						"type": "string",
@@ -760,19 +843,7 @@
 					},
 					"ref": {
 						"type": "string",
-						"description": "工单/项目引用"
-					},
-					"pullId": {
-						"type": "number",
-						"description": "pulls get: PR ID"
-					},
-					"buildId": {
-						"type": "number",
-						"description": "builds get/logs: 构建 ID"
-					},
-					"buildLogs": {
-						"type": "boolean",
-						"description": "builds: 是否抓取构建日志流 (默认 false)"
+						"description": "工单引用"
 					},
 					"iterationId": {
 						"type": "number",
@@ -814,10 +885,6 @@
 						"type": "string",
 						"description": "projects create: 项目描述"
 					},
-					"query": {
-						"type": "string",
-						"description": "pulls/builds: 查询语法过滤字符串"
-					},
 					"limit": {
 						"type": "number",
 						"description": "列表查询最大条数 (默认 50)",
@@ -827,14 +894,6 @@
 						"type": "number",
 						"description": "audit: 0-based 窗口起点（作用在排序之后）",
 						"default": 0
-					},
-					"attachmentPath": {
-						"type": "string",
-						"description": "attachment: 本机文件路径（本工具不做远程抓取；上限 64MB）"
-					},
-					"attachmentName": {
-						"type": "string",
-						"description": "attachment: 覆盖上传名（默认 basename；不得含 / \\ .. 与控制字符）"
 					},
 					"auditOrder": {
 						"anyOf": [
@@ -873,6 +932,86 @@
 					"note": {
 						"type": "string",
 						"description": "worklog log: 工时备注（<=1000 字符）"
+					}
+				}
+			},
+			"executeArity": 3,
+			"executeDigest": "adb21af63d599bdcbe4224912765e663f68551719a3d4e8799d0d3cab9d457c2",
+			"exposure": "deferred",
+			"outputSchema": {
+				"type": "object",
+				"properties": {
+					"text": {
+						"type": "string",
+						"description": "非 JSON 载荷的原文（裸错误字符串 / 数组载荷一律装进这个键，避免输出不是对象）"
+					},
+					"status": {
+						"type": "string",
+						"description": "错误信封：恒为 \"error\"（成功载荷不带该键）"
+					},
+					"code": {
+						"type": "string",
+						"description": "错误信封：机器可分支的错误码"
+					},
+					"message": {
+						"type": "string",
+						"description": "错误信封：面向人的成品文案"
+					},
+					"hint": {
+						"type": "string",
+						"description": "错误信封：可选的行动指引"
+					}
+				},
+				"additionalProperties": true,
+				"description": "基础输出信封：成功时是载荷对象；裸文本/数组载荷装进 text；失败时是 {status,code,message,hint?} 错误信封"
+			}
+		},
+		{
+			"name": "onedev_meta",
+			"label": "OneDev Meta",
+			"description": "onedev_meta(action[, ...]) — OneDev 环境自检与契约自省。action: context | schema。特性：① context 会话与环境（whoami 身份 / health 连通性 / config 配置面），失败面是鉴权与配置；② schema 契约自省（fields 字段池 / links 链接名 / query 查询 DSL / commit-rules 提交规范 / issue-settings 管理员视图 / all 能力矩阵），矩阵里 403≠404 分别结论。触发：开工前探明身份与配置、字段池与查询语法自省。失败：结构化信封按 code 分支。",
+			"promptSnippet": "OneDev meta: context (whoami/health/config) + schema introspection",
+			"parameters": {
+				"type": "object",
+				"required": ["action"],
+				"properties": {
+					"action": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "context"
+							},
+							{
+								"type": "string",
+								"const": "schema"
+							}
+						],
+						"description": "Meta action: context | schema"
+					},
+					"account": {
+						"type": "string",
+						"description": "Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+					},
+					"project": {
+						"type": "string",
+						"description": "Default project scope (flat projectPath). REQUIRED for bare refs (\"#12\" or \"12\") — without it they cannot be located; omit when every ref is the complete \"projectPath#number\" form."
+					},
+					"contextAction": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "whoami"
+							},
+							{
+								"type": "string",
+								"const": "health"
+							},
+							{
+								"type": "string",
+								"const": "config"
+							}
+						],
+						"description": "context: 子动作 whoami | health | config"
 					},
 					"schemaAction": {
 						"anyOf": [
@@ -915,7 +1054,68 @@
 				}
 			},
 			"executeArity": 3,
-			"executeDigest": "cb15e66b5a5d43d70bbdc076bd80e8d86c8bf8869c13b233b55cfa2cf6d81ce0",
+			"executeDigest": "9898a5b35dbc5ab0c2e480d4415ec064e566e7816f07f1bdd572a722ae447dad",
+			"exposure": "deferred",
+			"outputSchema": {
+				"type": "object",
+				"properties": {
+					"text": {
+						"type": "string",
+						"description": "非 JSON 载荷的原文（裸错误字符串 / 数组载荷一律装进这个键，避免输出不是对象）"
+					},
+					"status": {
+						"type": "string",
+						"description": "错误信封：恒为 \"error\"（成功载荷不带该键）"
+					},
+					"code": {
+						"type": "string",
+						"description": "错误信封：机器可分支的错误码"
+					},
+					"message": {
+						"type": "string",
+						"description": "错误信封：面向人的成品文案"
+					},
+					"hint": {
+						"type": "string",
+						"description": "错误信封：可选的行动指引"
+					}
+				},
+				"additionalProperties": true,
+				"description": "基础输出信封：成功时是载荷对象；裸文本/数组载荷装进 text；失败时是 {status,code,message,hint?} 错误信封"
+			}
+		},
+		{
+			"name": "onedev_attach",
+			"label": "OneDev Attach",
+			"description": "onedev_attach(...) — 上传二进制证据到 OneDev 工单附件（octet-stream 原始字节，上限 64MB），回可引用的相对 URL + markdown 片段。ref + attachmentPath 必填；attachmentName 可覆盖上传名（默认 basename；不得含 / \\\\ .. 与控制字符，否则零请求 VALIDATION）。本机文件路径直传，不做远程抓取。失败面：VALIDATION（超限 / 类型 / 名字非法）+ NOT_FOUND + WIRE_HYGIENE + UPSTREAM。",
+			"promptSnippet": "OneDev attachment: upload binary evidence (octet-stream, 64MB)",
+			"parameters": {
+				"type": "object",
+				"properties": {
+					"ref": {
+						"type": "string",
+						"description": "工单引用（附件挂到该工单）"
+					},
+					"attachmentPath": {
+						"type": "string",
+						"description": "attachment: 本机文件路径（本工具不做远程抓取；上限 64MB）"
+					},
+					"attachmentName": {
+						"type": "string",
+						"description": "attachment: 覆盖上传名（默认 basename；不得含 / \\\\ .. 与控制字符）"
+					},
+					"project": {
+						"type": "string",
+						"description": "Default project scope (flat projectPath). REQUIRED for bare refs (\"#12\" or \"12\") — without it they cannot be located; omit when every ref is the complete \"projectPath#number\" form."
+					},
+					"account": {
+						"type": "string",
+						"description": "Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+					}
+				}
+			},
+			"executeArity": 3,
+			"executeDigest": "7cc16a508f891c8d0b68ca3a2f26e2811d85c6967cbb8b86c59216ef24bdc741",
 			"exposure": "deferred",
 			"outputSchema": {
 				"type": "object",

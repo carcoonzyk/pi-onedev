@@ -44,7 +44,7 @@ function configError(message: string): OneDevError {
 // vNext wayfinder state config: closedStates / reopenState
 // ---------------------------------------------------------------------------
 
-/** Terminal state names treated as "closed" by onedev_ready + close. */
+/** Terminal state names treated as "closed" by onedev_frontier + close. */
 export const DEFAULT_CLOSED_STATES = ["Closed"];
 /** Target state name for reopen. */
 export const DEFAULT_REOPEN_STATE = "Open";

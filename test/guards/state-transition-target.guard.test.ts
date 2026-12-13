@@ -45,8 +45,8 @@ interface ToolDef {
 	) => Promise<{ content: [{ text: string }] }>;
 }
 
-/** 工具注册面（本票只碰 issue + act 两个）。 */
-function loadTool(name: "onedev_issue" | "onedev_act"): ToolDef {
+/** 工具注册面（本票只碰 `onedev_issue`；`onedev_act` 已按 pi-onedev#214 五面拆出退场）。 */
+function loadTool(name: "onedev_issue"): ToolDef {
 	const defs: ToolDef[] = [];
 	(register as (api: unknown) => void)({
 		on() {},
@@ -77,7 +77,6 @@ const CANDIDATES = ["In Progress", "In Review", "Closed", "Discarded", "Open"];
 
 interface Env {
 	issue: ToolDef;
-	act: ToolDef;
 	srv: FakeIssueServer;
 }
 
@@ -90,7 +89,7 @@ async function withWorld(
 	// 业务配置（别名/多终态）+ 这台假上游 = 同一份 0600 配置（夹具负责 defaultAccount/accounts）。
 	installBusinessEnv({ server: srv.base, config: cfg as Record<string, unknown> });
 	try {
-		await fn({ issue: loadTool("onedev_issue"), act: loadTool("onedev_act"), srv });
+		await fn({ issue: loadTool("onedev_issue"), srv });
 	} finally {
 		await srv.stop();
 	}

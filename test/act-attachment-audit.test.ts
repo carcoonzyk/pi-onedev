@@ -1,5 +1,7 @@
 /**
- * 判据：工单**证据链面**（pi-onedev#64）—— 二进制附件上传 + 变更审计时间线。
+ * 判据：工单**证据链面**（pi-onedev#64）—— 二进制附件上传（`onedev_attach`）+ 变更审计
+ * 时间线（`onedev_plan action:"audit"`）。pi-onedev#214：旧的 `onedev_act` 五面拆出后，
+ * 判据一字不改，只把调用面搬到新叶。
  *
  * ---------------------------------------------------------------------------
  * 每个轴为什么这样断言
@@ -43,7 +45,7 @@ interface ToolDef {
 	) => Promise<{ content: [{ text: string }] }>;
 }
 
-function loadActTool(): ToolDef {
+function loadTool(name: string): ToolDef {
 	const defs: ToolDef[] = [];
 	(register as (api: unknown) => void)({
 		on() {},
@@ -53,8 +55,8 @@ function loadActTool(): ToolDef {
 		registerCommand() {},
 		async notify() {},
 	});
-	const def = defs.find((d) => d.name === "onedev_act");
-	if (!def) throw new Error("onedev_act not registered");
+	const def = defs.find((d) => d.name === name);
+	if (!def) throw new Error(`${name} not registered`);
 	return def;
 }
 
@@ -72,8 +74,11 @@ async function withActServer<T>(
 	}
 }
 
-async function callAct(params: Record<string, unknown>): Promise<Record<string, unknown>> {
-	const res = await loadActTool().execute("t", params);
+async function callTool(
+	name: string,
+	params: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+	const res = await loadTool(name).execute("t", params);
 	return JSON.parse(res.content[0].text) as Record<string, unknown>;
 }
 
@@ -155,7 +160,7 @@ describe("#64 附件上传（字节级判据）", () => {
 		await writeFile(filePath, bytes);
 		try {
 			await withActServer({ issues: [issue] }, async (srv) => {
-				const r = await callAct({ action: "attachment", ref: REF, attachmentPath: filePath });
+				const r = await callTool("onedev_attach", { ref: REF, attachmentPath: filePath });
 				expect(srv.uploads).toHaveLength(1);
 				const up = srv.uploads[0];
 				// ① 头：不是 octet-stream 就会被服务端 415（历史真实失败形态）
@@ -184,7 +189,7 @@ describe("#64 附件上传（字节级判据）", () => {
 		try {
 			await withActServer({ issues: [issue] }, async (srv) => {
 				srv.setUploadedName("report_2.html");
-				const r = await callAct({ action: "attachment", ref: REF, attachmentPath: filePath });
+				const r = await callTool("onedev_attach", { ref: REF, attachmentPath: filePath });
 				expect(r.attachmentName).toBe("report_2.html");
 				expect(String(r.url).endsWith("/report_2.html")).toBe(true);
 				// 非图片扩展名给下载式链接，不给 `![]()`
@@ -198,8 +203,7 @@ describe("#64 附件上传（字节级判据）", () => {
 	it("危险文件名在**零请求**下拒绝（VALIDATION），不是发出去再等 4xx", async () => {
 		await withActServer({ issues: [issue] }, async (srv) => {
 			for (const bad of ["../evil.txt", "a/b.txt", "..", "  "]) {
-				const r = await callAct({
-					action: "attachment",
+				const r = await callTool("onedev_attach", {
 					ref: REF,
 					attachmentPath: "/tmp/whatever.txt",
 					attachmentName: bad,
@@ -222,7 +226,7 @@ describe("#64 附件上传（字节级判据）", () => {
 describe("#64 变更审计时间线", () => {
 	it("按时间升序归一，kind/summary/detail 结构化（不是原样回吐 data）", async () => {
 		await withActServer({ issues: [issue], changes: { [ISSUE_ID]: CHANGES } }, async () => {
-			const r = await callAct({ action: "audit", ref: REF });
+			const r = await callTool("onedev_plan", { action: "audit", ref: REF });
 			const changes = r.changes as Record<string, unknown>[];
 			expect(r.totalCount).toBe(5);
 			expect(changes.map((c) => c.id)).toEqual([10, 20, 30, 40, 50]);
@@ -258,14 +262,24 @@ describe("#64 变更审计时间线", () => {
 
 	it("窗口化单一真相：truncated ⇔ returned < totalCount，nextOffset 可续读", async () => {
 		await withActServer({ issues: [issue], changes: { [ISSUE_ID]: CHANGES } }, async () => {
-			const first = await callAct({ action: "audit", ref: REF, limit: 2 });
+			const first = await callTool("onedev_plan", { action: "audit", ref: REF, limit: 2 });
 			expect(first.returned).toBe(2);
 			expect(first.totalCount).toBe(5);
 			expect(first.truncated).toBe(true);
 			expect(first.nextOffset).toBe(2);
-			const second = await callAct({ action: "audit", ref: REF, limit: 2, offset: 2 });
+			const second = await callTool("onedev_plan", {
+				action: "audit",
+				ref: REF,
+				limit: 2,
+				offset: 2,
+			});
 			expect((second.changes as { id: number }[]).map((c) => c.id)).toEqual([30, 40]);
-			const tail = await callAct({ action: "audit", ref: REF, limit: 2, offset: 4 });
+			const tail = await callTool("onedev_plan", {
+				action: "audit",
+				ref: REF,
+				limit: 2,
+				offset: 4,
+			});
 			expect(tail.returned).toBe(1);
 			// truncated 的判据是「窗口未覆盖全部条目」（与评论窗口 #83 同一真相），
 			// **不是**「后面还有更多」——所以尾部窗口也 true，而 nextOffset 为 null。
@@ -276,7 +290,12 @@ describe("#64 变更审计时间线", () => {
 
 	it("order:desc 直接读尾部裁决（与服务端数组顺序无关）", async () => {
 		await withActServer({ issues: [issue], changes: { [ISSUE_ID]: CHANGES } }, async () => {
-			const r = await callAct({ action: "audit", ref: REF, auditOrder: "desc", limit: 2 });
+			const r = await callTool("onedev_plan", {
+				action: "audit",
+				ref: REF,
+				auditOrder: "desc",
+				limit: 2,
+			});
 			expect((r.changes as { id: number }[]).map((c) => c.id)).toEqual([50, 40]);
 			expect(r.order).toBe("desc");
 		});

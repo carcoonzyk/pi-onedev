@@ -34,6 +34,11 @@
  *     **点名该名字与该文件**；只断言 `length > 0` 或 `!== undefined` 不算。
  *   - **声明自带哨兵（Q5）**：不扫的文件不是"忘了"，而是 `EXCLUDED_DOCS` 里机器登记的。
  *
+ * ## 扫描算子住在哪（pi-onedev#214 扩域）
+ * 抽取面（`scanToolNames` / `injectLine` / `ToolNameHit` / 报错格式化）已抽到
+ * `test/support/tool-name-scan.ts`，与 `skill-tool-names.guard`（`skills/pi-onedev/**` 域）
+ * 共用同一份算子 —— 两条守卫判同一不变量，正则只有一份。
+ *
  * ## 为什么不放在 `npm run check` 里而放在 vitest
  * 静态守卫在本仓统一走 vitest（同一条 `test` 腿覆盖），避免"加了腿却不进 REQUIRED_LEGS"。
  */
@@ -41,6 +46,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { EXPECTED_ONEDEV_TOOLS } from "../../dist/tool-surface.js";
+import { type ToolNameHit, injectLine, scanToolNames } from "../support/tool-name-scan.js";
 
 interface ScannedDoc {
 	/** 仓库相对路径（报错文案与断言都用它，保证可直接跳行核对）。 */
@@ -85,36 +91,6 @@ const EXCLUDED_DOCS: readonly { rel: string; reason: string }[] = [
 	},
 ];
 
-/**
- * 文档里一次 `onedev_*` 记号出现的现场。
- * `line` 是 1-based 行号（报错要能直接跳到那一行）。
- */
-interface ToolNameHit {
-	name: string;
-	line: number;
-	text: string;
-}
-
-/**
- * `onedev_` 后必须紧跟**小写字母**：于是 `onedev_*`（家族通配）与裸 `onedev_` 不算名字。
- * 这不是漏扫——`onedev_*` 是文档里对"整族工具"的合法提法，把它算成名字必然误报；
- * 但"只写通配不给具体名"会被覆盖轴抓住（见下方反证 M6）。
- */
-const TOOL_NAME_RE = /\bonedev_[a-z][a-z0-9_]*/g;
-
-/** 全量抽取：逐行、全文件、无位置哨兵。 */
-function scanToolNames(text: string): ToolNameHit[] {
-	const hits: ToolNameHit[] = [];
-	const lines = text.split("\n");
-	for (let i = 0; i < lines.length; i += 1) {
-		const lineText = lines[i];
-		for (const m of lineText.matchAll(TOOL_NAME_RE)) {
-			hits.push({ name: m[0], line: i + 1, text: lineText.trim() });
-		}
-	}
-	return hits;
-}
-
 interface Violation extends ToolNameHit {
 	doc: string;
 	reason: string;
@@ -147,13 +123,6 @@ function reportUnknown(v: Violation[]): string {
 		`${v.length} 处工具名不在 EXPECTED_ONEDEV_TOOLS 白名单内：`,
 		...v.map((x) => `  ${x.doc}:${x.line} \`${x.name}\` —— ${x.reason}\n    该行：${x.text}`),
 	].join("\n");
-}
-
-/** 在 1-based `atLine` 之前插入一行，返回新文本（模拟真实漂移，不改真实文件）。 */
-function injectLine(text: string, atLine: number, lineText: string): string {
-	const lines = text.split("\n");
-	lines.splice(atLine - 1, 0, lineText);
-	return lines.join("\n");
 }
 
 /** pi-onedev#54 删掉、但曾在文档里被当作 API 教学的 6 个名字（含复数口误）。 */
@@ -265,13 +234,13 @@ describe("guard: 文档里的 onedev_* 名字必须在注册面内（pi-onedev#9
 		}
 	});
 
-	it("🔴 反证 M2：抹掉某份文档里的 onedev_ready，覆盖轴必须点名 onedev_ready", () => {
+	it("🔴 反证 M2：抹掉某份文档里的 onedev_frontier，覆盖轴必须点名 onedev_frontier", () => {
 		const readme = docOf("README.md");
-		const stripped = readme.text.split("onedev_ready").join("readiness-probe");
+		const stripped = readme.text.split("onedev_frontier").join("readiness-probe");
 		expect(
 			findUnknownToolNames({ rel: readme.rel, text: stripped }, EXPECTED_ONEDEV_TOOLS)
 		).toEqual([]);
-		expect(findUndeclaredTools(stripped, EXPECTED_ONEDEV_TOOLS)).toEqual(["onedev_ready"]);
+		expect(findUndeclaredTools(stripped, EXPECTED_ONEDEV_TOOLS)).toEqual(["onedev_frontier"]);
 	});
 
 	it("🔴 反证 M3：白名单被清空时必须判红而不是 [] ⊆ [] 恒绿", () => {

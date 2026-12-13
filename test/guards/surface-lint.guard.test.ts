@@ -136,7 +136,7 @@ describe("真实仓：三谓词恒绿（既不是恒红，也不是空跑）", (
 
 describe("P1 删槽 ⇒ 交叉校验红（走真 census，不拼假数组）", () => {
 	it("🔴 删槽（map 少一条槽）⇒ 判红并点名该槽 + 分叶配额出声", () => {
-		const key = "onedev_act.audit";
+		const key = "onedev_plan.audit";
 		const saved = mutableSlots[key];
 		try {
 			delete mutableSlots[key];
@@ -151,11 +151,11 @@ describe("P1 删槽 ⇒ 交叉校验红（走真 census，不拼假数组）", (
 	});
 
 	it("🔴 map 多一条幽灵槽 ⇒ `幽灵槽` 方向也出声（双向对账）", () => {
-		const key = "onedev_act.ghostSlot";
+		const key = "onedev_plan.ghostSlot";
 		try {
 			mutableSlots[key] = "meta";
 			const { problems } = censusVerdict(slots);
-			expect(problems.some((p) => p.includes("幽灵槽 onedev_act.ghostSlot"))).toBe(true);
+			expect(problems.some((p) => p.includes("幽灵槽 onedev_plan.ghostSlot"))).toBe(true);
 		} finally {
 			delete mutableSlots[key];
 		}
@@ -167,16 +167,16 @@ describe("P2 键集守卫（不多不少不重、每格非空；语义对错不�
 	const base = () => structuredClone(rows);
 
 	it("🔴 删一行举证 ⇒ 点名 `缺少举证行 <slot>`", () => {
-		const next = base().filter((r) => r.slot !== "onedev_act.worklog");
+		const next = base().filter((r) => r.slot !== "onedev_plan.worklog");
 		const problems = evidenceVerdict({ slots, rows: next, leafOf });
-		expect(problems).toContain("缺少举证行 onedev_act.worklog（键集守卫：删一行即红）");
+		expect(problems).toContain("缺少举证行 onedev_plan.worklog（键集守卫：删一行即红）");
 	});
 
 	it("🔴 幽灵行 / 重复行 ⇒ 各自点名（多一行与写两遍都不是合规）", () => {
-		const ghost = [...base(), { ...base()[0], slot: "onedev_act.phantom" }];
+		const ghost = [...base(), { ...base()[0], slot: "onedev_plan.phantom" }];
 		expect(
 			evidenceVerdict({ slots, rows: ghost, leafOf }).some((p) =>
-				p.includes("幽灵举证行 onedev_act.phantom")
+				p.includes("幽灵举证行 onedev_plan.phantom")
 			)
 		).toBe(true);
 		const duped = [...base(), base()[0]];
@@ -192,7 +192,7 @@ describe("P2 键集守卫（不多不少不重、每格非空；语义对错不�
 			evidenceVerdict({ slots, rows: wrongLeaf, leafOf }).some((p) => p.includes("叶不一致"))
 		).toBe(true);
 		const wrongTool = base();
-		wrongTool[0] = { ...wrongTool[0], tool: "onedev_act" };
+		wrongTool[0] = { ...wrongTool[0], tool: "onedev_plan" };
 		expect(
 			evidenceVerdict({ slots, rows: wrongTool, leafOf }).some((p) => p.includes("tool 列漂移"))
 		).toBe(true);
@@ -376,11 +376,11 @@ describe("缺表 / 坏表 ⇒ fail-closed（防空集恒真）", () => {
 		const root = fixture();
 		writeRows(
 			root,
-			rows.filter((r) => r.slot !== "onedev_act.schema")
+			rows.filter((r) => r.slot !== "onedev_meta.schema")
 		);
 		const r = runScript(["--root", root]);
 		expect(r.status, r.out).toBe(1);
 		expect(r.out).toContain("SURFACE: HAS RED");
-		expect(r.out).toContain("缺少举证行 onedev_act.schema");
+		expect(r.out).toContain("缺少举证行 onedev_meta.schema");
 	});
 });

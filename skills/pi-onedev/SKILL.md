@@ -21,11 +21,15 @@ OneDev 施工闭环与工程记忆中枢。支持工单全生命周期、子母�
 | --- | --- | --- |
 | `onedev_issue` | tool | 查看/创建/更新/关闭工单（含子母工单直挂与树状回读）；改工单字段 `fields:{Type/Priority/Build/Assignees}`（与实例字段池同名；create 随建单写入，close/reopen 的 `fields` 是工作流 promptFields，语义不同）；工单域的认领（claim）/ 关系边（link）/ 检索（search，与 list 同一条读路径） |
 | `onedev_comment` | tool | 重大架构决策（ADR）、排障反转铁证、门禁测试留痕（施工事实唯一锚点） |
-| `onedev_ready` | tool | 扫描 Wayfinder 就绪前沿（无阻塞、未指派、叶子工单） |
-| `onedev_act` | tool | 平台运维聚合：PR / CI 日志 / 迭代 / 项目查询 / 上下文 / 附件 / 审计 / 工时 / schema |
+| `onedev_frontier` | tool | 扫描 Wayfinder 就绪前沿（已关闭/已认领/被 open 入边阻塞/非叶子均排除；`project` 或 `mapRef` 锚定扫描域） |
+| `onedev_pull` | tool | 拉取请求面：列表 / 详情（只读；单动作叶，无 action 开关） |
+| `onedev_build` | tool | 构建面：列表 / 单次状态 / 构建日志（只读；单动作叶，无 action 开关） |
+| `onedev_plan` | tool | 规划面 `action`：iterations（迭代 list/get/schedule/unschedule）\| projects \| worklog（流水/填报/预估工时）\| audit（变更审计） |
+| `onedev_meta` | tool | 自省面 `action`：context（whoami/health/config 环境自检）\| schema（字段池 / link / 查询 DSL / 提交规范 / 管理员视图） |
+| `onedev_attach` | tool | 附件上传（octet-stream，≤64MB，证据落工单） |
 
 - 单回合内完成批量拆单、拓扑流转等复杂事务 ⇒ 进入 `codemode` 使用 `onedev.*` 高阶方法。
-- 运行期自检 ⇒ 用户命令 `/onedev-doctor`（`registerCommand` 面，**不是**第五个 Agent 工具，故不在上表）。
+- 运行期自检 ⇒ 用户命令 `/onedev-doctor`（`registerCommand` 面，**不是** Agent 工具，故不在上表）。
 
 - 工单引用一律写完整 `projectPath#number`（禁裸数字，防跨项目误改）。
 - 关闭/流转若返回 406，按报错 hint 里的候选状态名重试（实例可自定义状态名）。

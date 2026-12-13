@@ -1,5 +1,5 @@
 /**
- * onedev_ready: frontier composite query for wayfinder.
+ * onedev_frontier: composite query for wayfinder readiness (pi-onedev#214 硬改名自 onedev_ready).
  *
  * ready = non-terminal AND unassigned AND leaf-only AND (optional) inside one
  * map's sub-issue graph AND no open INCOMING blockers.

@@ -28,21 +28,25 @@ pi 编码代理的 OneDev 集成扩展（TypeScript）。工具面对标 `pi-git
 - **多账户约定**: 每个工具带可选 `account` 参数；缺省 `defaultAccount`；未知账户名 → 报错并列出可用账户
 - token 经 HTTP Basic（密码位）发送
 
-## 工具清单（4 个）
+## 工具清单（8 叶 / 24 能力槽）
 
 | 工具 | 操作 | 备注 |
 | --- | --- | --- |
 | onedev_issue | get（`method`：get / get_comments / get_sub_issues / get_parent / get_fields；`depth` 支持 1..N 或 `"all"` 真递归）/ create（`parentRef` 直挂父单、`subIssues` 批量派生）/ update（`descriptionMode` replace·append ＋ `descriptionEdits` 锚点外科编辑 ＋ `targetState` 状态流转）/ close（批量 refs:[], closeMap 可选）/ reopen / list（state·query·offset）/ template / claim / link / search | 读法用 `method` 统一（`tree:true` 仅为等价别名）；`include`/`exclude` 裁剪字段族，`verbose` 降为 `include:["all"]` 语法糖；custom fields 即标签体系；close 内置 Map Guard；`targetState` 收真名或 config `states` 别名（终态目标零 HTTP 被拒 ⇒ 关单入口唯一），流转后回读、被自动流转改写 ⇒ `stateWarning` |
 | onedev_comment | add / list（`limit`·`offset`·`order`） | 客户端窗口化：limit 超上限直接报错，绝不静默钳制 |
-| onedev_ready | **frontier 组合查询** | open + 无未关 blocking 依赖（方向性入边 incoming-only，source 侧不阻断）+ 未指派 + 叶子 + （`mapRef` 给定时）属该地图；阻塞轴**恒开**（link 名 `Blocked By` 默认，`blockingLinkNames` 可覆盖，无关闭口子；实例缺该 spec ⇒ 结构化错误点名，绝不退回未过滤）；**全部判据下推为单条 query（恒 1 请求）**；wayfinder 核心操作 |
-| onedev_act | pulls / builds / iterations / projects / context / attachment / audit / worklog / schema | 平台运维动作聚合（`schema` 提供字段池/链接名/查询 DSL/提交规范自省，能力闸门 403≠404≠406）。工单域的认领 / 关系边 / 检索三个动作已于 `pi-onedev#213` 回并到 `onedev_issue`（同实体同信封；两处只留一条路径） |
+| onedev_frontier | **frontier 组合查询**（无 action 开关，1 槽） | open + 无未关 blocking 依赖（方向性入边 incoming-only，source 侧不阻断）+ 未指派 + 叶子 + （`mapRef` 给定时）属该地图；阻塞轴**恒开**（link 名 `Blocked By` 默认，`blockingLinkNames` 可覆盖，无关闭口子；实例缺该 spec ⇒ 结构化错误点名，绝不退回未过滤）；**全部判据下推为单条 query（恒 1 请求）**；wayfinder 核心操作。旧名 ready 已按 `pi-onedev#214` 硬切 |
+| onedev_pull | 列表 / 详情（无 action 开关，1 槽） | PR 只读面：`pullId` 取单条或 `query`/`limit` 列列表；列表信封 = `{returned, truncated, nextOffset, pulls}` |
+| onedev_build | 列表 / 状态 / 日志（无 action 开关，1 槽） | 构建面：`buildId` + `buildLogs:true` 走 `/streaming/build-logs/{id}` 二进制帧流；日志中断以 UPSTREAM / CANCELLED 信封呈现 |
+| onedev_plan | iterations / projects / worklog / audit（4 槽） | 规划与流水：迭代（list/get/schedule/unschedule）+ 项目（list/get/create）+ 工时（list/log/estimate）+ 审计时间线（`GET /issues/{id}/changes` 归一）。能力闸门 403≠404≠406 |
+| onedev_meta | context / schema（2 槽） | 会话与环境（whoami / health / config）+ 契约自省（字段池 / 链接名 / 查询 DSL / 提交规范 / 管理员视图）。独立成叶的举证见 `pi-onedev#210`：失败面是鉴权/配置/版本，不是资源 404/分页 |
+| onedev_attach | attachment（无 action 开关，1 槽） | `octet-stream` 原始字节上传（≤64MB，不做远程抓取），回下载 URL + markdown 片段；出站路径白名单与文件名校验在零请求处拦截 |
 
-### 次级动作的已实测细节（不因聚合而丢失）
+### 次级动作的已实测细节（五面拆出后仍逐条保留）
 
 - `onedev_issue({action:"link", ...})`: 关系边含 parent-child `specId` 1（source=父侧, target=子侧）与 blocking `specId` 3（方向性入边阻断 incoming-only, source=blocker, target=blocked，已实测确认）；`claim` 可带 `start:true` 认领后切到 config `states.inProgress`（失败分离：`claimed:true` + `stateWarning`）；`search` 与 `list` 同一条读路径（同一信封），只是 `query` 必填
-- `onedev_act({action:"builds", buildLogs:true})`: OneDev 特有；日志走 `/streaming/build-logs/{id}` 二进制帧流解帧为文本，不支持 offset/count，服务端只保留最后 ~1000 条（BuildLogStreamResource.MAX_LOG_ENTRIES）
-- `onedev_act({action:"iterations"})`: 除 list/get 外支持 `schedule`（ref + iterationIds，实体体就是 `List<Long>`）/ `unschedule`；`startDay`/`dueDay` 为 epoch days
-- `onedev_act({action:"attachment"})`: `octet-stream` 原始字节上传（≤64MB，不做远程抓取）；`audit` 归一 `GET /issues/{id}/changes`；`worklog` 的 `minutes` 单位是**分钟**（不是小时）
+- `onedev_build({buildId, buildLogs:true})`: OneDev 特有；日志走 `/streaming/build-logs/{id}` 二进制帧流解帧为文本，不支持 offset/count，服务端只保留最后 ~1000 条（BuildLogStreamResource.MAX_LOG_ENTRIES）
+- `onedev_plan({action:"iterations"})`: 除 list/get 外支持 `schedule`（ref + iterationIds，实体体就是 `List<Long>`）/ `unschedule`；`startDay`/`dueDay` 为 epoch days
+- `onedev_attach({ref, attachmentPath})`: `octet-stream` 原始字节上传（≤64MB，不做远程抓取）；`onedev_plan({action:"audit"})` 归一 `GET /issues/{id}/changes`；`worklog` 的 `minutes` 单位是**分钟**（不是小时）
 
 ## 关键语义
 
@@ -71,7 +75,7 @@ pi 编码代理的 OneDev 集成扩展（TypeScript）。工具面对标 `pi-git
 ## 验收标准
 
 1. `verify_standards` 通过；`npm run build` + tsc strict 零错误
-2. 活实例冒烟各一次真实调用成功: `onedev_act({action:"context"})` / `onedev_act({action:"projects"})` / `onedev_issue({action:"list"})` / `onedev_ready`
+2. 活实例冒烟各一次真实调用成功: `onedev_meta({action:"context"})` / `onedev_plan({action:"projects"})` / `onedev_issue({action:"list"})` / `onedev_frontier`
 3. 单测: config 加载、account 解析、claim 冲突路径（mock HTTP）
 4. 工具面与文档一致：`test/guards/tool-surface-golden.guard.test.ts`（注册面 == 名单）与 `test/guards/docs-tool-names.guard.test.ts`（README / SPEC / issue-tracker 里的 `onedev_*` 名 ⊆ 名单）双 guard 必须同时绿
 

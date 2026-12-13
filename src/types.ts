@@ -22,7 +22,7 @@ export interface AccountCfg {
 export interface RawConfig {
 	defaultAccount?: string;
 	accounts?: Record<string, AccountCfg>;
-	/** vNext: state names treated as terminal/closed by onedev_ready + close. Default ["Closed"]. */
+	/** vNext: state names treated as terminal/closed by onedev_frontier + close. Default ["Closed"]. */
 	closedStates?: string[];
 	/** vNext: target state for reopen. Default "Open". */
 	reopenState?: string;

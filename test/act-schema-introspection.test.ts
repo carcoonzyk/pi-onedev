@@ -1,5 +1,6 @@
 /**
- * 判据：服务端**契约自省**面（pi-onedev#73）。
+ * 判据：服务端**契约自省**面（pi-onedev#73；pi-onedev#214 起调用面 = `onedev_meta`
+ * `action:"schema"` —— 旧 `onedev_act` 已硬切退场）。
  *
  * ---------------------------------------------------------------------------
  * 每个轴为什么这样断言
@@ -35,7 +36,7 @@ interface ToolDef {
 	) => Promise<{ content: [{ text: string }] }>;
 }
 
-function loadActTool(): ToolDef {
+function loadTool(name: string): ToolDef {
 	const defs: ToolDef[] = [];
 	(register as (api: unknown) => void)({
 		on() {},
@@ -45,8 +46,8 @@ function loadActTool(): ToolDef {
 		registerCommand() {},
 		async notify() {},
 	});
-	const def = defs.find((d) => d.name === "onedev_act");
-	if (!def) throw new Error("onedev_act not registered");
+	const def = defs.find((d) => d.name === name);
+	if (!def) throw new Error(`${name} not registered`);
 	return def;
 }
 
@@ -63,8 +64,11 @@ async function withActServer<T>(
 	}
 }
 
-async function callAct(params: Record<string, unknown>): Promise<Record<string, unknown>> {
-	const res = await loadActTool().execute("t", params);
+async function callTool(
+	name: string,
+	params: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+	const res = await loadTool(name).execute("t", params);
 	return JSON.parse(res.content[0].text) as Record<string, unknown>;
 }
 
@@ -106,7 +110,7 @@ const base = { issues: [issue], validIssueFields: VALID_FIELDS, fieldSpecs: FIEL
 describe("#73 字段与链接自省", () => {
 	it("fields：/tod 面 + 管理员端点补结构化枚举（值 + 色值全等）", async () => {
 		await withActServer(base, async () => {
-			const r = await callAct({ action: "schema", schemaAction: "fields" });
+			const r = await callTool("onedev_meta", { action: "schema", schemaAction: "fields" });
 			expect(r.ok).toBe(true);
 			expect(r.count).toBe(2);
 			expect(r.choicesSource).toBe("issue-setting");
@@ -130,7 +134,7 @@ describe("#73 字段与链接自省", () => {
 
 	it("fields：/settings 403 ⇒ 主数据照发 + 枚举从文案解析 + enrichment='forbidden'（不是失败）", async () => {
 		await withActServer({ ...base, settingsStatus: 403 }, async () => {
-			const r = await callAct({ action: "schema", schemaAction: "fields" });
+			const r = await callTool("onedev_meta", { action: "schema", schemaAction: "fields" });
 			// 主数据不受无权限影响：字段面仍然完整可用
 			expect(r.ok).toBe(true);
 			expect(r.count).toBe(2);
@@ -156,7 +160,7 @@ describe("#73 字段与链接自省", () => {
 		await withActServer(
 			{ ...base, validIssueLinks: ["Sub Issues", "Parent Issue", "Related", "Blocks"] },
 			async () => {
-				const r = await callAct({ action: "schema", schemaAction: "links" });
+				const r = await callTool("onedev_meta", { action: "schema", schemaAction: "links" });
 				expect(r.ok).toBe(true);
 				expect(r.count).toBe(4);
 				expect(r.links).toEqual(["Sub Issues", "Parent Issue", "Related", "Blocks"]);
@@ -169,7 +173,11 @@ describe("#73 查询 DSL 与提交规范自省", () => {
 	it("query：默认按 maxChars 截断，totalChars/returnedChars/truncated 三者自洽", async () => {
 		const doc = "A".repeat(10000);
 		await withActServer({ ...base, queryDescription: doc }, async () => {
-			const r = await callAct({ action: "schema", schemaAction: "query", maxChars: 100 });
+			const r = await callTool("onedev_meta", {
+				action: "schema",
+				schemaAction: "query",
+				maxChars: 100,
+			});
 			expect(r.totalChars).toBe(10000);
 			expect(r.returnedChars).toBe(100);
 			expect(r.truncated).toBe(true);
@@ -179,7 +187,7 @@ describe("#73 查询 DSL 与提交规范自省", () => {
 
 	it("commit-rules：未配置 ⇒ applies:false（null 不是空要求）", async () => {
 		await withActServer({ ...base, commitRequirement: null }, async () => {
-			const r = await callAct({
+			const r = await callTool("onedev_meta", {
 				action: "schema",
 				schemaAction: "commit-rules",
 				project: PROJECT,
@@ -196,7 +204,7 @@ describe("#73 查询 DSL 与提交规范自省", () => {
 		await withActServer(
 			{ ...base, commitRequirement: "Commit messages should match Java regex: ^(feat|fix): .*" },
 			async () => {
-				const r = await callAct({
+				const r = await callTool("onedev_meta", {
 					action: "schema",
 					schemaAction: "commit-rules",
 					project: PROJECT,
@@ -214,7 +222,7 @@ describe("#73 查询 DSL 与提交规范自省", () => {
 describe("#73 权限分层：无权限(403) ≠ 端点不存在(404)", () => {
 	it("issue-settings 可读时给出 stateSpecs 与结构化 choice 池", async () => {
 		await withActServer({ ...base, stateSpecs: ["Open", "In Progress", "Closed"] }, async () => {
-			const r = await callAct({ action: "schema", schemaAction: "issue-settings" });
+			const r = await callTool("onedev_meta", { action: "schema", schemaAction: "issue-settings" });
 			expect(r.ok).toBe(true);
 			expect(r.stateSpecs).toEqual(["Open", "In Progress", "Closed"]);
 			const specs = r.fieldSpecs as { name: string; choices: { value: string }[] }[];
@@ -227,7 +235,7 @@ describe("#73 权限分层：无权限(403) ≠ 端点不存在(404)", () => {
 
 	it("403 ⇒ forbidden；404 ⇒ not-found（两次运行必须给出**不同**结论）", async () => {
 		await withActServer({ ...base, settingsStatus: 403 }, async () => {
-			const r = await callAct({ action: "schema", schemaAction: "issue-settings" });
+			const r = await callTool("onedev_meta", { action: "schema", schemaAction: "issue-settings" });
 			expect(r.ok).toBe(false);
 			expect(r.diagnosis).toBe("forbidden");
 			expect(r.httpStatus).toBe(403);
@@ -235,7 +243,7 @@ describe("#73 权限分层：无权限(403) ≠ 端点不存在(404)", () => {
 			expect(r.status).toBeUndefined();
 		});
 		await withActServer({ ...base, missingRoutes: ["settings"] }, async () => {
-			const r = await callAct({ action: "schema", schemaAction: "issue-settings" });
+			const r = await callTool("onedev_meta", { action: "schema", schemaAction: "issue-settings" });
 			expect(r.ok).toBe(false);
 			expect(r.diagnosis).toBe("not-found");
 			expect(r.httpStatus).toBe(404);
@@ -251,7 +259,7 @@ describe("#73 权限分层：无权限(403) ≠ 端点不存在(404)", () => {
 				commitRequirement: "regex",
 			},
 			async () => {
-				const r = await callAct({
+				const r = await callTool("onedev_meta", {
 					action: "schema",
 					schemaAction: "all",
 					project: PROJECT,

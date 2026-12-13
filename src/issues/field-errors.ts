@@ -32,7 +32,7 @@ export type FieldValues = Record<string, unknown>;
 
 /** 自省不通时指路：字段池与枚举值不要靠猜。 */
 export const SCHEMA_HINT =
-	'onedev_act({action:"schema", schemaAction:"fields"}) 可读出本实例的字段池与枚举值';
+	'onedev_meta({action:"schema", schemaAction:"fields"}) 可读出本实例的字段池与枚举值';
 
 /** 稳定 `VALIDATION` 码 + 可执行 hint 的字段类错误。 */
 export function fieldValidation(message: string, hint: string): OneDevError {

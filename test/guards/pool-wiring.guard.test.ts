@@ -87,7 +87,7 @@ describe("guard: W4 传输接线的全域 census（pi-onedev#174）", () => {
 		expect(rels).toContain("src/daemon/pool.ts");
 		// 域外同形反证：非 daemon 的文件也在域内（否则"只有一份"可能只是"只扫了一个目录"）。
 		expect(rels).toContain("src/client.ts");
-		expect(rels).toContain("src/tools/act.ts");
+		expect(rels).toContain("src/tools/plan.ts");
 		expect(filesMatching("noSuchHelperInThisRepo")).toEqual([]);
 	});
 

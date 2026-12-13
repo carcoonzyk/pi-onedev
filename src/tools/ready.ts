@@ -1,5 +1,10 @@
 /**
- * 工具注册：`onedev_ready`（pi-onedev#45 从 `src/index.ts` 拆出）。
+ * 工具注册：`onedev_frontier`（pi-onedev#45 从 `src/index.ts` 拆出；pi-onedev#214 由
+ * `onedev_ready` **硬改名** —— `#204` resolution 13558 §4：命名统一 `onedev_<对象>`，
+ * ready 是形容词、不是对象；旧名不留 alias，别名会造出第二条路径到同一意图。
+ * 模块文件名保留 `ready.ts`（内部实现名，不是声明面），工具名与叶判决以
+ * `src/tool-surface-map.ts` 的 `LEAF_TOOL_NAMES.frontier` 为唯一事实源。
+ *
  * wayfinder 前沿查询：非终态 + 未指派 + 叶子 + （mapRef 给定时）属该地图 + 无开放阻塞链。
  * 自 pi-onedev#72 起阻塞轴也是**服务端谓词**且**恒开**：`blockingLinkNames` 默认
  * `["Blocked By"]`（#97 给 Blocks 补的入边 opposite 名），不再有 "缺省 ⇒ 不过滤" 这个状态，
@@ -14,7 +19,7 @@ import { accountParam, verboseParam } from "../tool-params.js";
 import { BASE_OUTPUT_PROPERTIES, makeClient, run, stateConfig } from "../tool-runtime.js";
 
 /**
- * `onedev_ready` 的**精确**输出 schema（决策 3A 的“写明具体字段”档）。
+ * `onedev_frontier` 的**精确**输出 schema（决策 3A 的“写明具体字段”档）。
  *
  * 载荷键 = `ReadyResult`（`../ready.ts`）的**全部**顶层字段，逐字段加描述；`issues[]` 的
  * 行是 `IssueBrief`（`../types.ts`），列稳定的 8 个键，其余靠 `additionalProperties`。
@@ -54,21 +59,21 @@ const READY_OUTPUT_SCHEMA = Type.Object(
 	},
 	{
 		additionalProperties: true,
-		description: "onedev_ready 输出：前沿载荷 + 基础信封（text / status,code,message,hint）",
+		description: "onedev_frontier 输出：前沿载荷 + 基础信封（text / status,code,message,hint）",
 	}
 );
 
-export function registerReadyTool(api: ExtensionAPI): void {
+export function registerFrontierTool(api: ExtensionAPI): void {
 	// ------------------------------------------------------------------
-	// onedev_ready: wayfinder frontier query
+	// onedev_frontier: wayfinder frontier query
 	// open + no unclosed blocking deps + unassigned
 	// ------------------------------------------------------------------
 	api.registerTool({
-		name: "onedev_ready",
-		label: "OneDev Ready",
+		name: "onedev_frontier",
+		label: "OneDev Frontier",
 		description:
-			'onedev_ready(project | mapRef[, ...]) — wayfinder frontier：非终态（closedStates 配置，默认 ["Closed"]）+ 未指派 + 叶子工单（无 Sub Issues）+ （mapRef 给定时）属于该地图 + 无开放阻塞链。全部下推为单条 query（恒 1 请求，零 per-issue 跟单）。触发：wayfinder 地图推进——找可认领 ticket、查 ready frontier；mapRef 把前沿锚定到某张地图（如 "pi-onedev#84"），省略则按整项目扫描。关键契约（pi-onedev#72）：阻塞过滤恒开且由服务端执行——blockingLinkNames 默认 ["Blocked By"]（#97 给 Blocks 补的入边 opposite 名；写成 "Blocks" 是反向语义），不需要也不能关闭（[] 是 VALIDATION 错误），因此不存在 "忘传就不过滤" 的降级；实例没配该 link spec 时服务端会拒绝，工具报结构化错误点名叫缺哪个并指路 ~administration/settings/issue-links，绝不退回未过滤集合。方向性——仅入边阻塞，自己作为 source 阻塞别人不影响自身就绪。失败：结构化信封按 code 分支。',
-		promptSnippet: "OneDev ready: open+unassigned+unblocked frontier",
+			'onedev_frontier(project | mapRef[, ...]) — 探明 wayfinder 前沿：非终态（closedStates 配置，默认 ["Closed"]）+ 未指派 + 叶子工单（无 Sub Issues）+ （mapRef 给定时）属于该地图 + 无开放阻塞链。全部下推为单条 query（恒 1 请求，零 per-issue 跟单）。触发：wayfinder 地图推进——找可认领 ticket、查 ready frontier；mapRef 把前沿锚定到某张地图（如 "pi-onedev#84"），省略则按整项目扫描。关键契约（pi-onedev#72）：阻塞过滤恒开且由服务端执行——blockingLinkNames 默认 ["Blocked By"]（#97 给 Blocks 补的入边 opposite 名；写成 "Blocks" 是反向语义），不需要也不能关闭（[] 是 VALIDATION 错误），因此不存在 "忘传就不过滤" 的降级；实例没配该 link spec 时服务端会拒绝，工具报结构化错误点名叫缺哪个并指路 ~administration/settings/issue-links，绝不退回未过滤集合。方向性——仅入边阻塞，自己作为 source 阻塞别人不影响自身就绪。失败：结构化信封按 code 分支。',
+		promptSnippet: "OneDev frontier: open+unassigned+unblocked ready issues",
 		// pi-onedev#200：经应用抽屉按需露出（不常驻系统提示词）。
 		exposure: "deferred",
 		parameters: Type.Object({

@@ -60,10 +60,11 @@ console.log("关单结果：", closeResult);
 
 ---
 
-## 配方四：工单域写入用 onedev_issue，平台运维用 onedev_act
+## 配方四：工单域写入用 onedev_issue，运维/自省按对象分叶
 
-工单域的认领与关系边住在工单工具里（pi-onedev#213 回并：同实体、同信封、一条路径）；运维聚合
-（PR / 构建 / 迭代 / 附件 / 审计 / 工时 / 自省）住在 onedev_act。
+工单域的认领与关系边住在工单工具里（pi-onedev#213 回并：同实体、同信封、一条路径）；运维面按
+对象分叶（pi-onedev#214 五面拆出）：PR ⇒ `onedev_pull`、构建 ⇒ `onedev_build`、迭代/项目/工时/审计
+⇒ `onedev_plan`、环境自检与契约自省 ⇒ `onedev_meta`、附件 ⇒ `onedev_attach`。
 
 ```javascript
 // 认领工单（防竞争：check → set → 回读校验）
@@ -82,11 +83,9 @@ await tools.onedev_issue({
 });
 ```
 
-平台运维面（PR / 构建 / 迭代 / 附件 / 审计 / 工时 / 自省）仍在 `onedev_act`：
+运维面按对象直呼（单动作叶**没有** action 开关）：
 
 ```javascript
-await tools.onedev_act({
-  action: "builds",
-  limit: 10
-});
+await tools.onedev_build({ limit: 10 });            // 构建列表
+await tools.onedev_plan({ action: "iterations" }); // 迭代（多动作叶才有 action）
 ```
