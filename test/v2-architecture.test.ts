@@ -139,7 +139,7 @@ afterAll(async () => {
 describe("v2 架构升级：领域宪法的去向（pi-onedev#200）", () => {
 	/**
 	 * 🔴 机制反转的守卫：旧行为是 `before_agent_start` 往 `sections.onedev_protocol` 写宪法。
-	 * 现在宪法是抽屉 App 的 `mustReadRules`，系统提示词里不该再出现它。
+	 * 现在规矩面是抽屉 App 的 `mustReadRules`，系统提示词里不该再出现它。
 	 * 变异靶点：把 `src/index.ts` 的注入 handler 加回去 ⇒ 本条点名 `sections` 判红。
 	 */
 	it("不再向系统提示词注入《OneDev 施工闭环宪法》（收纳到应用抽屉）", () => {
@@ -157,9 +157,9 @@ describe("v2 架构升级：领域宪法的去向（pi-onedev#200）", () => {
 		register(fakeApi as unknown as import("@earendil-works/pi-coding-agent").ExtensionAPI);
 		expect([...handlers.keys()]).not.toContain("before_agent_start");
 
-		// 宪法仍在场上，且仍只有一份原文（只换了投递通道，不是删规则）。
+		// 铁律仍在场上，且仍只有一份原文（只换了投递通道，不是删规则）。
 		expect(ONEDEV_PROTOCOL_SECTION).toContain("工单即施工事实唯一锚点");
-		expect(ONEDEV_PROTOCOL_SECTION).toContain("独立 Reviewer 闭环与无守卫不关单");
+		expect(ONEDEV_PROTOCOL_SECTION).toContain("关单前必读：独立 Reviewer 闭环");
 	});
 });
 
