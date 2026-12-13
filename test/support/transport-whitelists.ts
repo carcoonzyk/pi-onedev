@@ -58,6 +58,7 @@ export const BUSINESS_UDS_FILES: readonly string[] = [
 	"test/guards/confidential.guard.test.ts",
 	"test/guards/description-edits.guard.test.ts",
 	"test/guards/description-mode-wiring.guard.test.ts",
+	"test/guards/issue-domain-merge.guard.test.ts",
 	"test/guards/issue-fields-write.guard.test.ts",
 	"test/guards/issue-templates.guard.test.ts",
 	"test/guards/link-direction.guard.test.ts",

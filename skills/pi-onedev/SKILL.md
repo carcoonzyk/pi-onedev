@@ -19,10 +19,10 @@ OneDev 施工闭环与工程记忆中枢。支持工单全生命周期、子母�
 
 | 工具 | 类型 | 何时用 |
 | --- | --- | --- |
-| `onedev_issue` | tool | 查看/创建/更新/关闭工单（含子母工单直挂与树状回读）；改工单字段 `fields:{Type/Priority/Build/Assignees}`（与实例字段池同名；create 随建单写入，close/reopen 的 `fields` 是工作流 promptFields，语义不同） |
+| `onedev_issue` | tool | 查看/创建/更新/关闭工单（含子母工单直挂与树状回读）；改工单字段 `fields:{Type/Priority/Build/Assignees}`（与实例字段池同名；create 随建单写入，close/reopen 的 `fields` 是工作流 promptFields，语义不同）；工单域的认领（claim）/ 关系边（link）/ 检索（search，与 list 同一条读路径） |
 | `onedev_comment` | tool | 重大架构决策（ADR）、排障反转铁证、门禁测试留痕（施工事实唯一锚点） |
 | `onedev_ready` | tool | 扫描 Wayfinder 就绪前沿（无阻塞、未指派、叶子工单） |
-| `onedev_act` | tool | 次级动作聚合：认领 / 连线 / PR / CI 日志 / 迭代 / 项目查询 / 检索 / 上下文 / 附件 / 审计 / 工时 / schema |
+| `onedev_act` | tool | 平台运维聚合：PR / CI 日志 / 迭代 / 项目查询 / 上下文 / 附件 / 审计 / 工时 / schema |
 
 - 单回合内完成批量拆单、拓扑流转等复杂事务 ⇒ 进入 `codemode` 使用 `onedev.*` 高阶方法。
 - 运行期自检 ⇒ 用户命令 `/onedev-doctor`（`registerCommand` 面，**不是**第五个 Agent 工具，故不在上表）。

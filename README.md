@@ -8,8 +8,8 @@ OneDev 集成扩展 for [Pi](https://pi.dev/) —— **4 个工具**（`onedev_i
 
 ## Features
 
-- **4 工具唯一注册面**：`onedev_issue`（生命周期＋子母工单树）/ `onedev_comment`（ADR、反证、门禁证据留痕）/ `onedev_ready`（wayfinder 就绪前沿）/ `onedev_act`（平台运维聚合，12 个 action）。`#54` 收敛前的 11 个原子工具已不存在
-- **认领防竞争**：`onedev_act({action:"claim"})` 走 check→set→verify 三步，争用时返回持有人而非静默失败
+- **4 工具唯一注册面**：`onedev_issue`（生命周期＋子母工单树＋认领/关系边/检索）/ `onedev_comment`（ADR、反证、门禁证据留痕）/ `onedev_ready`（wayfinder 就绪前沿）/ `onedev_act`（平台运维聚合，9 个 action）。`#54` 收敛前的 11 个原子工具已不存在
+- **认领防竞争**：`onedev_issue({action:"claim"})` 走 check→set→verify 三步，争用时返回持有人而非静默失败（`pi-onedev#213` 从 `onedev_act` 回并：工单域的写入住在工单工具里）
 - **frontier 查询**：`onedev_ready` 直达「非终态＋未指派＋叶子＋无开放阻塞」前沿（wayfinder 核心操作）；阻塞轴**恒开且由服务端判定**（默认 link 名 `Blocked By`，没有关闭口子；实例没配该 spec 时结构化报错点名缺哪个，绝不退回未过滤集合），`mapRef` 把前沿锚定到某张地图
 - **子母工单一等公民**：建票即挂边——`parentRef` 直挂父工单、`subIssues` 批量派生；读树用 `method:"get_sub_issues"` ＋ `depth:"all"`（真递归，超节点预算回 `truncated:true`）
 - **成批与留痕**：`close` 接受 `refs[]` 批量关闭并内置 Map Guard（防服务端工作流连带误关父地图），流转可带评论留痕；评论读取客户端窗口化（`limit` / `offset` / `order`）
@@ -49,10 +49,10 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 
 | 工具 | Tier | 用途 |
 | --- | --- | --- |
-| `onedev_issue` | 1 | `get`（`method` 选读法：get / get_comments / get_sub_issues / get_parent / get_fields；`include`/`exclude` 裁剪字段族）· `create`（`parentRef` 直挂父票、`subIssues` 批量派生、`templateKind` 模板回填、`fields` 工单字段）· `update`（`descriptionMode` ＋ `descriptionEdits` 锚点外科编辑 ＋ `fields` 工单字段（Type/Priority/Build/Assignees，写后回读校验）＋ `targetState` 状态流转（真名或 `states` 别名，回读告警））· `close`（单个 `ref` 或批量 `refs[]`，内置 Map Guard）· `reopen` · `list` · `template` |
+| `onedev_issue` | 1 | `get`（`method` 选读法：get / get_comments / get_sub_issues / get_parent / get_fields；`include`/`exclude` 裁剪字段族）· `create`（`parentRef` 直挂父票、`subIssues` 批量派生、`templateKind` 模板回填、`fields` 工单字段）· `update`（`descriptionMode` ＋ `descriptionEdits` 锚点外科编辑 ＋ `fields` 工单字段（Type/Priority/Build/Assignees，写后回读校验）＋ `targetState` 状态流转（真名或 `states` 别名，回读告警））· `close`（单个 `ref` 或批量 `refs[]`，内置 Map Guard）· `reopen` · `list` · `template` · `claim`（可选 `start:true` 认领后切到 `states.inProgress`，流转失败只告 `stateWarning`）· `link`（add / list / remove）· `search`（DSL 检索；与 `list` 同一条读路径、同一信封） |
 | `onedev_comment` | 1 | `add` / `list`（窗口化：`limit` / `offset` / `order`） |
 | `onedev_ready` | 1 | 非终态＋未指派＋叶子＋无阻塞 frontier；阻塞轴恒开且下推（默认 link 名 `Blocked By`，`blockingLinkNames` 可覆盖），`mapRef` 锚定到某张地图；**全部判据（含阻塞）下推为单条 query（恒 1 请求、零 per-issue 跟单）**，另支持 `titlePrefix` / `query` / `closedStates` 服务端过滤 |
-| `onedev_act` | 2 | 运维聚合：`claim`（可选 `start:true` 认领后切到 `states.inProgress`，流转失败只告 `stateWarning`）· `link`（add / list / remove）· `pulls` · `builds` · `iterations`（含排期与工时同源）· `projects` · `search` · `context`（whoami / health / config）· `attachment`（二进制证据上传）· `audit`（变更时间线）· `worklog`（工时）· `schema`（契约自省） |
+| `onedev_act` | 2 | 平台运维聚合：`pulls` · `builds` · `iterations`（含排期与工时同源）· `projects` · `context`（whoami / health / config）· `attachment`（二进制证据上传）· `audit`（变更时间线）· `worklog`（工时）· `schema`（契约自省） |
 
 查询语言注意：项目路径必须全路径加引号（`"Project" is "infra"`），裸名匹配不到。
 

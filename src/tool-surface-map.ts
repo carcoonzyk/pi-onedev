@@ -24,7 +24,7 @@
  * 本模块是纯数据 + 纯函数：不 import 任何模块、不碰 fs —— "回写"在结构上不成立。
  *
  * ---------------------------------------------------------------------------
- * 槽的身份怎么来（为什么是 `onedev_act.search` 而不是 `search`）
+ * 槽的身份怎么来（为什么是 `onedev_issue.search` 而不是 `search`）
  * ---------------------------------------------------------------------------
  * 槽 id = 今日的**事实坐标**：`<工具名>.<action>`；无 action 开关的工具（`onedev_ready`
  * 是单动作探针）直接用工具名。这样 golden 的 `parameters.properties.action` 能**机械地**
@@ -77,7 +77,8 @@ export const LEAF_TOOL_NAMES = {
  * 同一条纪律：机器守键集与覆盖，人守语义。）
  */
 export const SLOT_TO_LEAF = {
-	// issue 叶（10）：工单域 7 个 action + 从 `onedev_act` 回并的 claim/link/search。
+	// issue 叶（10）：工单域 7 个 action + claim/link/search（pi-onedev#213 已回并到 `onedev_issue`，
+	// 槽 id 跟着工具名走 —— 槽是**事实坐标**，工具改名/搬家当槽跟着改，叶（判决）不动）。
 	"onedev_issue.get": "issue",
 	"onedev_issue.create": "issue",
 	"onedev_issue.update": "issue",
@@ -85,9 +86,9 @@ export const SLOT_TO_LEAF = {
 	"onedev_issue.reopen": "issue",
 	"onedev_issue.list": "issue",
 	"onedev_issue.template": "issue",
-	"onedev_act.claim": "issue",
-	"onedev_act.link": "issue",
-	"onedev_act.search": "issue",
+	"onedev_issue.claim": "issue",
+	"onedev_issue.link": "issue",
+	"onedev_issue.search": "issue",
 	// comment 叶（4）：`edit` 更正 + `delete` 墓碑是独立信封（`#204` §4 保留举证）。
 	"onedev_comment.add": "comment",
 	"onedev_comment.list": "comment",
@@ -235,9 +236,10 @@ export const LEGACY_FACE_CHECKS: readonly LegacyFaceCheck[] = [
 	{ face: "projects", slots: ["onedev_act.projects"], leaf: "plan", shape: "exact", note: null },
 	{ face: "pulls", slots: ["onedev_act.pulls"], leaf: "pull", shape: "exact", note: null },
 	{ face: "builds", slots: ["onedev_act.builds"], leaf: "build", shape: "exact", note: null },
-	// `search` 与 `issue list` 查同一对象（`src/tools/act.ts:352` → `searchOps.searchIssues`）：
-	// `#204` 判据③"每个意图有且仅有最短一条路径"⇒ 必须消重叠，故回并 issue 叶。
-	{ face: "search", slots: ["onedev_act.search"], leaf: "issue", shape: "exact", note: null },
+	// `search` 与 `issue list` 查同一对象：`#204` 判据③"每个意图有且仅有最短一条路径"
+	// ⇒ 必须消重叠。pi-onedev#213 落法 = 回并 issue 叶 + 两者共用 `issueWindow` 这一条读路径
+	// （`src/tools/issue.ts`，信封逐键相同；旧的 `src/search.ts` 第二套 `{count, issues}` 投影已删）。
+	{ face: "search", slots: ["onedev_issue.search"], leaf: "issue", shape: "exact", note: null },
 	{
 		face: "iterations",
 		slots: ["onedev_act.iterations"],
@@ -247,10 +249,10 @@ export const LEGACY_FACE_CHECKS: readonly LegacyFaceCheck[] = [
 	},
 	{
 		face: "links",
-		slots: ["onedev_act.link", "onedev_issue.get"],
+		slots: ["onedev_issue.link", "onedev_issue.get"],
 		leaf: "issue",
 		shape: "split",
-		note: '关系边写入 = onedev_act.link；关系边读取 = onedev_issue.get(include:["links"]) 字段族',
+		note: '关系边写入 = onedev_issue.link（pi-onedev#213 回并）；关系边读取 = onedev_issue.get(include:["links"]) 字段族',
 	},
 	{
 		face: "issues",
@@ -281,7 +283,7 @@ export const LEGACY_FACE_CHECKS: readonly LegacyFaceCheck[] = [
 	},
 	{
 		face: "assignees",
-		slots: ["onedev_issue.get", "onedev_issue.update", "onedev_act.claim"],
+		slots: ["onedev_issue.get", "onedev_issue.update", "onedev_issue.claim"],
 		leaf: "issue",
 		shape: "narrowed",
 		note: 'get = issue.get(include:["fields"])；set/clear = issue.update 的 fields.Assignees（整替写入，写后回读）；claim 保留防竞争（already-yours / 返现持有人）。见 ASSIGNEES_CLEAR_VERDICT',

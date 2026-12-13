@@ -71,10 +71,13 @@ const FIXTURE = {
 
 /** 每个工具**一条**代表调用（只读：不会互相污染夹具状态）。 */
 const CALLS: Array<[string, Record<string, unknown>]> = [
-	["onedev_issue", { action: "get", ref: "demo/proj#1" }],
+	// include:["links"] ⇒ 这一条同时覆盖 `GET /issues/{id}` 与 `GET /issues/{id}/links`（读 + 边两类端点）。
+	["onedev_issue", { action: "get", ref: "demo/proj#1", include: ["links"] }],
 	["onedev_comment", { action: "list", ref: "demo/proj#2" }],
 	["onedev_ready", { project: "demo/proj" }],
-	["onedev_act", { action: "link", linkAction: "list", ref: "demo/proj#1" }],
+	// pi-onedev#213：矩阵是**薄探针**（每工具最多 1 条，`business-uds-transport` 守卫钉住）；
+	// `onedev_issue` 已在首行代表，故 `onedev_act` 取一条只读自省调用（GET /users/me）。
+	["onedev_act", { action: "context", contextAction: "whoami" }],
 ];
 
 interface World {

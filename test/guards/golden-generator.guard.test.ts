@@ -261,8 +261,8 @@ describe("轴⑤（pi-onedev#211）：map ⇄ golden 的 action 枚举交叉校�
 
 	it("槽改名：golden 侧未归位 + map 侧幽灵 ⇒ exit 1 且不写盘", () => {
 		const root = makeFixture();
-		corruptCompiledMap(root, '"onedev_act.search": "issue",', '"onedev_act.searchX": "issue",');
-		expectRefusedWithGoldenUntouched(root, '"onedev_act.search"');
+		corruptCompiledMap(root, '"onedev_issue.search": "issue",', '"onedev_issue.searchX": "issue",');
+		expectRefusedWithGoldenUntouched(root, '"onedev_issue.search"');
 	});
 
 	it("槽搬到别的叶（集合不变、配额破）⇒ exit 1：覆盖对账看不出的搬运在这里出声", () => {

@@ -1,13 +1,10 @@
 /**
  * 工具注册：`onedev_act`（Tier-2 统一聚合工具）。
  * 聚合次要/运维型动作：
- *   - claim: 认领工单（防竞争：写前复查 + 写后回读校验）
- *   - link: 关系网添加/移除/列表（Spec 2 Related / Spec 3 Blocks 等）
  *   - pulls: PR 列表与详情
  *   - builds: CI 构建状态与日志流抓取
  *   - iterations: 看板迭代周期与进度；**工单排期**（#65）
  *   - projects: 查找项目、获取 cloneUrl 或创建项目
- *   - search: 复杂 DSL 语法搜索
  *   - attachment: **二进制证据上传**（#64，octet-stream 原始字节）
  *   - audit: **变更审计时间线**（#64，`GET /issues/{id}/changes` 归一）
  *   - worklog: **工时面**（#65，消耗流水 / 预估工时）
@@ -17,27 +14,28 @@
  * 能力闸门（406）与权限闸门（403/404）的区分在 ../capability.ts——写操作只把
  * **可归因的能力缺口**降级成 `{ok:false, diagnosis:"unavailable"}`，其余异常照常
  * 走结构化错误信封。
+ *
+ * `claim` / `link` / `search` 已按 pi-onedev#213（`#204` 判据 = 失败信封族）**回并**到
+ * `onedev_issue`（同工单域、同信封）。本工具的 action 枚举里不再有它们：传了 ⇒ 零 HTTP
+ * `VALIDATION` 信封（点名合法 action + 指路新家），**不留 alias**——alias 会造出第二条
+ * 路径到同一意图（`#13558` §4 硬切纪律）。
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-import * as assigneesOps from "../assignees.js";
 import * as attachmentsOps from "../attachments.js";
 import * as auditOps from "../audit.js";
 import * as buildsOps from "../builds.js";
 import { type InstanceCapability, withCapability } from "../capability.js";
 import { OneDevError } from "../client.js";
 import * as contextOps from "../context.js";
-import { resolveStartState } from "../issues/state-target.js";
 import * as iterationsOps from "../iterations.js";
-import * as linksOps from "../links.js";
 import * as projectsOps from "../projects.js";
 import * as pullsOps from "../pulls.js";
 import * as schemaRulesOps from "../schema-rules.js";
 import * as schemaOps from "../schema.js";
-import * as searchOps from "../search.js";
 import { run } from "../tool-runtime.js";
-import { BASE_OUTPUT_SCHEMA, makeClient, stateConfig } from "../tool-runtime.js";
+import { BASE_OUTPUT_SCHEMA, makeClient } from "../tool-runtime.js";
 import * as worklogOps from "../worklog.js";
 import { ACT_ACTIONS, ACT_PARAMETERS, type ActParams } from "./act-params.js";
 
@@ -53,6 +51,19 @@ function asActParams(params: unknown): ActParams {
 	return params as ActParams;
 }
 
+/**
+ * 迁出的三个 action → 新家指路（pi-onedev#213）。**这不是 alias**：本工具不转发调用，
+ * 只把失败信封的 `hint` 指到 `onedev_issue` 的同名 action —— alias 会造出第二条路径到
+ * 同一意图（`#13558` §4 硬切纪律）。
+ */
+const MIGRATED_ACTIONS: Record<string, string> = {
+	claim:
+		'claim 已迁入 onedev_issue：onedev_issue({action:"claim", ref, user?, start?})，参数逐个等价（pi-onedev#213）',
+	link: 'link 已迁入 onedev_issue：onedev_issue({action:"link", linkAction:"add"|"list"|"remove", ...})，参数逐个等价（pi-onedev#213）',
+	search:
+		'search 已迁入 onedev_issue：onedev_issue({action:"search", query, project?, limit?}) —— 与 list 同一条读路径（同一信封）（pi-onedev#213）',
+};
+
 /** 工时面可归因的能力缺口（订阅 / 项目时间跟踪开关）。 */
 const WORK_CAPABILITIES: readonly InstanceCapability[] = ["subscription", "project-time-tracking"];
 
@@ -67,9 +78,9 @@ export function registerActTool(api: ExtensionAPI): void {
 	api.registerTool({
 		name: "onedev_act",
 		label: "OneDev Act",
-		description: `onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: ${ACT_ACTIONS.join(" | ")}。特性：① claim 认领（防竞争：写前复查 + 写后回读）+ 可选 start:true 认领成功后切到 config states.inProgress（失败分离：claimed:true + stateWarning）；② attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；③ audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；④ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；⑤ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）；⑥ link 语义化依赖（list 用 view: blocked_by|blocking|all，每条边带 direction/peerRef/peerState/open；add/remove 用 relation 换算 source=blocker/target=blocked，旧 specId 形态保留；source===target 自环拒绝）。`,
+		description: `onedev_act(action[, ...]) — OneDev 平台运维聚合。action: ${ACT_ACTIONS.join(" | ")}。特性：① attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；② audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；③ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；④ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）；⑤ pulls/builds/iterations/projects 只读聚合。claim / link / search 已于 pi-onedev#213 迁入 onedev_issue（同工单域、同信封），本工具传这三者 ⇒ 零 HTTP VALIDATION 点名合法 action。`,
 		promptSnippet:
-			"OneDev secondary action aggregator (claim/link/pulls/builds/iterations/projects/search/context/attachment/audit/worklog/schema)",
+			"OneDev platform ops aggregator (pulls/builds/iterations/projects/context/attachment/audit/worklog/schema)",
 		// pi-onedev#200：经应用抽屉按需露出（不常驻系统提示词）。
 		exposure: "deferred",
 		parameters: ACT_PARAMETERS,
@@ -77,77 +88,20 @@ export function registerActTool(api: ExtensionAPI): void {
 		async execute(_id, rawParams, signal) {
 			return run(async () => {
 				const params = asActParams(rawParams);
-				// #156：参数只在其作用动作上有意义——静默忽略会让调用方以为生效了（零 HTTP 即报错）。
-				if (params.action !== "claim" && params.start !== undefined)
+				// pi-onedev#213：claim/link/search 已迁入 onedev_issue —— 传了就不是合法 action。
+				// 判据在 makeClient **之前**：被拒的调用一个请求都不发（#156 的同一纪律），
+				// 且**点名合法 action**（不是"静默忽略"、也不是裸字符串）。
+				if (!(ACT_ACTIONS as readonly string[]).includes(params.action)) {
+					const moved = MIGRATED_ACTIONS[String(params.action)];
 					throw new OneDevError(
-						`start 只用于 action=claim（当前 action=${String(params.action)}，未发出任何请求）`,
+						`未知 action=${String(params.action)}（合法：${ACT_ACTIONS.join(" | ")}，未发出任何请求）`,
 						undefined,
 						true,
-						{
-							code: "VALIDATION",
-							hint: '要把票切到进行中请用 onedev_act({action:"claim", ref, start:true})',
-						}
+						{ code: "VALIDATION", ...(moved !== undefined ? { hint: moved } : {}) }
 					);
+				}
 				const cli = await makeClient(params.account, signal);
 				switch (params.action) {
-					case "claim": {
-						if (!params.ref) return "error: action=claim requires ref";
-						// #156：start 的目标态**只从 config 来**（`states.inProgress`，不硬编码 In Progress）。
-						// 未配置 ⇒ 零 HTTP VALIDATION（不猜默认名，也不静默无操作）。
-						const startState = params.start === true ? resolveStartState(stateConfig()) : undefined;
-						const r = await assigneesOps.claimIssue(cli, {
-							ref: params.ref,
-							user: params.user,
-							defaultProject: params.project,
-							...(startState !== undefined ? { startState } : {}),
-						});
-						return json(r);
-					}
-					case "link": {
-						const sub = params.linkAction ?? "add";
-						if (sub === "add") {
-							if (!params.source || !params.target) {
-								return "error: link add requires source + target";
-							}
-							const r = await linksOps.addLink(cli, {
-								source: params.source,
-								target: params.target,
-								...(params.relation ? { relation: params.relation } : {}),
-								specId: params.specId,
-								defaultProject: params.project,
-							});
-							return json(r);
-						}
-						if (sub === "list") {
-							if (!params.ref) return "error: link list requires ref";
-							const r = await linksOps.listLinks(cli, {
-								ref: params.ref,
-								defaultProject: params.project,
-								...(params.view ? { view: params.view } : {}),
-							});
-							return json(r);
-						}
-						if (sub === "remove") {
-							if (params.linkId) {
-								await linksOps.removeLink(cli, params.linkId);
-								return json({ success: true, removedLinkId: params.linkId });
-							}
-							// #91：语义化删除（relation + 对端），不必先 list 记 linkId。
-							if (params.relation) {
-								if (!params.ref || !params.target)
-									return "error: link remove with relation requires ref + target（ref=主体，target=对端）";
-								const r = await linksOps.removeLinkByRelation(cli, {
-									ref: params.ref,
-									target: params.target,
-									relation: params.relation,
-									defaultProject: params.project,
-								});
-								return json(r);
-							}
-							return "error: link remove requires linkId，或 relation + ref + target";
-						}
-						return `unknown linkAction: ${String(sub)}`;
-					}
 					case "pulls": {
 						if (params.pullId !== undefined) {
 							const r = await pullsOps.getPull(cli, params.pullId);
@@ -347,17 +301,15 @@ export function registerActTool(api: ExtensionAPI): void {
 						const r = await projectsOps.listProjects(cli, { limit: params.limit });
 						return json(r);
 					}
-					case "search": {
-						if (!params.query) return "error: action=search requires query";
-						const r = await searchOps.searchIssues(cli, {
-							q: params.query,
-							project: params.project,
-							limit: params.limit,
-						});
-						return json(r);
-					}
 					default:
-						return `unknown action: ${String(params.action)}`;
+						// 运行期兜底：`ACT_ACTIONS`（schema 枚举的真相源）与 switch 分支漂移时，
+						// 出口仍必须是**信封**（裸字符串会让调用方去 parse prose 才能分支）。
+						throw new OneDevError(
+							`action=${String(params.action)} 已在 schema 声明但派发未接线（插件缺陷）`,
+							undefined,
+							true,
+							{ code: "VALIDATION", hint: "这是接线缺陷：action 枚举已声明、派发缺失，请立票修" }
+						);
 				}
 			});
 		},

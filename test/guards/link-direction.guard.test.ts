@@ -69,7 +69,8 @@ interface ToolDef {
 	) => Promise<{ content: [{ text: string }] }>;
 }
 
-function actTool(): ToolDef {
+/** 关系边面在 pi-onedev#213 之后住 `onedev_issue`（同工单域、同信封）。 */
+function linkTool(): ToolDef {
 	const defs: ToolDef[] = [];
 	(register as (api: unknown) => void)({
 		on() {},
@@ -79,8 +80,8 @@ function actTool(): ToolDef {
 		registerCommand() {},
 		async notify() {},
 	});
-	const def = defs.find((d) => d.name === "onedev_act");
-	if (!def) throw new Error("onedev_act not registered");
+	const def = defs.find((d) => d.name === "onedev_issue");
+	if (!def) throw new Error("onedev_issue not registered");
 	return def;
 }
 
@@ -297,16 +298,16 @@ describe("轴4 · peerState 与对端 wire state 逐一相等", () => {
 // 轴 5：工具面（schema 暴露 + 派发真的把 view/relation 递到 ops）
 // ---------------------------------------------------------------------------
 
-describe("轴5 · onedev_act 的 link 面暴露 view/relation", () => {
+describe("轴5 · onedev_issue 的 link 面暴露 view/relation（pi-onedev#213 回并后）", () => {
 	it("schema 枚举精确：view = blocked_by|blocking|all；relation = blocked_by|blocking", () => {
-		const props = actTool().parameters?.properties ?? {};
+		const props = linkTool().parameters?.properties ?? {};
 		expect(enumConsts(props.view)).toEqual(["blocked_by", "blocking", "all"]);
 		expect(enumConsts(props.relation)).toEqual(["blocked_by", "blocking"]);
 	});
 
 	it("add relation → list view → remove relation 全链路可用", async () => {
 		await withServer(async (srv) => {
-			const tool = actTool();
+			const tool = linkTool();
 			await call(tool, {
 				action: "link",
 				linkAction: "add",
