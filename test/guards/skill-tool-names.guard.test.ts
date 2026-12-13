@@ -19,12 +19,13 @@
  * 于是"扩域"这件事只能靠改数据，不能靠"忘了扫描"。
  *
  * ## 豁免只有一种合法形式：显式债务（两条路都能打红）
- * `references/protocols.md` 与 `src/protocol.ts` 是同一段规矩面的**同文两处**，被
- * `protocol-face.guard` 按 `#217` 逐字字节冻结（1078 B ±0），本票不能改。它落在
- * `DECLARED_DEBT` 里，机器登记 `文件 + 旧名 + 票号 + 触发条件 + 写入日`：
+ * `references/protocols.md` 曾因 `#217` 的逐字字节冻结（1078 B ±0）挂着一条
+ * `onedev_act` 债务；`pi-onedev#201` 全景审查 B1 回修把规矩面两处同文一起改成
+ * `onedev_issue(action:"claim")`（字节账重钉 1080 B）后，**债务已清零**（`DECLARED_DEBT`
+ * 现为空表，判据要求它为空）。机制保留，机器登记 `文件 + 旧名 + 票号 + 触发条件 + 写入日`：
  *   - **命中未记** ⇒ 成员资格轴红（债务只许覆盖登记过的名字，不外溢成整文件豁免）；
  *   - **记了但没命中**（stale-debt）⇒ 债务轴红（豁免会静默烂成永久免检）。
- * 禁"路径硬忽略"：`protocols.md` 照样在扫描域里，只是那两个名字被债务解释掉了。
+ * 禁"路径硬忽略"：`protocols.md` 照样在扫描域里，只是名字必须真的在注册面内。
  *
  * ## 抽取面
  * `scanToolNames` / `injectLine` 与 `docs-tool-names` 共用 `test/support/tool-name-scan.ts`
@@ -70,24 +71,20 @@ const EXPECTED_SKILL_DOCS = [
 	"skills/pi-onedev/references/protocols.md",
 ] as const;
 
-/**
- * 显式债务（唯一合法豁免形式）。每条必须能被两条路打红：命中未记 ⇒ 红；记了没命中 ⇒ 红。
- */
-const DECLARED_DEBT: readonly {
+/** 显式债务的形状（唯一合法豁免形式）。每条必须能被两条路打红：命中未记 ⇒ 红；记了没命中 ⇒ 红。 */
+interface DeclaredDebt {
 	rel: string;
 	names: readonly string[];
 	ticket: string;
 	trigger: string;
 	since: string;
-}[] = [
-	{
-		rel: "skills/pi-onedev/references/protocols.md",
-		names: ["onedev_act"],
-		ticket: "pi-onedev#217（protocol-face 逐字字节冻结 1078 B）",
-		trigger: "规矩面票统一解冻 src/protocol.ts + 本文件两处同文后删除本条",
-		since: "2026-12-13",
-	},
-];
+}
+
+/**
+ * 显式债务：**已清零**（pi-onedev#201 回修 B1 清偿了唯一一条 protocols.md 的 `onedev_act`）。
+ * 保留空表：判据要求它为空，想再豁免名字必须显式登记并给票号/触发条件/日期。
+ */
+const DECLARED_DEBT: readonly DeclaredDebt[] = [];
 
 const DOCS: readonly SkillDoc[] = EXPECTED_SKILL_DOCS.map((rel) => ({
 	rel,
@@ -122,10 +119,16 @@ function findUnknown(doc: SkillDoc, allowed: readonly string[]): Violation[] {
 		}));
 }
 
-/** 债务过期判定（纯函数：反证用注入文本走**同一条**判据，不让"抹掉后确实没了"自己证明自己）。 */
-function staleDebt(docs: readonly SkillDoc[]): string[] {
+/**
+ * 债务过期判定（纯函数：反证用注入文本/合成债务走**同一条**判据，不让"抹掉后确实没了"
+ * 自己证明自己）。债务表作为参数传入 —— 真实表清零后，反证仍能驱动同一条判据。
+ */
+function staleDebt(
+	docs: readonly SkillDoc[],
+	debts: readonly DeclaredDebt[] = DECLARED_DEBT
+): string[] {
 	const out: string[] = [];
-	for (const d of DECLARED_DEBT) {
+	for (const d of debts) {
 		const doc = docs.find((x) => x.rel === d.rel);
 		if (doc === undefined) {
 			out.push(`${d.rel}（登记文件缺失）`);
@@ -162,7 +165,8 @@ describe("域登记：skills/pi-onedev/** 全量 .md 与手写清单双向对账
 		}
 	});
 
-	it("债务登记形状：rel 在域内、票号/触发条件/日期非空、旧名不在注册面（不是白名单）", () => {
+	it("债务登记形状：空表（已清偿）+ 登记项若存在则 rel 在域内、票号/触发条件/日期非空", () => {
+		expect(DECLARED_DEBT).toEqual([]);
 		for (const d of DECLARED_DEBT) {
 			expect([...EXPECTED_SKILL_DOCS]).toContain(d.rel);
 			expect(d.ticket.length).toBeGreaterThan(0);
@@ -202,18 +206,35 @@ describe("债务防腐烂：记了但没命中 ⇒ 红（豁免不许静默变�
 		expect(staleDebt(DOCS)).toEqual([]);
 	});
 
-	it("stale-debt 可判别：抹掉 protocols.md 的 onedev_act ⇒ 该条债务必须进清单", () => {
-		const stripped = DOCS.map((d) =>
-			d.rel === "skills/pi-onedev/references/protocols.md"
-				? { rel: d.rel, text: d.text.split("onedev_act").join("X") }
-				: d
-		);
-		expect(staleDebt(stripped)).toEqual(["skills/pi-onedev/references/protocols.md: onedev_act"]);
+	it("stale-debt 可判别：登记了但文本里没有该名字 ⇒ 该条进清单（合成债务，不靠真实挂账）", () => {
+		const synthetic: DeclaredDebt[] = [
+			{
+				rel: "skills/pi-onedev/SKILL.md",
+				names: ["onedev_act"],
+				ticket: "synthetic#1",
+				trigger: "synthetic",
+				since: "2026-12-13",
+			},
+		];
+		// SKILL.md 里确实没有 onedev_act（#214 已清）⇒ 合成债务必然过期，判据必须点名。
+		expect(staleDebt(DOCS, synthetic)).toEqual(["skills/pi-onedev/SKILL.md: onedev_act"]);
 	});
 
 	it("登记文件整体缺失也照样过期（不是静默跳过）", () => {
+		const synthetic: DeclaredDebt[] = [
+			{
+				rel: "skills/pi-onedev/references/protocols.md",
+				names: ["onedev_act"],
+				ticket: "synthetic#2",
+				trigger: "synthetic",
+				since: "2026-12-13",
+			},
+		];
 		expect(
-			staleDebt(DOCS.filter((d) => d.rel !== "skills/pi-onedev/references/protocols.md"))
+			staleDebt(
+				DOCS.filter((d) => d.rel !== "skills/pi-onedev/references/protocols.md"),
+				synthetic
+			)
 		).toEqual(["skills/pi-onedev/references/protocols.md（登记文件缺失）"]);
 	});
 });

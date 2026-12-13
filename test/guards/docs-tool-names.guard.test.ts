@@ -5,7 +5,11 @@
  * 扫描域（唯一一处列出，扩域就在这里加行）：
  *   - `docs/agents/issue-tracker.md` —— `pi-onedev#93` 立项时的靶文件；
  *   - `README.md` + `SPEC.md` —— `pi-onedev#100` 扩域（README 的 Features/工具表与 SPEC
- *     的「工具清单」原本停在 v1 的 11 工具旧口径）。
+ *     的「工具清单」原本停在 v1 的 11 工具旧口径）；
+ *   - `docs/agents/onedev.md` —— `pi-onedev#201` 全景审查 B2 回修扩域（#100 当时把它留在
+ *     `EXCLUDED_DOCS` 里，此后它一直教 `onedev_issues` / `onedev_act` / `onedev_ready` /
+ *     `onedev_builds` 四个死名：工具表还停在「onedev_context 等 11 个」。扫描域 ⊉ 该文件 ⇒
+ *     门禁对这类漂移完全不可见，正是 `#54` 的病历形态）。
  *
  * ---------------------------------------------------------------------------
  * 存在理由（这条守卫要防的具体病史）
@@ -66,6 +70,7 @@ const SCANNED_DOCS: readonly ScannedDoc[] = [
 	"docs/agents/issue-tracker.md",
 	"README.md",
 	"SPEC.md",
+	"docs/agents/onedev.md",
 ].map(readDoc);
 
 /** 按相对路径取已扫描文档（it.each 只带字符串，保持用例名可读）。 */
@@ -79,17 +84,12 @@ function docOf(rel: string): ScannedDoc {
 /**
  * 机器化登记的**非覆盖**文档（Q5：声明必须自带哨兵，不能只以散文躺着）。
  *
- * `docs/agents/onedev.md` 同病（仍含 `onedev_issues` 等旧名），但 `pi-onedev#100` 的硬
- * 边界把它排除在本次改动之外（本票只改 README / SPEC 与扫描域）。它一旦被修复，应当从
- * 这份清单**移入** `SCANNED_DOCS`——下方哨兵钉死"排除清单恰好这 1 份且与扫描域不相交"，
- * 所以悄悄扩大盲区会当场判红。
+ * 🔴 现在是**空表**：唯一一条（`docs/agents/onedev.md`，`#100` 的硬边界外）已在
+ * `pi-onedev#201` 全景审查 B2 回修时按哨兵提示**移入** `SCANNED_DOCS`（同时清掉该文件里
+ * 的四个死名）。保留这张空表而不是删掉它：判据（下方 Q5 用例）要求"排除清单为空"，于是
+ * 下一次有人想缩小扫描域，必须显式往这里加一行并解释 —— 而不是靠删掉一段代码逃逸。
  */
-const EXCLUDED_DOCS: readonly { rel: string; reason: string }[] = [
-	{
-		rel: "docs/agents/onedev.md",
-		reason: "pi-onedev#100 硬边界外（本票只改 README / SPEC + 扫描域），待后续票修复后再纳入扫描",
-	},
-];
+const EXCLUDED_DOCS: readonly { rel: string; reason: string }[] = [];
 
 interface Violation extends ToolNameHit {
 	doc: string;
@@ -138,11 +138,16 @@ const STALE_NAMES = [
 const DOC_RELS = SCANNED_DOCS.map((d) => d.rel);
 
 describe("guard: 文档里的 onedev_* 名字必须在注册面内（pi-onedev#93 / #100 扩域）", () => {
-	it("扫描域登记：至少 3 份文档，且 README / SPEC / issue-tracker 都在内", () => {
+	it("扫描域登记：4 份文档，README / SPEC / issue-tracker / onedev 都在内", () => {
 		expect(DOC_RELS).toEqual(
-			expect.arrayContaining(["docs/agents/issue-tracker.md", "README.md", "SPEC.md"])
+			expect.arrayContaining([
+				"docs/agents/issue-tracker.md",
+				"README.md",
+				"SPEC.md",
+				"docs/agents/onedev.md",
+			])
 		);
-		expect(SCANNED_DOCS.length).toBe(3);
+		expect(SCANNED_DOCS.length).toBe(4);
 	});
 
 	it.each(DOC_RELS)("正向：%s 里每一个 onedev_* 都在 EXPECTED_ONEDEV_TOOLS 内", (rel) => {
@@ -256,8 +261,9 @@ describe("guard: 文档里的 onedev_* 名字必须在注册面内（pi-onedev#9
 		]);
 	});
 
-	it("Q5 非覆盖声明哨兵：排除清单恰好 1 份、与扫描域不相交、文件真实存在", () => {
-		expect(EXCLUDED_DOCS.map((d) => d.rel)).toEqual(["docs/agents/onedev.md"]);
+	it("Q5 非覆盖声明哨兵：排除清单已清零（onedev.md 按哨兵提示并入扫描域）", () => {
+		expect(EXCLUDED_DOCS.map((d) => d.rel)).toEqual([]);
+		expect(DOC_RELS).toContain("docs/agents/onedev.md");
 		for (const ex of EXCLUDED_DOCS) {
 			expect(ex.reason.length).toBeGreaterThan(0);
 			expect(DOC_RELS).not.toContain(ex.rel);

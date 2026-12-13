@@ -6,7 +6,14 @@
 
 | 工具 | 触发场景 | 关键参数 |
 | --- | --- | --- |
-| onedev_context 等 11 个 | OneDev 身份/项目/议题/评论/认领/链接/PR/构建/搜索/ready/迭代 | 见 SPEC.md 与各工具 description |
+| `onedev_issue` | 工单生命周期 + 子母工单 + claim/link/search | 见 SPEC.md 与各工具 description |
+| `onedev_comment` | 施工留痕（add/list/edit/delete） | 同上 |
+| `onedev_frontier` | Wayfinder 就绪前沿探针（无 action 开关） | 同上 |
+| `onedev_pull` | PR 读取面（无 action 开关） | 同上 |
+| `onedev_build` | 构建状态与日志（无 action 开关） | 同上 |
+| `onedev_plan` | iterations / projects / worklog / audit | 同上 |
+| `onedev_meta` | 环境自检（`context`: whoami/health/config）/ 契约自省（`schema`） | 同上 |
+| `onedev_attach` | 二进制附件上传（无 action 开关） | 同上 |
 
 ## 操作指引
 
@@ -19,21 +26,21 @@
 
 ### 工单引用与 project 参数（#11）
 
-- `onedev_comments` / `onedev_links` / `onedev_assignees` 均有可选 `project` 参数（默认项目作用域）；
+- `onedev_comment` 与 `onedev_issue`（`claim` / `link` / `search` 等 action）均有可选 `project` 参数（默认项目作用域）；
   裸引用（`"#12"` 或 `"12"`）**必须**配合 `project`，否则无法唯一定位；完整 `"projectPath#12"` 引用可省略。
 
 ### 分页语义（#18 / #39 / #40）
 
-- `onedev_issues action=list` 单批 count 与调用方期望条数 `limit` 解耦（#39 / #40）：未传 `offset` 时客户端自动翻页拉满 `limit`（单批请求 count 限制在服务端上限 100，跨页无缝拼接）；
+- `onedev_issue action=list` 单批 count 与调用方期望条数 `limit` 解耦（#39 / #40）：未传 `offset` 时客户端自动翻页拉满 `limit`（单批请求 count 限制在服务端上限 100，跨页无缝拼接）；
 - **评论 list 的客户端窗口化（#83）**：服务端 `GET /issues/{id}/comments` **不接受** `offset`/`count`（IssueResource 无分页参数，#88 实测），返回**全量数组** ⇒ 窗口化只能在客户端做，**省的是上下文而不是带宽**（服务端仍回全量）。
   - `order`: `"asc"`（默认，最早在前，与旧行为逐条 id 相等）| `"desc"`（最新在前，直接读长命工单/地图的**尾部裁决**）；
   - `offset`: 0-based 窗口起点，作用在 `order` 排序**之后**；超出总数 ⇒ 返回空集（**不**退化成从头重来）；
   - `limit`: 窗口大小，默认 50，客户端上限 `MAX_COMMENT_WINDOW=200`；超上限或非正整数 ⇒ `code: VALIDATION` **响亮报错**（绝不静默钳制）；
   - 返回形状：`{order, offset, limit, totalCount, returned, truncated, nextOffset, comments, hint?}`。`truncated` 是**单一真相**：`truncated ⇔ returned < totalCount`（窗口没覆盖全部评论），此时 `hint` 给出续读 offset 与 `order:"desc"` 提示；`nextOffset` 为当前顺序下的下一窗口起点（`null`=该方向已无更多）。
-- `onedev_issues` 工具参数显式暴露可选的 `offset` 参数（0-based）；传入 `offset` 时为**单页窗口**语义：只发一次 GET（offset+count），单页 count 依然安全钳制在 <= 100，超限时在响应 `hint` 字段说明；不做续页循环。
+- `onedev_issue` 的 `list` 参数显式暴露可选的 `offset` 参数（0-based）；传入 `offset` 时为**单页窗口**语义：只发一次 GET（offset+count），单页 count 依然安全钳制在 <= 100，超限时在响应 `hint` 字段说明；不做续页循环。
 - **列表完整性契约（#112）**：所有列表类响应统一带 `{returned, truncated, nextOffset}`，判据的单一真相在 `src/list-envelope.ts`。
   - `onedev_issue list` 返回 `{returned, truncated, nextOffset, issues, hint?}`；**旧字段 `total` 已删**（它的值只是返回条数，冒充「一共有几条」）。
-  - `onedev_act` 的 `pulls` / `builds` / 项目级 `iterations` 返回 `{returned, truncated, nextOffset, <items>}`（此前是裸数组）。
+  - `onedev_pull` / `onedev_build` / `onedev_plan` 的项目级 `iterations` 返回 `{returned, truncated, nextOffset, <items>}`（此前是裸数组）。
   - `totalCount` 只在**总数廉价可知**的面出现（服务端回全量数组：评论窗口、工单所属迭代）；拿不到就**省略**，绝不拿返回条数冒充。
   - `truncated` ⇔ `nextOffset !== null` 恒成立：`false` = 已证明覆盖全集；`true` = 未证明（无总数时按「是否见过短页」判定，单页窗口下满窗口一律保守置真）。
 - **`getPaged` 的 `batch.length < count ⇒ break` 是正确判据**（短页 ⇔ 服务端已经没有更多），不是「满页被钳制」的截断缺陷（`#97` 的勘误已撤回错误结论）：不要为「多问一次」给它加存在性探针。
@@ -87,12 +94,12 @@
 - stock OneDev 仅内置两个 spec：`1="Sub Issues"/"Parent Issue"`（source=父侧，1:N）、`2="Related"`
   （对称）。没有 stock "Blocks(3)"；`specId>2` 为实例自定义 spec，真实 id/方向以
   [issue-tracker.md](./issue-tracker.md) 为准，相关失败信息会自动附此提示。
-- **Blocks 方向性约定**：实例配置的 Blocks（如 spec 3）在 `onedev_ready` 过滤中为**方向性入边阻断 (directional incoming-only)**，建图严格遵循「blocker 恒置 source，blocked 恒置 target」；仅当当前 issue 作为 target 且 source 邻居未关闭时才阻塞，source 侧开放邻居不阻断自身。
-- **Frontier 叶子工单保证**：`onedev_ready` 自动排除地图根工单——判据是**字段**且**只有一条**子句（`not ("Type" is "map")`，下推给服务端；pi-onedev#155 起旧标签兑底已删）——以及拥有 spec 1 Sub Issues 子边的主工单，确保 frontier 仅包含可供开发者/代理认领施工的叶子工单。
+- **Blocks 方向性约定**：实例配置的 Blocks（如 spec 3）在 `onedev_frontier` 过滤中为**方向性入边阻断 (directional incoming-only)**，建图严格遵循「blocker 恒置 source，blocked 恒置 target」；仅当当前 issue 作为 target 且 source 邻居未关闭时才阻塞，source 侧开放邻居不阻断自身。
+- **Frontier 叶子工单保证**：`onedev_frontier` 自动排除地图根工单——判据是**字段**且**只有一条**子句（`not ("Type" is "map")`，下推给服务端；pi-onedev#155 起旧标签兑底已删）——以及拥有 spec 1 Sub Issues 子边的主工单，确保 frontier 仅包含可供开发者/代理认领施工的叶子工单。
 
 ### 构建日志语义（R3 补验 A）
 
-- `onedev_builds action=logs` 走 `GET /streaming/build-logs/{buildId}`（OneDev 16.5.x
+- `onedev_build`（`buildId` + `logs:true`）走 `GET /streaming/build-logs/{buildId}`（OneDev 16.5.x
   源码 BuildLogStreamResource.java；BuildResource 无 `/{buildId}/log` 路由），插件把
   二进制帧流（`[int32 大端长度][payload]`，负长度=状态名、正长度=JSON 日志条目、
   0=keepalive）解帧为 `[status: X]` + 逐行文本；
@@ -126,20 +133,22 @@
 
 ### 证据链面：附件上传与审计追溯（#64）
 
-- `onedev_act({action:"attachment", ref, attachmentPath, attachmentName?})`：走 `POST /issues/{id}/attachments/{name}`，
+- `onedev_attach({ref, attachmentPath, attachmentName?})`：走 `POST /issues/{id}/attachments/{name}`，
   `content-type: application/octet-stream`，实体体是**文件原始字节**（不 base64、不 JSON 包装）；响应是**裸文本 URL**
   `/~downloads/projects/{projectId}/attachments/{uuid}/{name}`。返回 `{url, absoluteUrl, markdown, bytes, attachmentName}`：
   - `url` 是站点相对路径，可直接写进 markdown/评论：`![gate](返回的 url)`；
   - `attachmentName` 取自**响应 URL**（服务端同名会改写为 `name_2.ext`）；
   - 文件名不得含 `/ \ ..` 与控制字符（前置校验，零请求拒绝）；
   - 客户端护栏 64MB，实例真实上限由 `performanceSetting.maxUploadFileSize` 决定（无公开只读端点）。
-- `onedev_act({action:"audit", ref, auditOrder?, limit?, offset?})`：读 `GET /issues/{id}/changes`，按时间归一：
+- `onedev_plan({action:"audit", ref, auditOrder?, limit?, offset?})`：读 `GET /issues/{id}/changes`，按时间归一：
   - 每条 `{id, at, userId, kind, summary, unknown, detail?}`；`kind` 由 `@type` 派生（`IssueStateChangeData` → `state_change`）；
   - **正文类变更只报字符数**（`detail.oldChars/newChars`）——原样回吐就等于把整篇正文倒进上下文；
   - 未知 `@type` ⇒ `unknown:true` + 字段名清单（服务器加新类型时看得见，不是静默空话）；
   - 窗口语义与评论窗口一致：`truncated ⇔ returned < totalCount`（不代表"后面还有"），`nextOffset` 只在有下一条时非 null。
 
 ### 工时面：排期 / 预估 / 消耗流水（#65）
+
+`onedev_plan` 的 `iterations` / `worklog` 两个 action：
 
 - `iterations`：子动作 `list`（工单所属迭代，`ref`）| `get`（`iterationId`）| `schedule`（`ref`+`iterationIds`）| `unschedule`（`ref`）。
   排期端点实体体是 **`List<Long>` 数组本体**（不是 `{iterationIds:[...]}`），`unschedule` 即发 `[]`。
@@ -152,7 +161,7 @@
 
 ### 契约自省与权限分层（#73）
 
-`onedev_act({action:"schema", schemaAction})`：
+`onedev_meta({action:"schema", schemaAction})`：
 
 | schemaAction | 端点 | 权限 |
 | --- | --- | --- |
@@ -183,7 +192,7 @@ dist 可加载、pi.extensions 目标存在、exports 与 extensions 一致。
 
 ### 工具面 golden 的重锚（#111）
 
-`test/support/tool-surface-golden.json` 是逐字段全等快照（4 个 `onedev_*` 的
+`test/support/tool-surface-golden.json` 是逐字段全等快照（8 个 `onedev_*` 的
 name/label/description/promptSnippet/parameters/executeArity/executeDigest）。**改了注册面就必须重锚**，
 而重锚**只能**跑生成器：
 

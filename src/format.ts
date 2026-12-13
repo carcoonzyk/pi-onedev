@@ -106,7 +106,6 @@ export function buildOpBrief(params: {
 
 export interface IssueBriefOpts {
 	project?: string | null;
-	assignees?: string[] | null;
 }
 
 export function briefIssue(wire: Issue, opts: IssueBriefOpts = {}): IssueBrief {
@@ -117,7 +116,8 @@ export function briefIssue(wire: Issue, opts: IssueBriefOpts = {}): IssueBrief {
 		id: wire.id,
 		title: wire.title,
 		state: wire.state,
-		assignees: opts.assignees === undefined ? null : opts.assignees,
+		// 🔴 不投影认领人（pi-onedev#206 §1 / #201 回修 B3）：唯一事实源是字段面 `fields.Assignees`，
+		// 行内镜像在 list/search 上恒 null、在 frontier 上恒 []，只会诱发错误动作（误判"无人认领"）。
 		submitDate: wire.submitDate ?? null,
 		urlHint: projectPath ? `${projectPath}#${wire.number}` : `#${wire.number}`,
 	};

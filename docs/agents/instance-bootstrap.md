@@ -133,7 +133,7 @@ namedQueries / issueTemplates / commitMessageFixSetting / externalIssueTransform
 
 **不要**在 Admin UI 里新建带空格或制表符的字段名（历史反例：`Wayfinder Role`）。
 
-机理：`onedev_act({action:"schema", schemaAction:"fields"})` 的字段名取自
+机理：`onedev_meta({action:"schema", schemaAction:"fields"})` 的字段名取自
 `GET /~api/tod/get-valid-issue-fields`，而该端点会**静默**把名字里的空格消毒成连字符
 （服务端 `ai/IssueHelper.java:150` 的 `fieldName.replace(' ', '-')`）⇒ 读出来的
 `Wayfinder-Role` **不能当写键**（`POST /issues/{id}/fields` 会 406 `Undefined field`），

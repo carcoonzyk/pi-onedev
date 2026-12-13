@@ -262,9 +262,9 @@ export async function readyIssues(
 		if (issues.length >= limit) break;
 		// 地图排除已在**服务端**完成（`not ("Type" is "map")`，见 issues/ready-query.ts）：
 		// 本地不再看标题——那是 #153 修掉的那个病；也不再看任何旧标签字段（#155 已退役）。
-		// The query already guarantees emptiness; read inline when the payload carries it.
-		const assignees = normalizeAssigneeField((wire as { assignees?: unknown }).assignees);
-		issues.push(briefIssue(wire, { project: scope.project, assignees }));
+		// 🔴 不投影认领人（pi-onedev#206 §1 / #201 回修 B3）：frontier 行的 assignees 曾**恒 []**
+		// （查询本身就是 `assignees is empty`），是同一事实的第二表示。认领人只从字段面读。
+		issues.push(briefIssue(wire, { project: scope.project }));
 	}
 
 	return {
@@ -276,10 +276,4 @@ export async function readyIssues(
 		note: notes.length > 0 ? notes.join("；") : null,
 		issues,
 	};
-}
-
-function normalizeAssigneeField(value: unknown): string[] {
-	if (typeof value === "string") return value.length > 0 ? [value] : [];
-	if (Array.isArray(value)) return value.filter((v): v is string => typeof v === "string");
-	return [];
 }

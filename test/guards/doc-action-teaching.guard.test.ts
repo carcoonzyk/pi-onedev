@@ -10,7 +10,7 @@
  * 迁移不改名字 ⇒ 必须另有一条判据盯**action 的教法**。
  *
  * ---------------------------------------------------------------------------
- * 判据（三条"教法签名"，全仓内可判、无网络）
+ * 判据（四条"教法签名"，全仓内可判、无网络）
  * ---------------------------------------------------------------------------
  * 单靠"同一行出现 `onedev_act` 与 `claim`"会误伤解释性文字（如"从 `onedev_act` 回并"），
  * 于是判据钉在**教法的结构**上：
@@ -18,19 +18,27 @@
  *   A **调用行**：同一行里 `onedev_act(` 紧跟 `action: "<迁移动作>"`（含 jsonc/markdown 引号变体）；
  *   B **工具面表格行**：以 `|` 开头的表格行点名 `onedev_act` 且同行出现迁移动作词
  *     （README/SPEC/issue-tracker 的 action 列表就是这个形状）；
- *   C **代码块**：围栏代码块内出现 `onedev_act` 且块内出现 `action: "<迁移动作>"`。
+ *   C **代码块**：围栏代码块内出现 `onedev_act` 且块内出现 `action: "<迁移动作>"`；
+ *   D **死工具的调用形态**：任意一行出现 `onedev_act(`（**不限 action**，含代码块内）。
+ *
+ * 签名 D 是 `pi-onedev#201` 全景审查 B2 补的（活体反例，非假想）：A/B/C 的判据域只认
+ * claim/link/search 三个**已迁移**动作，而 `#214` 把整个 `onedev_act` 硬切之后，
+ * `docs/agents/onedev.md` 的 `onedev_act({action:"attachment"/"audit"/"schema"})` 与
+ * `instance-bootstrap.md` 的 schema 教法**全都成了死名，却一个都不在判据域里** ⇒ 门禁绿、
+ * 文档教一套调用即报 `unknown tool` 的 API。扫描域 ⊇ 文件而判据域 ⊅ 死名集，正是本文件头
+ * 记的 `#54` 病历形态 —— 所以 D 的判据域 = **整个死名**，不跟着 action 走。
  *
  * 扫描域 = `SCANNED_DOCS`（数据，不是目录猜测）；扩域在这里加一行。
  *
  * ---------------------------------------------------------------------------
- * 声明式挂账（债务必须有哨兵，不许静默扩大到"整类文件都不扫"）
+ * 声明式挂账：**已清零**（债务必须有哨兵，不许静默扩大到"整类文件都不扫"）
  * ---------------------------------------------------------------------------
- * 两处仍写着旧教法，但它们**本票不能改**：
- *   - `src/protocol.ts`：`#217` 的逐字定稿，**字节账 1078 ±0** 由 `protocol-face.guard.test.ts` 钉死；
- *   - `skills/pi-onedev/references/protocols.md`：规矩面**全文唯一源**，与上者同文，
- *     必须与 `protocol.ts` **同一票**一起改（两处措辞不一致比留着旧文本更糟）。
- * 故它们进 `DECLARED_DEBT`，并各带一条**哨兵**：文件里必须**仍然**存在旧教法 ——
- * 哪天有人把它改干净了，哨兵立刻红并提示"把这一条从 DECLARED_DEBT 移入 SCANNED_DOCS"。
+ * 原先两处债务（`src/protocol.ts` 的 `#217` 逐字定稿、`references/protocols.md` 的同文全文源）
+ * 已在 `pi-onedev#201` 全景审查 B1/B2 回修时**按哨兵提示清偿**：两处一起改掉
+ * `onedev_act(action:"claim")` → `onedev_issue(action:"claim")`（字节账随之从 1078 重钉 1080，
+ * 见 `protocol-face.guard.test.ts`），并**移入** `SCANNED_DOCS`。
+ * `DECLARED_DEBT` 保留为空表：判据要求"挂账表为空"，下一次有人想豁免文件，必须显式往这里
+ * 加一条并解释 —— 而不是靠删掉一段代码逃逸。
  *
  * 变异靶点（评审可复现）：
  *   - 往任一扫描域文档里插一行 `onedev_act({action:"claim"})` ⇒ A 判红并点名文件与行号；
@@ -56,24 +64,19 @@ const SCANNED_DOCS = [
 	"SPEC.md",
 	"docs/agents/issue-tracker.md",
 	"docs/agents/onedev.md",
+	"docs/agents/instance-bootstrap.md",
 	"skills/pi-onedev/SKILL.md",
 	"skills/pi-onedev/references/codemode-recipes.md",
+	// 原 `DECLARED_DEBT` 两条（pi-onedev#201 回修 B1/B2 清偿后搬入扫描域）
+	"src/protocol.ts",
+	"skills/pi-onedev/references/protocols.md",
 ] as const;
 
 /**
- * 声明式挂账（见文件头）：这两份**仍含旧教法**且本票不得改。
- * 每条都带哨兵 —— 债务还清那天必须搬进 `SCANNED_DOCS`。
+ * 声明式挂账（见文件头）：**已清零**。空表本身是一条判据 —— 新增豁免必须显式登记，
+ * 且登记的那份文件必须仍含旧教法（哨兵），否则判红。
  */
-const DECLARED_DEBT = [
-	{
-		rel: "src/protocol.ts",
-		reason: "pi-onedev#217 逐字定稿（字节账 1078 ±0 由 protocol-face.guard.test.ts 钉死）",
-	},
-	{
-		rel: "skills/pi-onedev/references/protocols.md",
-		reason: "规矩面全文唯一源，与 src/protocol.ts 同文，须同一票一起改（pi-onedev#217 的后续）",
-	},
-] as const;
+const DECLARED_DEBT: readonly { rel: string; reason: string }[] = [];
 
 interface Violation {
 	/** 教法签名 A / B / C。 */
@@ -146,14 +149,32 @@ function teachingViolations(text: string): Violation[] {
 	return out;
 }
 
+/**
+ * 签名 D：**死工具的调用形态** `onedev_act(`（不限 action，含代码块内）。
+ *
+ * 与 A/B/C 分开实现是刻意的：A/B/C 判的是"迁移动作还在旧家教"，D 判的是"整个旧家还在被
+ * 教怎么调"。两件事的判据域不同（前者三词、后者整个工具名），合并成一个正则会让任一侧
+ * 放松时另一侧跟着假绿 —— 而 B2 的病根正是"判据域比死名集窄"。
+ */
+function deadCallViolations(text: string): { line: number; text: string }[] {
+	const out: { line: number; text: string }[] = [];
+	const lines = text.split("\n");
+	for (let i = 0; i < lines.length; i += 1) {
+		const line = lines[i] ?? "";
+		if (/\bonedev_act\s*\(/.test(line)) out.push({ line: i + 1, text: line.trim() });
+	}
+	return out;
+}
+
 function read(rel: string): string {
 	return readFileSync(path.join(REPO_ROOT, rel), "utf8");
 }
 
 describe("guard: 文档不得教 onedev_act 承载 claim/link/search（pi-onedev#213）", () => {
-	it("扫描域与挂账表都不空、且不相交（防空集恒真 + 防债务偷偷扩面）", () => {
+	it("扫描域非空、挂账表为空、且两者不相交（防空集恒真 + 防债务偷偷扩面）", () => {
 		expect(SCANNED_DOCS.length).toBeGreaterThan(0);
-		expect(DECLARED_DEBT.length).toBeGreaterThan(0);
+		// 债务已按哨兵提示清偿（pi-onedev#201 B1/B2）：想再豁免文件必须显式改这一行并给哨兵。
+		expect(DECLARED_DEBT).toEqual([]);
 		const scanned = new Set<string>(SCANNED_DOCS);
 		for (const debt of DECLARED_DEBT) expect(scanned.has(debt.rel)).toBe(false);
 	});
@@ -174,7 +195,11 @@ describe("guard: 文档不得教 onedev_act 承载 claim/link/search（pi-onedev
 		expect(problems).toEqual([]);
 	});
 
-	it("挂账哨兵：两处声明式债务必须**仍然**是旧教法（改干净了就要从挂账搬走）", () => {
+	it("挂账哨兵：原两处债务文件已并入扫描域（清偿是可核对的事实，不是删掉一行）", () => {
+		for (const rel of ["src/protocol.ts", "skills/pi-onedev/references/protocols.md"]) {
+			expect(SCANNED_DOCS as readonly string[]).toContain(rel);
+		}
+		// 挂账机制仍在：登记了就必须仍是旧教法（防"登记了干净文件"把豁免烂成永久免检）。
 		for (const debt of DECLARED_DEBT) {
 			expect(
 				teachingViolations(read(debt.rel)).length,
@@ -239,6 +264,44 @@ describe("负控 · 三种教法签名各自可判", () => {
 			'```javascript\nawait tools.onedev_issue({ action: "search", query: "x" });\n```',
 		].join("\n");
 		expect(teachingViolations(clean)).toEqual([]);
+	});
+});
+
+describe("签名 D · 死工具 onedev_act 的调用形态（pi-onedev#201 B2）", () => {
+	it("扫描域零命中：整个死名（不限 action）在每一份登记文件里都不被教怎么调", () => {
+		const problems: string[] = [];
+		for (const rel of SCANNED_DOCS) {
+			for (const v of deadCallViolations(read(rel))) problems.push(`${rel}:${v.line} ${v.text}`);
+		}
+		expect(problems).toEqual([]);
+	});
+
+	it("可判别：五个拆出面 + 无 action 形态全抓得到，裸名/新家/解释性文字不误报", () => {
+		for (const sample of [
+			'- `onedev_act({action:"attachment", ref, attachmentPath})`',
+			'- `onedev_act({action:"audit", ref})`',
+			'- `onedev_act({action:"schema", schemaAction})`',
+			'- `onedev_act({action:"pulls"})` / `onedev_act({action:"builds"})`',
+			'await tools.onedev_act({ action: "iterations" })',
+			"- `onedev_act(...)`（占位形态也是教法）",
+		]) {
+			expect(deadCallViolations(sample).length, sample).toBe(1);
+		}
+		expect(
+			deadCallViolations(
+				[
+					"`pi-onedev#213` 从 `onedev_act` 回并到 `onedev_issue`（历史叙述，不带括号）",
+					'`onedev_issue({action:"claim"})`',
+					'`onedev_meta({action:"schema"})`',
+					'`onedev_plan({action:"audit"})`',
+				].join("\n")
+			)
+		).toEqual([]);
+	});
+
+	it("防空集恒真：扫描域 ≥ 8 份（含规矩面两处），且每份真的读到正文", () => {
+		expect(SCANNED_DOCS.length).toBeGreaterThanOrEqual(8);
+		for (const rel of SCANNED_DOCS) expect(read(rel).length, `${rel} 为空`).toBeGreaterThan(200);
 	});
 });
 

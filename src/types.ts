@@ -173,13 +173,20 @@ export interface Build {
 // Output briefs (SPEC "输出精简": default brief, verbose = full wire shape)
 // ---------------------------------------------------------------------------
 
+/**
+ * 列表/读面共用的工单简报。
+ *
+ * 🔴 `pi-onedev#206` resolution 13562 §1（唯一事实源 = `fields.Assignees`）：本类型**没有**
+ * `assignees` 镜像字段（`pi-onedev#201` 回修 B3 删净）。它过去只在 `get` 路径上有值，
+ * list / search 行**恒 null**、frontier 行**恒 []** —— 同一事实两处表示、其中一处永远不可信，
+ * 模型读到 `null` 会以为无人认领去 `claim`，撞 `already-yours`。认领人只从字段面读。
+ */
 export interface IssueBrief {
 	project: string | null;
 	number: number;
 	id: number;
 	title: string;
 	state: string;
-	assignees: string[] | null;
 	submitDate: string | null;
 	urlHint: string;
 }
