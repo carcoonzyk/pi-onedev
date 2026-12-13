@@ -168,11 +168,11 @@ describe("guard: 文档里的 onedev_* 名字必须在注册面内（pi-onedev#9
 		}
 	});
 
-	it.each(DOC_RELS)("覆盖轴：4 个工具名全部出现在 %s（白名单 ⊆ 文档，防悄悄删段落）", (rel) => {
+	it.each(DOC_RELS)("覆盖轴：白名单里的工具名全部出现在 %s（白名单 ⊆ 文档，防悄悄删段落）", (rel) => {
 		expect(findUndeclaredTools(docOf(rel).text, EXPECTED_ONEDEV_TOOLS)).toEqual([]);
 	});
 
-	it("覆盖轴非恒真：空文档必须点名全部 4 个工具缺失", () => {
+	it("覆盖轴非恒真：空文档必须点名全部工具缺失", () => {
 		expect(findUndeclaredTools("", EXPECTED_ONEDEV_TOOLS)).toEqual([...EXPECTED_ONEDEV_TOOLS]);
 	});
 
