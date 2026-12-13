@@ -27,16 +27,19 @@ OneDev 施工闭环与工程记忆中枢。支持工单全生命周期、子母�
 - 单回合内完成批量拆单、拓扑流转等复杂事务 ⇒ 进入 `codemode` 使用 `onedev.*` 高阶方法。
 - 运行期自检 ⇒ 用户命令 `/onedev-doctor`（`registerCommand` 面，**不是**第五个 Agent 工具，故不在上表）。
 
-## 四大绝对硬纪律（违背即失败）
+- 工单引用一律写完整 `projectPath#number`（禁裸数字，防跨项目误改）。
+- 关闭/流转若返回 406，按报错 hint 里的候选状态名重试（实例可自定义状态名）。
 
-1. **跨项目 ID 混淆防呆**：工单引用一律使用完整 `projectPath#number`，严禁使用裸数字，防止跨项目误改。
-2. **状态流转 406 防呆**：若实例配置了自定义状态名，关闭/流转会收到 406，请根据报错 hint 附带的候选状态名流转。
-3. **无守卫门禁不关单**：Bug 修复与重构未落地自动化防退化测试（tests/guards/）前，绝对禁止关闭工单。
-4. **独立 Reviewer 闭环门禁**：施工完成后必须派发 fresh 独立 `reviewer` 子代理进行只读审核与实测重跑；未出具 `VERDICT: PASS` 严禁关单，审核不通过必须携缺陷清单进入「施工-审核」循环闭环！
+## 规矩在哪（单一事实源）
+
+- **动手前必读**：《施工闭环铁律》3 条 + 关单前指针 —— 由抽屉打开 `onedev` App 时注入（`mustReadRules`），此处不复述。
+- **全文（唯一事实源）**：`references/protocols.md`。
+- **关单前必读**：全文第 4 条「独立 Reviewer 闭环与无守卫不关单」——未出具 fresh `reviewer` 的 `VERDICT: PASS` 严禁关单；FAIL 携缺陷清单进入「施工-审核」循环。
+- **冲突处置**：两处措辞不一致 ⇒ 以 `references/protocols.md` 为准并修另一处，禁止两处各改一半。
 
 ## 深水区宝典（按需翻开，严禁通读）
 
-- `references/protocols.md` — 《OneDev 施工闭环宪法》全文、留痕与独立审阅标准
+- `references/protocols.md` — 施工闭环全文（唯一事实源）、留痕与独立审阅标准
 - `references/issue-tree.md` — 子母工单（Spec 1）与 Blocks（Spec 3）DAG 拓扑建模指南
 - `references/codemode-recipes.md` — Codemode 沙箱批量拆单与流转的代码配方
 - `../../docs/agents/instance-bootstrap.md` — **新实例 bootstrap**：`Blocks` 的 `Blocked By` 人工清单（走 Admin UI，不写 REST）+ 只读校验器 `node scripts/verify-instance-bootstrap.mjs <snap.json>`

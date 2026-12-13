@@ -10,7 +10,7 @@
  *  - **清单内容**：`id` / `group`（ADR #11 的 `研发协作`）/ `guardPolicy: "block_once"` /
  *    `tools`（= `EXPECTED_ONEDEV_TOOLS`，**不硬编码 4 或 5**）/ `skills` 指向磁盘上的
  *    `skills/pi-onedev/SKILL.md` / `mustReadRules` **就是** `protocol.ts` 的
- *    `ONEDEV_PROTOCOL_SECTION`（宪法只搬家，不复制——复制就是第二真相源）。
+ *    `ONEDEV_PROTOCOL_SECTION`（规矩面只搬家，不复制——复制就是第二真相源）。
  *  - **缺席即报错**：桥缺席或未认领 ⇒ `ctx.ui.notify(..., "error")`；且**绝不**退回
  *    `before_agent_start`（handler 表里根本不该出现这个名字，否则"静默注入系统提示词"
  *    这条被决策 2 否决的退路又回来了）。
@@ -169,7 +169,7 @@ describe("guard: pi-onedev → pi-app-drawer 接缝（双相幂等上架）", ()
 		expect(manifest.summary).toBeTruthy();
 	});
 
-	it("mustReadRules 就是 protocol.ts 的宪法原文（搬家，不是复制）", () => {
+	it("mustReadRules 就是 protocol.ts 的铁律原文（搬家，不是复制）", () => {
 		const bridge = installBridge(makeBridge());
 		const { api } = makeApi();
 		register(api as unknown as import("@earendil-works/pi-coding-agent").ExtensionAPI);
@@ -177,6 +177,10 @@ describe("guard: pi-onedev → pi-app-drawer 接缝（双相幂等上架）", ()
 		const rules = [manifest.mustReadRules ?? []].flat();
 		expect(rules).toEqual([ONEDEV_PROTOCOL_SECTION]);
 		expect(rules[0]).toContain("工单即施工事实唯一锚点");
+		// #217：投递载荷就是定稿铁律（3 条 + 指针 + @scope），旧整包不得回流。
+		expect(rules[0]).toContain("@scope:app");
+		expect(rules[0]).toContain("正文见全文与 SKILL「规矩在哪」");
+		expect(rules[0]).not.toContain("宪法");
 	});
 
 	it("skills 指向磁盘上的 skills/pi-onedev/SKILL.md（绝对路径 + 文件真实存在）", () => {
