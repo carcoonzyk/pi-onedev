@@ -13,6 +13,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 import * as buildsOps from "../builds.js";
+import { assertParamFace } from "../runtime/param-face.js";
 import { accountParam } from "../tool-params.js";
 import { BASE_OUTPUT_SCHEMA, makeClient, run } from "../tool-runtime.js";
 
@@ -41,6 +42,8 @@ export function registerBuildTool(api: ExtensionAPI): void {
 		outputSchema: BASE_OUTPUT_SCHEMA,
 		async execute(_id, params, signal) {
 			return run(async () => {
+				// 参数面硬校验（pi-onedev#216 ②）：单动作叶 —— 未知键一律零 HTTP VALIDATION。
+				assertParamFace("onedev_build", params);
 				const cli = await makeClient(params.account, signal);
 				if (params.buildId !== undefined) {
 					if (params.buildLogs) {

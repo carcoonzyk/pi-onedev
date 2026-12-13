@@ -31,7 +31,14 @@ import type { LinkBrief } from "../links.js";
 import type { IssueBrief, OpBrief } from "../types.js";
 import type { SubIssueTree } from "./topology.js";
 
-/** 最小集（恒在，任何档位都带着）：身份 + 拓扑速判。 */
+/**
+ * 最小集（恒在，任何档位都带着）：身份 + 拓扑速判。
+ *
+ * 🔴 pi-onedev#216（判据 = #206 resolution 13562 §1）：`assignees` **已从最小集删除**。
+ * 它过去是顶层镜像且**恒为 null**（`briefIssue` 在 get 路径上没有传认领人），而
+ * 认领人的唯一事实源是字段面 `fields.Assignees`。同一事实两处表示、其中一处永远不可信
+ * 会直接诱发错误动作（模型读到 `null` 以为无人认领，去 `claim` 撞 `already-yours`）。
+ */
 export const MINIMAL_KEYS = [
 	"ref",
 	"number",
@@ -39,7 +46,6 @@ export const MINIMAL_KEYS = [
 	"project",
 	"title",
 	"state",
-	"assignees",
 	"submitDate",
 	"urlHint",
 	"webUrl",
@@ -185,7 +191,7 @@ export function projectIssue(input: ProjectionInput): Record<string, unknown> {
 		project: brief.project,
 		title: op.title ?? brief.title,
 		state: op.state ?? brief.state,
-		assignees: brief.assignees,
+		// pi-onedev#216：认领人**只**从 `fields.Assignees` 读（顶层镜像已删除，见 MINIMAL_KEYS 注释）。
 		submitDate: brief.submitDate,
 		urlHint: op.urlHint,
 		webUrl: op.webUrl,

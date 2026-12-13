@@ -13,6 +13,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 import * as attachmentsOps from "../attachments.js";
+import { assertParamFace } from "../runtime/param-face.js";
 import { accountParam, projectScopeParam } from "../tool-params.js";
 import { BASE_OUTPUT_SCHEMA, makeClient, run } from "../tool-runtime.js";
 
@@ -45,6 +46,9 @@ export function registerAttachTool(api: ExtensionAPI): void {
 		outputSchema: BASE_OUTPUT_SCHEMA,
 		async execute(_id, params, signal) {
 			return run(async () => {
+				// 参数面硬校验（pi-onedev#216 ②）：必须排在 ref/attachmentPath 缺参判定之前 ——
+				// 未知键是"调用方写错了键名"，比"少传了必填项"更靠前，且两者都零 HTTP。
+				assertParamFace("onedev_attach", params);
 				if (!params.ref) return "error: attachment requires ref";
 				if (!params.attachmentPath) return "error: attachment requires attachmentPath";
 				const cli = await makeClient(params.account, signal);

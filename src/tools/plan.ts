@@ -18,6 +18,7 @@ import { type InstanceCapability, withCapability } from "../capability.js";
 import { OneDevError } from "../client.js";
 import * as iterationsOps from "../iterations.js";
 import * as projectsOps from "../projects.js";
+import { assertParamFace } from "../runtime/param-face.js";
 import { StringEnum, accountParam, projectScopeParam } from "../tool-params.js";
 import { BASE_OUTPUT_SCHEMA, makeClient, run } from "../tool-runtime.js";
 import * as worklogOps from "../worklog.js";
@@ -120,6 +121,9 @@ export function registerPlanTool(api: ExtensionAPI): void {
 		outputSchema: BASE_OUTPUT_SCHEMA,
 		async execute(_id, rawParams, signal) {
 			return run(async () => {
+				// 参数面硬校验（pi-onedev#216 ②）：未知键 / 兄弟 action 独有的键 ⇒ 零 HTTP VALIDATION。
+				// 判据只读键名，故在**收窄之前**看宿主给的原始 params（收窄后的手写类型没有下标签名）。
+				assertParamFace("onedev_plan", rawParams as Record<string, unknown>);
 				const params = asPlanParams(rawParams);
 				// 判据在 makeClient **之前**：被拒的调用一个请求都不发，且点名合法 action（不是静默忽略）。
 				if (!(PLAN_ACTIONS as readonly string[]).includes(params.action)) {

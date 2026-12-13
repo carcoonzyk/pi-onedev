@@ -36,9 +36,11 @@
  *  - **正向**：夹具交付客户端时**自己**断言拿到的是 `UdsOneDevClient` 且 socket 真的存在
  *    （判据在 `business-runtime-fixture.ts` 的 `assertUdsBusinessClient`，不靠拼写）。
  *
- * 40 条来自**实测**（把夹具的每次安装按 testPath 记账，跑全量套件后逐条落成数据；
- * pi-onedev#214 返工新增的 leaf-action-reject 走同一条对账入口，不是手填放行），
- * 不是按目录猜的；`test/guards/business-uds-transport.guard.test.ts` 会把这 40 条与
+ * 44 条来自**实测**（把夹具的每次安装按 testPath 记账，跑全量套件后逐条落成数据；
+ * pi-onedev#214 返工新增的 leaf-action-reject 走同一条对账入口，不是手填放行；
+ * pi-onedev#216 新增的 assignees-mirror / param-face / output-contract 三条守卫同样真起
+ * 假上游，故一并纳入受管范围——加条目 = 扩大**受管**面，不是放宽），
+ * 不是按目录猜的；`test/guards/business-uds-transport.guard.test.ts` 会把这 44 条与
  * "调用装环境原语的文件"做双向对账，防止清单腐坏。
  */
 export const BUSINESS_UDS_FILES: readonly string[] = [
@@ -61,12 +63,15 @@ export const BUSINESS_UDS_FILES: readonly string[] = [
 	"test/guards/description-mode-wiring.guard.test.ts",
 	"test/guards/issue-domain-merge.guard.test.ts",
 	"test/guards/issue-fields-write.guard.test.ts",
+	"test/guards/assignees-mirror.guard.test.ts",
 	"test/guards/issue-templates.guard.test.ts",
 	"test/guards/link-direction.guard.test.ts",
 	"test/guards/leaf-action-reject.guard.test.ts",
 	"test/guards/list-completeness.guard.test.ts",
 	"test/guards/map-guard.guard.test.ts",
+	"test/guards/output-contract.guard.test.ts",
 	"test/guards/output-projection.guard.test.ts",
+	"test/guards/param-face.guard.test.ts",
 	"test/guards/read-method.guard.test.ts",
 	"test/guards/ready-blocking-filter.guard.test.ts",
 	"test/guards/ready-pushdown.guard.test.ts",

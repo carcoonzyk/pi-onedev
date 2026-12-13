@@ -14,6 +14,7 @@ import { Type } from "typebox";
 
 import * as lifecycleOps from "../comments-lifecycle.js";
 import * as commentsOps from "../comments.js";
+import { assertParamFace } from "../runtime/param-face.js";
 import { StringEnum, accountParam, projectScopeParam } from "../tool-params.js";
 import { BASE_OUTPUT_SCHEMA, makeClient, run } from "../tool-runtime.js";
 
@@ -76,6 +77,9 @@ export function registerCommentTool(api: ExtensionAPI): void {
 		outputSchema: BASE_OUTPUT_SCHEMA,
 		async execute(_id, params, signal) {
 			return run(async () => {
+				// 参数面硬校验（pi-onedev#216 ②）：未知键（如把 `content` 写成 `body`）过去被静默忽略 ——
+				// 调用"成功"返回 `{}`、零评论，模型据此以为已留痕。现在零 HTTP 即 VALIDATION。
+				assertParamFace("onedev_comment", params);
 				const cli = await makeClient(params.account, signal);
 				if (params.action === "add") {
 					if (!params.content) return "error: action=add requires content";

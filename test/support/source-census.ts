@@ -255,6 +255,69 @@ export function stringLiteralMentions(files: readonly SourceFileLike[], needle: 
 	return hits;
 }
 
+/** 一条「错误码字面量」事实：位置 + 字面值（用于错误码封闭的 census 判据）。 */
+export interface ErrorCodeLiteral {
+	rel: string;
+	line: number;
+	/** 该站点声明/返回的码原文。 */
+	value: string;
+	/** 形态：OneDevError 的 options.code / 内联错误信封对象的 code。 */
+	form: "onedeverror-options" | "inline-envelope";
+}
+
+/** 取对象字面量里某个属性名（且值为字符串字面量）的字面值。 */
+function stringProp(
+	node: import("typescript").ObjectLiteralExpression,
+	name: string
+): string | undefined {
+	for (const prop of node.properties) {
+		if (!ts.isPropertyAssignment(prop)) continue;
+		const key = prop.name;
+		const keyText = ts.isIdentifier(key) || ts.isStringLiteralLike(key) ? key.text : undefined;
+		if (keyText !== name) continue;
+		const init = prop.initializer;
+		if (ts.isStringLiteralLike(init)) return init.text;
+		return undefined;
+	}
+	return undefined;
+}
+
+/**
+ * 工具层**错误码字面量**站点（pi-onedev#216 ③ 的静态 census）。
+ *
+ * 两种形态，都是"返回/声明一个码"的唯一写法：
+ *  ① new OneDevError(msg, status, translated, { code: "<literal>" }) —— 抛错时的病因码；
+ *  ② { status: "error", code: "<literal>", … } —— 内联错误信封。
+ *
+ * 🔴 判据落在 **AST** 上：注释里写的 code 不是 PropertyAssignment，不会假红；
+ * 非字面量（变量/取反/拼接）也不被计入 —— 那种站点的码来源另有单一事实源，
+ * 由 errorCodeFromStatus 的全域扫掠兜住（见 test/guards/output-contract.guard.test.ts）。
+ */
+export function errorCodeLiterals(files: readonly SourceFileLike[]): ErrorCodeLiteral[] {
+	const hits: ErrorCodeLiteral[] = [];
+	for (const file of files) {
+		const sf = parse(file);
+		visit(sf, (node) => {
+			if (ts.isNewExpression(node)) {
+				if (node.expression.getText(sf) !== "OneDevError") return;
+				const args = node.arguments ?? [];
+				const last = args[args.length - 1];
+				if (last === undefined || !ts.isObjectLiteralExpression(last)) return;
+				const value = stringProp(last, "code");
+				if (value !== undefined)
+					hits.push({ rel: file.rel, line: lineOf(sf, node), value, form: "onedeverror-options" });
+				return;
+			}
+			if (!ts.isObjectLiteralExpression(node)) return;
+			if (stringProp(node, "status") !== "error") return;
+			const value = stringProp(node, "code");
+			if (value !== undefined)
+				hits.push({ rel: file.rel, line: lineOf(sf, node), value, form: "inline-envelope" });
+		});
+	}
+	return hits;
+}
+
 /** 门禁/契约里的相对路径（仓库根相对，POSIX 分隔符）。 */
 export function repoRel(root: string, file: string): string {
 	return path.relative(root, file).split(path.sep).join("/");

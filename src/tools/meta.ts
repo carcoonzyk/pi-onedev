@@ -15,6 +15,7 @@ import { Type } from "typebox";
 
 import { OneDevError } from "../client.js";
 import * as contextOps from "../context.js";
+import { assertParamFace } from "../runtime/param-face.js";
 import * as schemaRulesOps from "../schema-rules.js";
 import * as schemaOps from "../schema.js";
 import { StringEnum, accountParam, projectScopeParam } from "../tool-params.js";
@@ -84,6 +85,9 @@ export function registerMetaTool(api: ExtensionAPI): void {
 		outputSchema: BASE_OUTPUT_SCHEMA,
 		async execute(_id, rawParams, signal) {
 			return run(async () => {
+				// 参数面硬校验（pi-onedev#216 ②）：未知键 / 兄弟 action 独有的键 ⇒ 零 HTTP VALIDATION。
+				// 判据只读键名，故在**收窄之前**看宿主给的原始 params（收窄后的手写类型没有下标签名）。
+				assertParamFace("onedev_meta", rawParams as Record<string, unknown>);
 				const params = asMetaParams(rawParams);
 				// 判据在 makeClient **之前**：被拒的调用一个请求都不发，且点名合法 action。
 				if (!(META_ACTIONS as readonly string[]).includes(params.action)) {
