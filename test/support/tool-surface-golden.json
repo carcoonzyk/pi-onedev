@@ -613,16 +613,7 @@
 						"type": "array",
 						"items": {
 							"type": "object",
-							"required": [
-								"project",
-								"id",
-								"number",
-								"title",
-								"state",
-								"assignees",
-								"submitDate",
-								"urlHint"
-							],
+							"required": ["project", "id", "number", "title", "state", "submitDate", "urlHint"],
 							"properties": {
 								"project": {
 									"anyOf": [
@@ -645,19 +636,6 @@
 								},
 								"state": {
 									"type": "string"
-								},
-								"assignees": {
-									"anyOf": [
-										{
-											"type": "array",
-											"items": {
-												"type": "string"
-											}
-										},
-										{
-											"type": "null"
-										}
-									]
 								},
 								"submitDate": {
 									"anyOf": [
