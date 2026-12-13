@@ -55,7 +55,7 @@
 			"action": "list",
 			"sameRunContext": "同上；分页语义统一（ListCompleteness），与 get 共用同一取消信号",
 			"sameFailureSemantics": "VALIDATION（查询语法）+ UPSTREAM + CANCELLED（页间取消不丢）",
-			"lexicalClosure": "列表 / 查询工单；与 act.search 同一被查对象（#204 判据③消重叠）"
+			"lexicalClosure": "列表 / 查询工单；与 search 同一被查对象、同一条读路径（#204 判据③消重叠）"
 		},
 		{
 			"slot": "onedev_issue.template",
@@ -65,6 +65,33 @@
 			"sameRunContext": "同上；只读静态模板目录，无工单状态前置",
 			"sameFailureSemantics": "VALIDATION（未知 templateKind 点名可选值）+ AUTH",
 			"lexicalClosure": "工单模板 / 正文模板（模板词属 onedev_issue，不借 comment 叶）"
+		},
+		{
+			"slot": "onedev_issue.claim",
+			"leaf": "issue",
+			"tool": "onedev_issue",
+			"action": "claim",
+			"sameRunContext": "同一 account 会话 + 同一工单 ref（须已解析到 internal id）；防竞争以服务端持有人为准，本地不预判；可选 start:true 的目标态只从 config states.inProgress 来（未配置 ⇒ 零 HTTP）",
+			"sameFailureSemantics": "CONFLICT（already-yours / 返现持有人）+ VALIDATION（未配置 states.inProgress）+ AUTH + NOT_FOUND",
+			"lexicalClosure": "认领 / 指派；旧 act.claim 的入口词硬切并入本叶（#204 §4 / #13558 §4）"
+		},
+		{
+			"slot": "onedev_issue.link",
+			"leaf": "issue",
+			"tool": "onedev_issue",
+			"action": "link",
+			"sameRunContext": "同一 account 会话 + 同一工单 ref；须实例已配置 link spec（缺失属配置面错误，不是资源 404）；方向由 sourceId 本地判定，不靠 specId",
+			"sameFailureSemantics": "配置错误（link spec 未配置）+ VALIDATION（source===target 自环 / 参数缺失）+ NOT_FOUND",
+			"lexicalClosure": "关系边 / link spec（写入在此，读取走 issue.get 的 links 字段族）"
+		},
+		{
+			"slot": "onedev_issue.search",
+			"leaf": "issue",
+			"tool": "onedev_issue",
+			"action": "search",
+			"sameRunContext": "同 list 的会话与分页语境：与 list 共用 issueWindow 这一条读路径（同一信封 {returned,truncated,nextOffset,issues,hint?}），只是 query 必填",
+			"sameFailureSemantics": "VALIDATION（查询 DSL）+ UPSTREAM + CANCELLED（页间取消不丢）",
+			"lexicalClosure": "搜索工单 / 查询语法；与 list 同词族，重叠已由回并 + 单一读路径消掉（#204 判据③）"
 		},
 		{
 			"slot": "onedev_comment.add",
@@ -112,24 +139,6 @@
 			"lexicalClosure": "前沿 / 就绪票 / 待认领 / 阻塞链（onedev_frontier 直呼，旧 ready 名硬切）"
 		},
 		{
-			"slot": "onedev_act.claim",
-			"leaf": "issue",
-			"tool": "onedev_act",
-			"action": "claim",
-			"sameRunContext": "同上；防竞争以服务端持有人为准，本地不预判",
-			"sameFailureSemantics": "CONFLICT（already-yours / 返现持有人）+ AUTH + NOT_FOUND",
-			"lexicalClosure": "认领 / 指派；旧 act.claim 的入口词硬切并入本叶（#204 §4）"
-		},
-		{
-			"slot": "onedev_act.link",
-			"leaf": "issue",
-			"tool": "onedev_act",
-			"action": "link",
-			"sameRunContext": "同上；须实例已配置 link spec（缺失属配置面错误，不是资源 404）",
-			"sameFailureSemantics": "配置错误（link spec 未配置）+ VALIDATION + NOT_FOUND",
-			"lexicalClosure": "关系边 / link spec（写入在此，读取走 issue.get 的 links 字段族）"
-		},
-		{
 			"slot": "onedev_act.pulls",
 			"leaf": "pull",
 			"tool": "onedev_act",
@@ -164,15 +173,6 @@
 			"sameRunContext": "同上；项目实体只读聚合",
 			"sameFailureSemantics": "NOT_FOUND + AUTH + UPSTREAM",
 			"lexicalClosure": "项目 / 项目列表"
-		},
-		{
-			"slot": "onedev_act.search",
-			"leaf": "issue",
-			"tool": "onedev_act",
-			"action": "search",
-			"sameRunContext": "同上；与 issue.list 同一被查对象（src/tools/act.ts:352）",
-			"sameFailureSemantics": "VALIDATION（查询 DSL）+ UPSTREAM + CANCELLED",
-			"lexicalClosure": "搜索工单 / 查询语法；与 list 同词族，重叠已由回并消掉"
 		},
 		{
 			"slot": "onedev_act.context",
