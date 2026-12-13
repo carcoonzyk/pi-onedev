@@ -10,7 +10,9 @@
  *   - 把递归的 frontier query 换成「只带父锚点、丢掉四条过滤」的另一份实现 ⇒ 容器里的
  *     已认领 / 已关闭 / 被阻塞票会漏进前沿（两套判据，迟早漂移）；
  *   - 把 `depth` 非法值静默兜成 1（`Math.max(1, …)`）⇒ 调用方以为递归生效了；
- *   - 把边界容器「顺手丢弃」而不是点名 ⇒ 又一次「看着像空图」。
+ *   - 把边界容器「顺手丢弃」而不是点名 ⇒ 又一次「看着像空图」；
+ *   - 把容器探测窗口的 `>=` 改成 `>`（或直接删掉 `windowFull`）⇒ 「窗口返回满一页」
+ *     被当成「容器恰好一页」，窗口外那批容器连同其下就绪叶子静默消失（W1 回修点）。
  *
  * 判据纪律：断言打在**能点名的违规路径**上（`*Problems` 返回字符串数组），每条都配一条
  * **能编译的变异**（🔴 反证）证明它不是恒绿；不写 `contains(某个词)` 当唯一判据。
@@ -34,9 +36,14 @@ const {
 	buildContainerProbeQuery,
 	parentAnchorClause,
 	resolveFrontierDepth,
+	walkFrontier,
 	DEFAULT_FRONTIER_DEPTH,
 	MAX_FRONTIER_CONTAINERS,
+	CONTAINER_PROBE_LIMIT,
 } = await import(readyUrl);
+const { ONEDEV_MAX_PAGE_SIZE } = await import(
+	new URL("../../dist/issues/query.js", import.meta.url).pathname
+);
 
 const MAP_REF = `${PROJECT}#17`;
 const MAP_NUMBER = 17;
@@ -323,5 +330,136 @@ describe("guard: 请求预算只随容器增长，不随票数增长", () => {
 		} finally {
 			await srv.close();
 		}
+	});
+});
+
+// ---------------------------------------------------------------------------
+// D. 容器探测窗口打满 ⇒ 未点名容器必须挂在锚点上（W1 回修）
+// ---------------------------------------------------------------------------
+
+/**
+ * 「地图下 N 个容器、每个容器 1 个就绪叶子」的世界：容器数是本判据的自变量。
+ *
+ * 为什么必须造 `N > 窗口`：容器探测**只有一页、没有续读**，所以唯一的合法读法是
+ * 「行数打满窗口 ⇒ 后面可能还有」。修前的 `min(MAX+1, 100)` 把 `+1` 溢出哨兵钳掉，
+ * 于是 100 行的响应被读成「容器恰好 100 个」—— 窗口外那批容器连同其下就绪叶子一起消失。
+ */
+function wideWorld(containerCount: number): { issues: EvalIssue[]; links: EvalLink[] } {
+	const issues: EvalIssue[] = [
+		{
+			id: 1,
+			number: MAP_NUMBER,
+			title: "wide map",
+			state: "Open",
+			projectPath: PROJECT,
+			type: ["wayfinder", "map"],
+		},
+	];
+	const links: EvalLink[] = [];
+	let linkId = 5000;
+	for (let i = 0; i < containerCount; i += 1) {
+		const containerId = 1000 + i;
+		const leafId = 5000 + i;
+		issues.push({
+			id: containerId,
+			number: 2000 + i,
+			title: `container ${i}`,
+			state: "Open",
+			projectPath: PROJECT,
+		});
+		issues.push({
+			id: leafId,
+			number: 3000 + i,
+			title: `ready leaf ${i}`,
+			state: "Open",
+			projectPath: PROJECT,
+		});
+		linkId += 1;
+		links.push({ id: linkId, sourceId: 1, targetId: containerId, specId: 1 });
+		linkId += 1;
+		links.push({ id: linkId, sourceId: containerId, targetId: leafId, specId: 1 });
+	}
+	return { issues, links };
+}
+
+/** 走真 HTTP 的 walk 面：结构化事实（两个布尔 + 未点名锚点）直接钉在这里。 */
+async function walkWide(world: { issues: EvalIssue[]; links: EvalLink[] }): Promise<{
+	walked: Record<string, unknown>;
+	payload: Record<string, unknown>;
+	requests: { query: string; params: Record<string, string> }[];
+}> {
+	const srv = await startFakeIssues(world);
+	try {
+		const walked = await walkFrontier(srv.cli, {
+			project: PROJECT,
+			anchor: { projectPath: PROJECT, number: MAP_NUMBER },
+			depth: 1,
+			closedStates: CLOSED,
+			blockingLinkNames: BLOCKING,
+			limit: 50,
+		});
+		const payload = await readyIssues(srv.cli, { mapRef: MAP_REF, depth: 1, verbose: true });
+		return { walked, payload, requests: srv.requests };
+	} finally {
+		await srv.close();
+	}
+}
+
+describe("guard: 容器探测窗口打满（窗口 = 单页，没有第二页 ⇒ 必须点名锚点）", () => {
+	it("窗口常量就是「单页上限」这一事实（> 服务端上限的窗口不存在）", () => {
+		expect(CONTAINER_PROBE_LIMIT).toBeGreaterThan(0);
+		expect(CONTAINER_PROBE_LIMIT).toBeLessThanOrEqual(ONEDEV_MAX_PAGE_SIZE);
+		// MAX+1 的溢出哨兵被页上限钳掉是**既有事实**（两者都是 100）——本判据把这个事实
+		// 钉在案上，任何「靠多要 1 行来判溢出」的写法都会在这里露出来。
+		expect(CONTAINER_PROBE_LIMIT).toBe(Math.min(MAX_FRONTIER_CONTAINERS + 1, ONEDEV_MAX_PAGE_SIZE));
+	});
+
+	it("120 个容器（> 窗口）⇒ 点名地图锚点 + pageTruncated/budgetExhausted 置真", async () => {
+		const { walked, payload, requests } = await walkWide(wideWorld(120));
+		// 窗口只装得下 CONTAINER_PROBE_LIMIT 个容器 ⇒ 必有点不出来的那批。
+		expect(walked.nestedContainers as unknown[]).toHaveLength(CONTAINER_PROBE_LIMIT);
+		expect(walked.unnamedContainers).toEqual([
+			{
+				project: PROJECT,
+				number: MAP_NUMBER,
+				urlHint: `${PROJECT}#${MAP_NUMBER}`,
+				named: CONTAINER_PROBE_LIMIT,
+			},
+		]);
+		expect(walked.pageTruncated).toBe(true);
+		expect(walked.budgetExhausted).toBe(true);
+		// 探测请求确实按常量取窗口（不是手抄的 100，也不是「多要 1 行」的假哨兵）。
+		// 探测 query = 结构轴那条（不带前沿的 `"Assignees" is empty`）；一次 walk 一次探测。
+		const probes = requests.filter((r) => !r.query.includes('"Assignees" is empty'));
+		expect(probes.length).toBeGreaterThan(0);
+		expect(new Set(probes.map((r) => r.params.count))).toEqual(
+			new Set([String(CONTAINER_PROBE_LIMIT)])
+		);
+		// payload 面：调用方看到的 note 必须点名**是哪个锚点**没数完。
+		expect(payload.readyCount).toBe(0);
+		expect(String(payload.note)).toContain(`${PROJECT}#${MAP_NUMBER}`);
+		expect(String(payload.note)).toContain("未点名");
+	});
+
+	it("边界另一侧：容器数「窗口 − 1」⇒ 零未点名、零截断（防恒真）", async () => {
+		const { walked } = await walkWide(wideWorld(CONTAINER_PROBE_LIMIT - 1));
+		expect(walked.unnamedContainers).toEqual([]);
+		expect(walked.pageTruncated).toBe(false);
+		expect(walked.budgetExhausted).toBe(false);
+		expect(walked.nestedContainers as unknown[]).toHaveLength(CONTAINER_PROBE_LIMIT - 1);
+	});
+
+	it("容器数恰好「窗口」⇒ 仍须点名（单页窗口分不清「恰好」与「更多」）", async () => {
+		const { walked } = await walkWide(wideWorld(CONTAINER_PROBE_LIMIT));
+		expect(walked.unnamedContainers).toEqual([
+			{
+				project: PROJECT,
+				number: MAP_NUMBER,
+				urlHint: `${PROJECT}#${MAP_NUMBER}`,
+				named: CONTAINER_PROBE_LIMIT,
+			},
+		]);
+		expect(walked.pageTruncated).toBe(true);
+		expect(walked.budgetExhausted).toBe(true);
 	});
 });

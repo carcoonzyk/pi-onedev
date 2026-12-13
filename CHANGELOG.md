@@ -46,6 +46,8 @@ wayfinder「pi-onedev vNext」决议实施（契约 A–H）：
 
 ### Fixed
 
+- 容器探测窗口的溢出哨兵被钳位吃掉（pi-onedev#221 回修 W1）：修前 `fetchNestedContainers` 用 `min(MAX_FRONTIER_CONTAINERS + 1, ONEDEV_MAX_PAGE_SIZE)` 当窗口，表达式里的 `+1` 本意是「多要一行判溢出」，但两者都是 100 ⇒ 钳成 100，「窗口返回满一页」被读成「容器恰好一页」，窗口外那批容器连同其下就绪叶子**静默消失**（静默截断的第二种形态）。现在窗口是常量 `CONTAINER_PROBE_LIMIT`，判据改为 `issues.length >= probeLimit` ⇒ 命中的锚点记进 `unnamedContainers`（`{project,number,urlHint,named}`）并置 `pageTruncated`/`budgetExhausted`，`note` 点名「哪个锚点下还有未点名容器」。守卫 `test/guards/frontier-recursion.guard.test.ts` 的 4 条用例（窗口 = 单页这一事实 / 120 容器 ⇒ 点名锚点 / 窗口−1 ⇒ 零截断的反证 / 恰好一页 ⇒ 仍须点名），三处变异各自精准红（`>=`→`>`、删 `windowFull` 处理、删 note 出口）。
+- 锚点单源残留**登记**（pi-onedev#226，挂账）：`src/issues/topology.ts` 的 `anchor()`/`childQuery` 是 `parentAnchorClause` 之外的第二份生产者，本票只加债务注释、不动逻辑。
 - `onedev_ready` 排除 map 自身及父工单（pi-onedev#32）：在 frontier 扫描过滤中，排除 wayfinder:map 根工单（标题含 `wayfinder:map`）以及拥有 spec 1 Sub Issues 子边的主工单，确保 frontier 纯粹返回可认领施工的叶子工单；同步核验 blocking 入边方向性文档。
 - 评论窗口在 `offset > 0` 时 `truncated` 与 `nextOffset` 自相矛盾（读到最后一段仍报 `truncated:true` 而 `nextOffset:null`）：判据从 `returned < totalCount` 收紧为 `start + returned < totalCount`，于是 `truncated ⇔ nextOffset !== null` 恒成立（pi-onedev#112 顺带修正）
 

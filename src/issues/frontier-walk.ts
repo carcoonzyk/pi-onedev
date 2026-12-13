@@ -38,6 +38,10 @@
  *   并在 `note` 里明说「其下子票未扫描」—— 这正是本票要消灭的「静默返回 0」。
  * - **容器预算**：{@link MAX_FRONTIER_CONTAINERS} 用尽后不再下潜，剩余容器同样进
  *   `nestedContainers` + `budgetExhausted:true`，绝不静默截断。
+ * - **探测窗口**（{@link CONTAINER_PROBE_LIMIT}）：单个锚点的容器探测只有**一页**，窗口打满时
+ *   窗口外那批容器**无名可点**（它们是谁无从得知）⇒ 该锚点本身记进 `unnamedContainers`，
+ *   并把 `pageTruncated` / `budgetExhausted` 置真。修前 `min(MAX+1, 100)` 的钳位把
+ *   「窗口返回了 100 行」当成「容器恰好 100 个」—— 静默截断的第二种形态（W1 回修）。
  */
 
 import { type OneDevClient, OneDevError } from "../client.js";
@@ -53,6 +57,16 @@ import { buildContainerProbeQuery, buildReadyQuery } from "./ready-query.js";
  * 因为「半张图当整张图」正是本票要治的形态。
  */
 export const MAX_FRONTIER_CONTAINERS = 100;
+
+/**
+ * 容器探测的单页窗口：一次探测最多看多少个容器。
+ *
+ * 🔴 表达式里的 `+1` **不是**可用的溢出哨兵：`ONEDEV_MAX_PAGE_SIZE` 也是 100，
+ * `min(101, 100) = 100` 把它钳掉了。所以「窗口打满 ⇒ 后面还有容器」只能由
+ * `issues.length >= CONTAINER_PROBE_LIMIT` 判定（见 {@link fetchNestedContainers}）；
+ * 单页窗口没有第二页，`=== limit` 与 `>= limit` 之间没有任何可观测差别。
+ */
+export const CONTAINER_PROBE_LIMIT = Math.min(MAX_FRONTIER_CONTAINERS + 1, ONEDEV_MAX_PAGE_SIZE);
 
 /**
  * `depth` 的值域（语义对齐 `onedev_issue get` 的 `get_sub_issues`，pi-onedev#90）：
@@ -101,6 +115,21 @@ export interface NestedContainer {
 	urlHint: string;
 }
 
+/**
+ * 容器探测**窗口打满**的锚点：其下还有**未点名**的容器（窗口外的那批）。
+ *
+ * 为什么记「锚点」而不是「容器」：窗口外的容器是谁无从得知（单页窗口没有第二页，
+ * 也没有游标可续读），编造 id 就是第二种事实源。所以这里只如实登记「哪个锚点下面
+ * 还有东西没点名」，把未知**显式**交给调用方。
+ */
+export interface UnnamedContainerAnchor {
+	project: string;
+	number: number;
+	urlHint: string;
+	/** 该锚点的探测窗口返回行数（= 已点名容器数的**下界**，恒 `>= CONTAINER_PROBE_LIMIT`）。 */
+	named: number;
+}
+
 export interface FrontierWalkOptions {
 	/** 扫描域项目（完整 flat projectPath）。 */
 	project: string;
@@ -124,6 +153,11 @@ export interface FrontierWalkResult {
 	containersScanned: number;
 	/** 深度边界 / 预算边界上**未扫描**的容器票。 */
 	nestedContainers: NestedContainer[];
+	/**
+	 * 容器探测窗口打满的锚点（其下还有未点名容器）—— 非空即「窗口外还有东西没数完」，
+	 * 单页窗口无法逐个点名，只能点名锚点（W1 回修；修前这里是静默当成「恰好一页」）。
+	 */
+	unnamedContainers: UnnamedContainerAnchor[];
 	/** 实际扫描的层数（整项目扫描记 1）。 */
 	levelsScanned: number;
 	/** 任一层的前沿查询打满单页窗口 ⇒ 该层可能被截断。 */
@@ -170,20 +204,28 @@ async function fetchFrontierRows(
 	return { rows: issues, fullWindow: issues.length >= pageSize };
 }
 
-/** 容器探测：该锚点下**有 Sub Issues** 的子票（结构轴，不看状态/认领人）。 */
+/**
+ * 容器探测：该锚点下**有 Sub Issues** 的子票（结构轴，不看状态/认领人）。
+ *
+ * 只取**一页**（{@link CONTAINER_PROBE_LIMIT}），没有续读：于是「返回行数打满窗口」是
+ * 唯一的溢出信号，必须由 `windowFull` 原样回给调用方。把 `=== CONTAINER_PROBE_LIMIT`
+ * 读成「容器恰好这么多」是**静默截断**——修前的 `min(MAX+1, 100)` 正是这么骗过自己的。
+ */
 async function fetchNestedContainers(
 	cli: OneDevClient,
 	opts: FrontierWalkOptions,
 	anchor: FrontierAnchor
-): Promise<NestedContainer[]> {
+): Promise<{ containers: NestedContainer[]; windowFull: boolean }> {
 	const { issues } = await listIssuesDetailed(cli, {
 		project: opts.project,
 		query: buildContainerProbeQuery(anchor),
 		offset: 0,
-		// 容器数不会超过熔断线太多；单页窗口足够，超出的部分由预算轴兜住。
-		limit: Math.min(MAX_FRONTIER_CONTAINERS + 1, ONEDEV_MAX_PAGE_SIZE),
+		limit: CONTAINER_PROBE_LIMIT,
 	});
-	return issues.map((wire) => containerOf(wire, opts.project));
+	return {
+		containers: issues.map((wire) => containerOf(wire, opts.project)),
+		windowFull: issues.length >= CONTAINER_PROBE_LIMIT,
+	};
 }
 
 /**
@@ -219,6 +261,7 @@ export async function walkFrontier(
 			checked,
 			containersScanned: 0,
 			nestedContainers: [],
+			unnamedContainers: [],
 			levelsScanned: 1,
 			pageTruncated: page.fullWindow,
 			budgetExhausted: false,
@@ -228,6 +271,7 @@ export async function walkFrontier(
 	const maxLevels = opts.depth === "all" ? Number.POSITIVE_INFINITY : opts.depth;
 	const visited = new Set<string>([keyOf(opts.anchor.projectPath, opts.anchor.number)]);
 	const boundary: NestedContainer[] = [];
+	const unnamed: UnnamedContainerAnchor[] = [];
 	let frontierAnchors: FrontierAnchor[] = [opts.anchor];
 	let containersScanned = 0;
 	let levelsScanned = 0;
@@ -242,7 +286,20 @@ export async function walkFrontier(
 			checked += page.rows.length;
 			if (page.fullWindow) pageTruncated = true;
 			collect(page.rows);
-			for (const container of await fetchNestedContainers(cli, opts, anchor)) {
+			const probe = await fetchNestedContainers(cli, opts, anchor);
+			if (probe.windowFull) {
+				// 窗口打满 ⇒ 该锚点下**还有未点名的容器**（窗口外的那批）。既不能当成
+				// 「已扫完」，也不能只回一个「截断」布尔：必须点名是**哪个锚点**没数完。
+				pageTruncated = true;
+				budgetExhausted = true;
+				unnamed.push({
+					project: opts.project,
+					number: anchor.number,
+					urlHint: `${opts.project}#${anchor.number}`,
+					named: probe.containers.length,
+				});
+			}
+			for (const container of probe.containers) {
 				const key = keyOf(opts.project, container.number);
 				if (visited.has(key)) continue;
 				visited.add(key);
@@ -271,6 +328,7 @@ export async function walkFrontier(
 		checked,
 		containersScanned,
 		nestedContainers: boundary,
+		unnamedContainers: unnamed,
 		levelsScanned,
 		pageTruncated,
 		budgetExhausted,

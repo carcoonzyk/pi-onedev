@@ -24,7 +24,9 @@
  * 现在 `depth`（默认 1，`"all"` 递归到底）决定下潜层数；**非递归时若锚点下还有容器**，
  * 载荷必须给出 `nestedContainers`（带 ref/title/state）+ `note`，绝不返回「看着像空图」的空集。
  * 下潜的请求预算与逐层实现见 `issues/frontier-walk.ts`（每锚点 2 次：前沿 1 + 容器探测 1，
- * 只随容器数增长、不随票数增长）。
+ * 只随容器数增长、不随票数增长）。容器探测只有**一页**（`CONTAINER_PROBE_LIMIT`）：窗口打满
+ * ⇒ 该锚点进 `unnamedContainers`、`pageTruncated`/`budgetExhausted` 置真、note 点名锚点 ——
+ * 「窗口正好返回一页」不等于「容器正好这么多」（W1 回修：钳位吃掉 `+1` 哨兵的那个病）。
  *
  * ## pi-onedev#153 —— 地图排除从标题改成字段
  * 旧实现用标题正则本地过滤（号称零 HTTP）。但那条正则要求标题里有字面量
@@ -69,10 +71,12 @@ import { type OneDevClient, OneDevError } from "./client.js";
 import { briefIssue } from "./format.js";
 import { resolveBlockingLinkNames, wrapBlockingPushdownFailure } from "./issues/blocking-spec.js";
 import {
+	CONTAINER_PROBE_LIMIT,
 	DEFAULT_FRONTIER_DEPTH,
 	type FrontierDepth,
 	MAX_FRONTIER_CONTAINERS,
 	type NestedContainer,
+	type UnnamedContainerAnchor,
 	resolveFrontierDepth,
 	walkFrontier,
 } from "./issues/frontier-walk.js";
@@ -99,6 +103,7 @@ export {
 // pi-onedev#221：递归面（`depth` 归一 / 下潜 / 容器预算）同样从既有入口再导出，
 // 调用方与守卫不必知道文件搬去了 `issues/frontier-walk.ts`。
 export {
+	CONTAINER_PROBE_LIMIT,
 	DEFAULT_FRONTIER_DEPTH,
 	MAX_FRONTIER_CONTAINERS,
 	resolveFrontierDepth,
@@ -107,7 +112,7 @@ export {
 // 阻塞名字契约（pi-onedev#221 抽出到 issues/blocking-spec.ts）仍从本入口露出：
 // `test/guards/ready-blocking-filter.guard.test.ts` 与工具层都按 dist/ready.js 取。
 export { resolveBlockingLinkNames, wrapBlockingPushdownFailure } from "./issues/blocking-spec.js";
-export type { FrontierDepth, NestedContainer, ReadyScope };
+export type { FrontierDepth, NestedContainer, ReadyScope, UnnamedContainerAnchor };
 
 /**
  * Check whether links indicate this issue is a parent with Sub Issues child edges.
@@ -212,7 +217,17 @@ export async function readyIssues(
 
 	const notes: string[] = [];
 	if (walk.pageTruncated)
-		notes.push(`结果可能被单页窗口截断：某层已返回达单页上限（limit=${limit}）`);
+		notes.push(
+			`结果可能被单页窗口截断：前沿行或容器探测已返回达单页上限（前沿 limit=${limit}、容器探测窗口 ${CONTAINER_PROBE_LIMIT}）`
+		);
+	if (walk.unnamedContainers.length > 0)
+		notes.push(
+			`${walk.unnamedContainers
+				.map((u) => u.urlHint)
+				.join(
+					"、"
+				)} 下还有**未点名**容器（容器探测窗口 ${CONTAINER_PROBE_LIMIT} 已打满，窗口外的容器无从点名、其下子票未扫描）—— readyCount 不代表地图已空`
+		);
 	if (walk.nestedContainers.length > 0)
 		notes.push(
 			`嵌套容器 ${walk.nestedContainers.length} 个（${walk.nestedContainers
