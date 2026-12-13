@@ -130,94 +130,94 @@
 			"lexicalClosure": "删评论 / 删留痕；墓碑与更正是两个独立信封（#204 §4 保留举证）"
 		},
 		{
-			"slot": "onedev_ready",
+			"slot": "onedev_frontier",
 			"leaf": "frontier",
-			"tool": "onedev_ready",
+			"tool": "onedev_frontier",
 			"action": null,
-			"sameRunContext": "同一 account 会话 + link spec 配置；单动作探针（无 action 开关，仍 1 槽）",
+			"sameRunContext": "同一 account 会话 + link spec 配置；单动作叶（无 action 开关，仍 1 槽）",
 			"sameFailureSemantics": "配置错误（link spec 未配置）+ UPSTREAM + CANCELLED；输出是前沿语义而非资源页",
 			"lexicalClosure": "前沿 / 就绪票 / 待认领 / 阻塞链（onedev_frontier 直呼，旧 ready 名硬切）"
 		},
 		{
-			"slot": "onedev_act.pulls",
+			"slot": "onedev_pull",
 			"leaf": "pull",
-			"tool": "onedev_act",
-			"action": "pulls",
-			"sameRunContext": "同一 account 会话；PR 域只读聚合，无 project 写前置",
-			"sameFailureSemantics": "NOT_FOUND + AUTH + UPSTREAM",
+			"tool": "onedev_pull",
+			"action": null,
+			"sameRunContext": "同一 account 会话；PR 域只读，无 project 写前置（单动作叶）",
+			"sameFailureSemantics": "NOT_FOUND + AUTH + UPSTREAM + CANCELLED",
 			"lexicalClosure": "PR / 合入单 / 代码评审单（pull 叶独立承载，不再挂 act 名下）"
 		},
 		{
-			"slot": "onedev_act.builds",
+			"slot": "onedev_build",
 			"leaf": "build",
-			"tool": "onedev_act",
-			"action": "builds",
+			"tool": "onedev_build",
+			"action": null,
 			"sameRunContext": "同一 account 会话；构建日志为二进制 / 流式（RequestOptions.binary）",
 			"sameFailureSemantics": "NOT_FOUND + UPSTREAM（日志流中断）+ CANCELLED",
 			"lexicalClosure": "构建 / 流水线 / 构建日志"
 		},
 		{
-			"slot": "onedev_act.iterations",
+			"slot": "onedev_plan.iterations",
 			"leaf": "plan",
-			"tool": "onedev_act",
+			"tool": "onedev_plan",
 			"action": "iterations",
 			"sameRunContext": "同一 account 会话；排期实体（list / schedule 同叶：同实体同权限模型）",
 			"sameFailureSemantics": "VALIDATION + NOT_FOUND + UPSTREAM",
 			"lexicalClosure": "迭代 / 排期"
 		},
 		{
-			"slot": "onedev_act.projects",
+			"slot": "onedev_plan.projects",
 			"leaf": "plan",
-			"tool": "onedev_act",
+			"tool": "onedev_plan",
 			"action": "projects",
-			"sameRunContext": "同上；项目实体只读聚合",
+			"sameRunContext": "同上；项目实体只读聚合（create 走 name 通道）",
 			"sameFailureSemantics": "NOT_FOUND + AUTH + UPSTREAM",
 			"lexicalClosure": "项目 / 项目列表"
 		},
 		{
-			"slot": "onedev_act.context",
-			"leaf": "meta",
-			"tool": "onedev_act",
-			"action": "context",
-			"sameRunContext": "同一 account 会话；whoami / health / config（会话与环境面，不查资源）",
-			"sameFailureSemantics": "AUTH + 配置错误（config / 凭证）+ UPSTREAM",
-			"lexicalClosure": "自检 / 健康 / 上下文 / 会话身份（meta 叶词表，不与 plan 叶的实体词交叉）"
-		},
-		{
-			"slot": "onedev_act.attachment",
-			"leaf": "attach",
-			"tool": "onedev_act",
-			"action": "attachment",
-			"sameRunContext": "同上；64MB 结构约束 + octet-stream 上传（json 会被 415 拒）",
-			"sameFailureSemantics": "VALIDATION（超限 / 类型）+ NOT_FOUND + WIRE_HYGIENE + UPSTREAM",
-			"lexicalClosure": "附件 / 上传 / 下载链接（结构约束独占，故独立成叶）"
-		},
-		{
-			"slot": "onedev_act.audit",
+			"slot": "onedev_plan.worklog",
 			"leaf": "plan",
-			"tool": "onedev_act",
+			"tool": "onedev_plan",
+			"action": "worklog",
+			"sameRunContext": "同上；工时条目实体，写后同一 client 回读（406 能力缺口单独成结论）",
+			"sameFailureSemantics": "VALIDATION + NOT_FOUND + CONFLICT（406 能力缺口不是失败信封）",
+			"lexicalClosure": "工时 / 记工时"
+		},
+		{
+			"slot": "onedev_plan.audit",
+			"leaf": "plan",
+			"tool": "onedev_plan",
 			"action": "audit",
 			"sameRunContext": "同上；审计流水只读，无写路径",
 			"sameFailureSemantics": "NOT_FOUND + UPSTREAM + AUTH",
 			"lexicalClosure": "审计流水 / 操作审计"
 		},
 		{
-			"slot": "onedev_act.worklog",
-			"leaf": "plan",
-			"tool": "onedev_act",
-			"action": "worklog",
-			"sameRunContext": "同上；工时条目实体，写后同一 client 回读",
-			"sameFailureSemantics": "VALIDATION + NOT_FOUND + CONFLICT",
-			"lexicalClosure": "工时 / 记工时"
+			"slot": "onedev_meta.context",
+			"leaf": "meta",
+			"tool": "onedev_meta",
+			"action": "context",
+			"sameRunContext": "同一 account 会话；whoami / health / config（会话与环境面，不查资源）",
+			"sameFailureSemantics": "AUTH + 配置错误（config / 凭证）+ UPSTREAM",
+			"lexicalClosure": "自检 / 健康 / 上下文 / 会话身份（meta 叶词表，不与 plan 叶的实体词交叉）"
 		},
 		{
-			"slot": "onedev_act.schema",
+			"slot": "onedev_meta.schema",
 			"leaf": "meta",
-			"tool": "onedev_act",
+			"tool": "onedev_meta",
 			"action": "schema",
 			"sameRunContext": "同上；静态元数据（字段池 / link spec / 查询 DSL），无资源状态前置",
 			"sameFailureSemantics": "VALIDATION + AUTH（配置面）；与资源查询的 404 / 分页不同族（#210 举证）",
 			"lexicalClosure": "字段池 / 查询语法 / link spec"
+		},
+		{
+			"slot": "onedev_attach",
+			"leaf": "attach",
+			"tool": "onedev_attach",
+			"action": null,
+			"sameRunContext": "同上；64MB 结构约束 + octet-stream 上传（json 会被 415 拒）",
+			"sameFailureSemantics": "VALIDATION（超限 / 类型）+ NOT_FOUND + WIRE_HYGIENE + UPSTREAM",
+			"lexicalClosure": "附件 / 上传 / 下载链接（结构约束独占，故独立成叶）"
 		}
 	]
 }
