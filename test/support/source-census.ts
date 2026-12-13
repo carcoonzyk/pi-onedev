@@ -129,6 +129,25 @@ export function fallbackInCatchSites(
 	return hits;
 }
 
+/**
+ * 以**标识符**形态出现某个名字的站点（变量/属性名/参数名，注释与字符串不算）。
+ *
+ * 用途（pi-onedev#218）：判「某个重复实现的入参/循环已经被连根删掉」——只看调用计数
+ * 不够（换一个 helper 名就能重建第二条路径），而标识符出现次数为 0 是"能力搬走"的
+ * 直接证据。AST 判据同时免疫注释里写的历史说明（本仓头注大量引用旧符号）。
+ */
+export function identifierMentions(files: readonly SourceFileLike[], name: string): NodeHit[] {
+	const hits: NodeHit[] = [];
+	for (const file of files) {
+		const sf = parse(file);
+		visit(sf, (node) => {
+			if (!ts.isIdentifier(node) || node.text !== name) return;
+			hits.push({ rel: file.rel, line: lineOf(sf, node), snippet: node.getText(sf) });
+		});
+	}
+	return hits;
+}
+
 /** 某个 `const <name> = [...]` 字面量数组的元素（matrix 的调用清单等）。 */
 export function arrayLiteralElements(
 	files: readonly SourceFileLike[],

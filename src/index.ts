@@ -11,8 +11,10 @@
  *     - onedev_plan     : 迭代 / 项目 / 工时 / 审计
  *     - onedev_meta     : 环境自检（context）与契约自省（schema）
  *     - onedev_attach   : 二进制附件上传（octet-stream，64MB）
- *   Tier-3 沙箱编排 (Codemode):
- *     - 导出 decompose / getTree / closeBatch 高阶批处理方法（pi-onedev#218 收敛为内部模块）
+ *   内部模块 `./codemode.ts`（批量编排；**不进任何声明面**；pi-onedev#218 / 决策 #13558 §6）:
+ *     - decompose / getTree / closeBatch 是 `onedev_issue` 三条批量路径（create.subIssues /
+ *       get(method:"get_sub_issues") / close.refs）的**内部实现**：不注册工具、不进 golden、
+ *       不是第二条可达入口；旧「沙箱编排 / 高阶 SDK」的承诺在实装中从未成立，随本票撤回。
  *
  * 🔴 露出面（pi-onedev#200 / pi-app-drawer#20 决策 2）：**全部工具 `exposure: "deferred"`**，
  * 模型经 `app_drawer` 按需发现——它们不再常驻系统提示词。本文件只做接线：

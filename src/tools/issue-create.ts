@@ -7,13 +7,17 @@
  *
  *   1. 密级形状（#66）—— 非布尔 ⇒ 一张票都不建（连项目解析都不发）；
  *   2. 模板回填/互斥/变量拼错（#81）—— 都在 `createIssue` **之前**抛（零工单）；
- *   3. 才轮到 resolveProject → createIssue → parentRef 关联 → subIssues 派生。
+ *   3. 才轮到 resolveProject → createIssue → parentRef 关联；
+ *   4. 批量子票（`subIssues`）**不在本模块**：它由内部批量模块的 `decompose` 承担
+ *      （pi-onedev#218 / 决策 #13558 §6 —— 本模块曾经自带一份同名循环，与那套实现重复）。
  *
  * 顺序即契约：本模块把这条链写成**线性代码**，任何人插入新校验时都必须显式决定它在
  * 链上的位置，而不是散落在 switch 分支里靠读全文推断。
  */
 
 import type { OneDevClient } from "../client.js";
+// pi-onedev#218：批量子票由内部批量模块承担（本模块曾经自带一份同名循环 = 第二套实现）。
+import { decompose } from "../codemode.js";
 import { assertConfidentialFlag } from "../issues/confidential.js";
 import { createIssue } from "../issues/create.js";
 import type { FieldValues } from "../issues/field-errors.js";
@@ -34,6 +38,7 @@ export interface CreateIssueFlowInput {
 	 */
 	fields?: FieldValues;
 	parentRef?: string;
+	/** create: 批量为当前工单派生挂载的子工单（实现 = 内部批量模块的 `decompose`）。 */
 	subIssues?: { title: string; description?: string }[];
 	/** #81: 模板 kind（不传 description 时由它自动回填正文）。 */
 	templateKind?: string;
@@ -41,8 +46,7 @@ export interface CreateIssueFlowInput {
 }
 
 /**
- * 建档流程本体；返回值就是工具层的 JSON 文本（含 brief、parentLinked、subIssues、
- * `templateKind` 回显）。
+ * 建档流程本体；`text` 就是工具层的 JSON 文本（含 brief、parentLinked、`templateKind` 回显）。
  *
  * 置密失败**不**在本模块兜底：`createIssue` 已把 `confidentialWarning` 放进 brief
  * （工单已创建是既成事实，绝不静默吞掉失败）。
@@ -86,28 +90,15 @@ export async function createIssueFlow(
 		}
 	}
 
-	const generatedSubs: Array<{ ref: string; title: string }> = [];
-	if (input.subIssues && input.subIssues.length > 0) {
-		for (const sub of input.subIssues) {
-			try {
-				const subCreated = await createIssue(cli, {
-					projectId: proj.id,
-					title: sub.title,
-					description: sub.description,
-				});
-				const subRef = `${proj.path}#${subCreated.number}`;
-				await addLink(cli, {
-					source: currentRef,
-					target: subRef,
-					specId: 1,
+	// —— 批量子票（pi-onedev#218：实现只有一处 = 内部批量模块）——
+	// 父票上下文直接传下去：它是**刚刚**由本流程建出的，再解析一遍纯属浪费三次 GET。
+	const batch =
+		input.subIssues === undefined || input.subIssues.length === 0
+			? undefined
+			: await decompose(cli, currentRef, input.subIssues, {
 					defaultProject: proj.path,
+					parent: { ref: currentRef, projectId: proj.id, projectPath: proj.path },
 				});
-				generatedSubs.push({ ref: subRef, title: sub.title });
-			} catch (err) {
-				console.warn(`[onedev_issue] Failed to create sub-issue ${sub.title}:`, err);
-			}
-		}
-	}
 
 	return JSON.stringify(
 		{
@@ -117,7 +108,9 @@ export async function createIssueFlow(
 			parentLinked,
 			// #81: 回显实际套用的模板 kind（未用模板则不出现）。
 			...(auto.templateKind !== undefined ? { templateKind: auto.templateKind } : {}),
-			...(generatedSubs.length > 0 ? { subIssues: generatedSubs } : {}),
+			// 成功条目与改前同形（键名/顺序不变）；失败条目改前只有 console.warn，现在进信封。
+			...(batch !== undefined && batch.subIssues.length > 0 ? { subIssues: batch.subIssues } : {}),
+			...(batch !== undefined && batch.failures.length > 0 ? { failures: batch.failures } : {}),
 		},
 		null,
 		2

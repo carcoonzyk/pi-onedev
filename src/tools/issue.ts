@@ -2,7 +2,8 @@
  * 工具注册：`onedev_issue`（Tier-1 核心中枢，子母工单一等公民）。
  * 整合 create/get/update/close/reopen/list，原生支持：
  *   - parentRef：创建时直挂父工单（自动建立 Spec 1 Sub Issues 关联）；
- *   - subIssues：创建时一键批量派生挂载子单；
+ *   - subIssues：创建时一键批量派生挂载子单（pi-onedev#218：经内部批量模块的 `decompose`，
+ *     单条失败进 `failures[]` 而不是只剩 stderr）；
  *   - method：读方法枚举（get / get_comments / get_sub_issues / get_parent / get_fields）
  *     ——`get` 自带 has_parent / has_children / sub_issues_summary 拓扑速判；
  *     `get_sub_issues` 的 `depth` 支持真递归（`"all"`，带 MAX_NODES 熔断）；
@@ -21,6 +22,8 @@ import { Type } from "typebox";
 
 import * as assigneesOps from "../assignees.js";
 import { type OneDevClient, OneDevError } from "../client.js";
+// pi-onedev#218：批量路径的唯一实现住在内部批量模块里（不是第二套入口）。
+import { closeBatch, getTree } from "../codemode.js";
 import { briefGlobalIssues } from "../issues/brief.js";
 import type { DescriptionEdit } from "../issues/description-edits.js";
 import { fieldsParamDescription, knownFieldNames } from "../issues/known-fields.js";
@@ -37,7 +40,7 @@ import {
 	describeIssueTemplates,
 	renderIssueTemplate,
 } from "../issues/templates.js";
-import { closeIssue, reopenIssue } from "../issues/transition.js";
+import { reopenIssue } from "../issues/transition.js";
 import { updateIssue } from "../issues/update.js";
 import * as linksOps from "../links.js";
 import { assertParamFace } from "../runtime/param-face.js";
@@ -291,7 +294,8 @@ export function registerIssueTool(api: ExtensionAPI): void {
 						if (!params.project || !params.title) {
 							return "error: action=create requires project + title";
 						}
-						// 建档流程（前置校验链 → 建单 → parent/sub 关联）在 ./issue-create.ts。
+						// 建档流程（前置校验链 → 建单 → parent 关联 → 批量子票）在 ./issue-create.ts；
+						// 子票那一段的实现是内部批量模块的 `decompose`（pi-onedev#218：只有一处）。
 						return createIssueFlow(cli, {
 							project: params.project,
 							title: params.title,
@@ -311,6 +315,11 @@ export function registerIssueTool(api: ExtensionAPI): void {
 						const method = resolveReadMethod(params.method, params.tree);
 						// `tree:true` 的别名语义：method=get_sub_issues + depth="all"（同一份实现）。
 						const depth = params.depth ?? (params.tree ? "all" : undefined);
+						// pi-onedev#218：子票树经内部批量模块（= 读面 `get_sub_issues` 的同一份实现，
+						// 输出逐字节相等）；其余读法继续走 `issueRead`。
+						if (method === "get_sub_issues") {
+							return getTree(cli, params.ref, { defaultProject: params.project, depth }, signal);
+						}
 						const cfg = stateConfig();
 						return issueRead(cli, {
 							ref: params.ref,
@@ -331,15 +340,21 @@ export function registerIssueTool(api: ExtensionAPI): void {
 						const candidates = stateCandidatesFrom(cfg);
 						const targets = params.refs ?? (params.ref ? [params.ref] : []);
 						if (targets.length === 0) return "error: action=close requires ref or refs:[]";
-						const r = await closeIssue(cli, targets, {
-							comment: params.comment,
-							fields: params.fields,
-							defaultProject: params.project,
-							closedStates: cfg.closedStates,
-							stateCandidates: candidates,
-							closeMap: params.closeMap,
-							reopenState: cfg.reopenState,
-						});
+						// pi-onedev#218：批量关单经内部批量模块（唯一实现仍是 `closeIssue`）；候选集/
+						// 字段/Map Guard 开关原样递下去，406 候选集因此与改前逐字段相同。
+						const r = await closeBatch(
+							cli,
+							targets,
+							{
+								comment: params.comment,
+								fields: params.fields,
+								defaultProject: params.project,
+								stateCandidates: candidates,
+								closeMap: params.closeMap,
+								reopenState: cfg.reopenState,
+							},
+							signal
+						);
 						return JSON.stringify(r, null, 2);
 					}
 					case "reopen": {
