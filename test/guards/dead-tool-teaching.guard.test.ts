@@ -14,8 +14,9 @@
  * ---------------------------------------------------------------------------
  * 1. **静态**：`src` 下全部 `.ts` 的**非注释**文本里 `onedev_act(` 零命中。
  *    注释/历史叙述（"从 `onedev_act` 回并"这种）**不算** —— 判据钉在**调用形态**上。
- *    声明式挂账：`src/protocol.ts` 是 `#217` 的 1078 B 逐字定稿（与 `references/protocols.md` 同文），
- *    仍写着 `onedev_act(action:"claim")`；它必须**仍然**存在（哨兵），改干净那天提示把这条搬进扫描域。
+ *    声明式挂账：**已清零**（`pi-onedev#201` 全景审查 B1 回修把 `src/protocol.ts` 的
+ *    `onedev_act(action:"claim")` 换成新家 `onedev_issue(action:"claim")`，字节账重钉 1080 B，
+ *    见 `protocol-face.guard.test.ts`）。判据随之覆盖 `src` **全域**，没有豁免文件。
  * 2. **运行期**（真实 `run()` 信封，不是 grep 常量）：
  *    - `fields` 形状拒绝 ⇒ hint 含 `onedev_meta`、不含 `onedev_act`；
  *    - `iterations` 入参拒绝 ⇒ hint 含 `onedev_plan`、不含 `onedev_act`。
@@ -37,17 +38,10 @@ const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const SRC_ROOT = path.join(REPO_ROOT, "src");
 
 /**
- * 声明式挂账：仍含旧教法、但本票**不得改**的文件（带哨兵）。
- * `#217` 把铁律定稿为 1078 B 逐字，改它必破字节账；全文唯一源 `references/protocols.md` 同文，
- * 须同一票一起改。触发条件：下一次规矩面票（`#217` 的后续）统一改，禁止零散顺手改。
+ * 声明式挂账：**已清零**（唯一一条 `src/protocol.ts` 已在 pi-onedev#201 回修 B1 清偿）。
+ * 保留空表而不是删掉机制：判据要求"挂账表为空"，想再豁免文件必须显式登记并给理由。
  */
-const DECLARED_DEBT = [
-	{
-		rel: "src/protocol.ts",
-		reason:
-			"#217 逐字定稿（1078 B ±0，由 protocol-face.guard 钉死）+ references/protocols.md 同文；下一次规矩面票统一改",
-	},
-] as const;
+const DECLARED_DEBT: readonly { rel: string; reason: string }[] = [];
 
 /** 非注释文本里的**调用形态**：`onedev_act(`（历史叙述 `onedev_act` 后不带 `(` 不算）。 */
 const DEAD_CALL = /onedev_act\s*\(/;
@@ -105,8 +99,10 @@ describe("静态：src 的非注释文本里没有 onedev_act( 调用形态", ()
 		expect(deadCallHits(`const s = 'onedev_meta({action:"schema"})';`)).toBe(0);
 	});
 
-	it("声明式挂账带哨兵：src/protocol.ts 仍含旧教法（改干净那天必须搬进扫描域）", () => {
-		expect(DECLARED_DEBT.length).toBeGreaterThan(0);
+	it("声明式挂账已清零：src/protocol.ts 现在也在扫描域内（清偿是可核对的事实）", () => {
+		expect(DECLARED_DEBT).toEqual([]);
+		expect(SRC_FILES).toContain("src/protocol.ts");
+		expect(deadCallHits(readFileSync(path.join(REPO_ROOT, "src/protocol.ts"), "utf8"))).toBe(0);
 		for (const debt of DECLARED_DEBT) {
 			expect(SRC_FILES).toContain(debt.rel);
 			expect(SRC_FILES.filter((rel) => rel === debt.rel)).toHaveLength(1);

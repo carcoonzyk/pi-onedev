@@ -3,9 +3,15 @@
  *
  * 被守护的三件事实（票面 DoD）：
  *
- *  1. **open 载荷字节 = 1078（±0）**：`src/protocol.ts` 的 `ONEDEV_PROTOCOL_SECTION` 是
+ *  1. **open 载荷字节 = 1080（±0）**：`src/protocol.ts` 的 `ONEDEV_PROTOCOL_SECTION` 是
  *     `guardPolicy: "block_once"` 时**唯一**会投递给模型的那段文本。改一个字都会改字节账，
  *     所以判据是**实测字节**，不是"看起来对"。
+ *
+ *     🔴 1080 的来历（pi-onedev#201 全景审查 B1 回修）：`#217` 按 13564 逐字落盘的定稿把
+ *     `onedev_act(action:"claim")` 写进了 mustReadRules —— 而 `#214` 已让 `onedev_act` 硬切退场，
+ *     那段文本等于教一条必败路径（照做 ⇒ 零 HTTP VALIDATION）。B1 把该处换成 `#213` 的新家
+ *     `onedev_issue(action:"claim")`（+2 B：`act` 10 B → `issue` 12 B），**字节账重钉 1080**。
+ *     定稿的字面内容因此有第二版事实源 —— 不是放松判据：字节仍是 ±0，只是基线随之搬家。
  *  2. **旧载荷零残留**：旧版《宪法》整包（1413 B）退出 open 载荷。判别串只对
  *     `src/protocol.ts` 生效 —— `references/protocols.md` 是**全文唯一源**，它当然还留着
  *     旧标题（那是搬家，不是复制）。
@@ -28,8 +34,11 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const SKILL_PATH = path.join(REPO_ROOT, "skills", "pi-onedev", "SKILL.md");
 const FULL_TEXT_PATH = path.join(REPO_ROOT, "skills", "pi-onedev", "references", "protocols.md");
 
-/** 定稿字节账（`#13564` 实测 1413 → 1078，±0）。 */
-const PROTOCOL_BYTES = 1078;
+/**
+ * 定稿字节账（`#13564` 实测 1413 → 1078；pi-onedev#201 回修 B1 换掉 act 死引用后 1078 → 1080）。
+ * 两个数字都是**实测**值，±0 是判据本身。
+ */
+const PROTOCOL_BYTES = 1080;
 
 /** 旧 open 载荷的判别串：任意一条还在 ⇔ 旧整包没有完全退出载荷。 */
 const OLD_PAYLOAD_MARKERS = [
@@ -67,7 +76,7 @@ function occurrences(body: string, needle: string): number {
 }
 
 describe("guard: 规矩面 — 铁律 open 载荷（#217 逐字定稿）", () => {
-	it("字节实测 = 1078（±0）", () => {
+	it("字节实测 = 1080（±0）", () => {
 		expect(Buffer.byteLength(ONEDEV_PROTOCOL_SECTION, "utf8")).toBe(PROTOCOL_BYTES);
 	});
 

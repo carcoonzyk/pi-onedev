@@ -20,6 +20,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { briefIssue } from "../../dist/format.js";
 import { MINIMAL_KEYS } from "../../dist/issues/project.js";
 import { installBusinessEnv } from "../support/business-runtime-fixture.js";
 import {
@@ -36,13 +37,19 @@ const REF = `${PROJECT}#11`;
 const ASSIGNEES = ["carol"];
 
 interface ToolDef {
+	name?: string;
+	/** `onedev_frontier` 的精确输出 schema（声明面判据要用它）。 */
+	outputSchema?: {
+		properties?: Record<string, { items?: { properties?: Record<string, unknown> } }>;
+	};
 	execute: (
 		_id: string,
 		params: Record<string, unknown>
 	) => Promise<{ content: [{ text: string }] }>;
 }
 
-function loadIssueTool(): ToolDef {
+/** 按名字取注册面定义（`#201` 回修 B3：判据要同时看 `onedev_issue` 与 `onedev_frontier`）。 */
+function loadTool(name: string): ToolDef {
 	const defs: ToolDef[] = [];
 	(register as (api: unknown) => void)({
 		on() {},
@@ -52,9 +59,13 @@ function loadIssueTool(): ToolDef {
 		registerCommand() {},
 		async notify() {},
 	});
-	const def = defs.find((d) => d.name === "onedev_issue") as ToolDef | undefined;
-	if (!def) throw new Error("onedev_issue not registered");
+	const def = defs.find((d) => d.name === name);
+	if (!def) throw new Error(`${name} not registered`);
 	return def;
+}
+
+function loadIssueTool(): ToolDef {
+	return loadTool("onedev_issue");
 }
 
 function world(): { issues: FakeIssue[] } {
@@ -142,5 +153,120 @@ describe("guard: get 顶层 assignees 镜像已删除（#216 ①）", () => {
 			// 同一断言对真 payload 通过 —— 不是"永远抛错"的假守卫
 			expect(() => expect(Object.hasOwn(payload, "assignees")).toBe(false)).not.toThrow();
 		});
+	});
+});
+
+// ---------------------------------------------------------------------------
+// pi-onedev#201 全景审查 B3：镜像不只在 get —— list / search / frontier 行同样带它
+// ---------------------------------------------------------------------------
+//
+// 病史：`#216` 按 #206 §1 的字面只删了 `get` 的**顶层**镜像。但同一份 `IssueBrief` 还投影到
+// 三处：`list` / `search` 行（`briefIssue` 不传认领人 ⇒ **恒 null**）、`frontier` 行
+// （`ready.ts` 曾从 wire 归一 ⇒ **恒 []**，因为查询本身就是 `assignees is empty`）。
+// 于是"同一事实两处表示、其中一处永远不可信"在列表面上原样存活：`onedev_issue action=list`
+// 里认领人非空的票 ⇒ 行内 `assignees:null`，而 `get` 的 `fields.Assignees:["carol"]` 有值。
+//
+// 判据（三条，全部落在**输出面的事实**上）：
+//  1. 投影层唯一化：`briefIssue()` 对**带认领人的 wire** 也不产出 `assignees` 键（list/search/
+//     frontier 三面共用它 ⇒ 一处删净三面同时干净）；
+//  2. 真实输出面：`onedev_issue list` / `search` 的行里没有 `assignees` 键（穿过注册面 + 真 HTTP）；
+//  3. 声明面：`onedev_frontier` 的 `outputSchema.issues.items.properties` 不再声明 `assignees`
+//     （否则模型仍会按 schema 期待这个字段）。
+// 反向证据：把任一处塞回去 ⇒ 对应用例点名爆红（见每条负控）。
+
+/**
+ * 带认领人的 wire（字段面有值，投影面不该有镜像）。
+ *
+ * 注意 `Issue`（`src/types.ts`）**本来就没有** `assignees` 字段 —— 这本身就是 B3 的一半事实：
+ * 那个镜像值过去只在 ready.ts 里靠 `(wire as {assignees?: unknown})` 现场读出来。
+ * 故夹具保持字面量类型，只在调用处一次性收窄（不在夹具上假装 wire 有该字段）。
+ */
+const WIRE_WITH_ASSIGNEES = {
+	id: 1002,
+	number: 11,
+	title: "child",
+	state: "Open",
+	submitDate: "2026-01-01",
+	assignees: ASSIGNEES,
+};
+
+/** 行里带 `assignees` 镜像的行（判据本体：真实行与变异行共用同一份实现）。 */
+function rowsWithAssignees(rows: readonly Record<string, unknown>[]): string[] {
+	return rows
+		.filter((row) => Object.hasOwn(row, "assignees"))
+		.map((row) => String(row.urlHint ?? row.number));
+}
+
+async function call(
+	tool: ToolDef,
+	params: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+	const res = await tool.execute("t", params);
+	return JSON.parse(res.content[0].text) as Record<string, unknown>;
+}
+
+describe("guard: list / search / frontier 行都不再带 assignees 镜像（#201 回修 B3）", () => {
+	it("投影层唯一化：briefIssue 对带认领人的 wire 也不产出 assignees 键", () => {
+		const row = briefIssue(WIRE_WITH_ASSIGNEES as unknown as Parameters<typeof briefIssue>[0]);
+		expect(
+			Object.hasOwn(row, "assignees"),
+			`IssueBrief 仍有 assignees 镜像（keys=${Object.keys(row).sort().join(",")}）`
+		).toBe(false);
+		// 反向：wire 上的认领人确实存在（否则"没有镜像"可能只是输入本来就没有）
+		expect(WIRE_WITH_ASSIGNEES.assignees).toEqual(ASSIGNEES);
+	});
+
+	it("list 行没有 assignees 键（真 HTTP + 注册面，不是 grep 源码）", async () => {
+		await withServer(async () => {
+			const payload = await call(loadIssueTool(), { action: "list", project: PROJECT });
+			const rows = payload.issues as Record<string, unknown>[];
+			expect(rows.length, "list 没回行 ⇒ 这条判据没跑到输出面").toBeGreaterThan(0);
+			expect(rowsWithAssignees(rows), "这些 list 行仍带 assignees 镜像").toEqual([]);
+		});
+	});
+
+	it("search 行同样没有 assignees 键（与 list 同一条读路径）", async () => {
+		await withServer(async () => {
+			const payload = await call(loadIssueTool(), {
+				action: "search",
+				project: PROJECT,
+				query: '"State" is "Open"',
+			});
+			const rows = payload.issues as Record<string, unknown>[];
+			expect(rows.length).toBeGreaterThan(0);
+			expect(rowsWithAssignees(rows), "这些 search 行仍带 assignees 镜像").toEqual([]);
+		});
+	});
+
+	it("frontier 的 outputSchema 行不再声明 assignees（声明面）", () => {
+		const def = loadTool("onedev_frontier");
+		const props = def.outputSchema?.properties?.issues?.items?.properties;
+		expect(props, "onedev_frontier 缺 outputSchema.issues.items.properties").toBeDefined();
+		expect(
+			Object.hasOwn(props ?? {}, "assignees"),
+			`frontier 行 schema 仍声明 assignees（keys=${Object.keys(props ?? {})
+				.sort()
+				.join(",")}）`
+		).toBe(false);
+		// 反向：schema 真的列了行字段（否则"没有 assignees"可能只是 items 是空的）
+		expect(Object.keys(props ?? {})).toEqual(
+			expect.arrayContaining(["project", "id", "number", "title", "state", "submitDate", "urlHint"])
+		);
+	});
+
+	it("负控：把 assignees 塞回行 / schema ⇒ 上面两条判据各自点名爆红", async () => {
+		await withServer(async () => {
+			const payload = await call(loadIssueTool(), { action: "list", project: PROJECT });
+			const rows = payload.issues as Record<string, unknown>[];
+			const mutated = rows.map((row) => ({ ...row, assignees: null }));
+			// 同一实现：真实行 → []；塞回去的行 → 全部点名（不是恒绿）。
+			expect(rowsWithAssignees(mutated)).toEqual(rows.map((row) => String(row.urlHint)));
+		});
+		const def = loadTool("onedev_frontier");
+		const props = def.outputSchema?.properties?.issues?.items?.properties ?? {};
+		expect(() =>
+			expect(Object.hasOwn({ ...props, assignees: {} }, "assignees")).toBe(false)
+		).toThrow();
+		expect(() => expect(Object.hasOwn(props, "assignees")).toBe(false)).not.toThrow();
 	});
 });

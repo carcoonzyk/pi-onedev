@@ -23,7 +23,10 @@ import { BASE_OUTPUT_PROPERTIES, makeClient, run, stateConfig } from "../tool-ru
  * `onedev_frontier` 的**精确**输出 schema（决策 3A 的“写明具体字段”档）。
  *
  * 载荷键 = `ReadyResult`（`../ready.ts`）的**全部**顶层字段，逐字段加描述；`issues[]` 的
- * 行是 `IssueBrief`（`../types.ts`），列稳定的 8 个键，其余靠 `additionalProperties`。
+ * 行是 `IssueBrief`（`../types.ts`），列稳定的 7 个键，其余靠 `additionalProperties`。
+ *
+ * 🔴 行里**没有** `assignees`（pi-onedev#206 §1 / #201 回修 B3）：唯一事实源是字段面
+ * `fields.Assignees`，行内镜像曾恒 `[]`（查询本身就是 `assignees is empty`）。
  * 非载荷出口（`{text}` 裸文本兜底 / vNext 错误信封）从基础信封**复用**，不另写一套：
  * 本工具的错误路径与其他工具同一个 `run()`，信封字段必须逐字相同。
  */
@@ -49,7 +52,6 @@ const READY_OUTPUT_SCHEMA = Type.Object(
 					number: Type.Number(),
 					title: Type.String(),
 					state: Type.String(),
-					assignees: Type.Union([Type.Array(Type.String()), Type.Null()]),
 					submitDate: Type.Union([Type.String(), Type.Null()]),
 					urlHint: Type.String(),
 				},
