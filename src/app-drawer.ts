@@ -28,6 +28,7 @@
 import { fileURLToPath } from "node:url";
 
 import { ONEDEV_PROTOCOL_SECTION } from "./protocol.js";
+import { LEAF_TOOL_NAMES, TOOL_SURFACE_LEAVES, type ToolSurfaceLeaf } from "./tool-surface-map.js";
 import { EXPECTED_ONEDEV_TOOLS } from "./tool-surface.js";
 
 /** App id（抽屉注册表的键；同名异源会被抽屉仲裁）。 */
@@ -64,10 +65,57 @@ interface AppManifestInput {
 	readonly summary: string;
 	readonly tools: readonly string[];
 	readonly keywords: readonly string[];
+	/**
+	 * 叶级入口词（抽屉 #84 归一面 / #85 索引槽）：`工具真名 → 词表`。
+	 * 归一与校验归抽屉（键必须 ⊆ `tools`），本仓只按定稿表填值——见 `LEAF_KEYWORDS`。
+	 */
+	readonly leafKeywords: Readonly<Record<string, readonly string[]>>;
 	readonly skills: readonly AppSkillRef[];
 	readonly mustReadRules: string;
 	readonly guardPolicy: "block_once";
 	readonly schemaVersion: typeof BRIDGE_VERSION;
+}
+
+/**
+ * 声明面定稿（pi-onedev#215 = 逐字照抄 `#205` resolution 评论 13563）。
+ *
+ * - `SUMMARY`：**两句**定稿。首句「治理 OneDev 工单、评论与平台资源」是 5C 的 R1 靶
+ *   （动作词「治理」在族内）；细节退到第二句，只作检索词库（叶文档继承整段）。
+ * - `KEYWORDS`：**六词**定稿。`claim` 已删 —— 它是 `onedev_issue` 的 **action 枚举名**，
+ *   不是「用户会怎么叫它」，且挤占 R3 的 ascii 配额；动作词下沉到叶级 `LEAF_KEYWORDS`。
+ * - `alts`：**刻意不声明**（连键都不出现）。resolution §3 的触发条件是「出现真实替代对象」；
+ *   拿 `alts` 承载旧工具名会静默悬空（未解析只告警不阻断），故旧名走硬切（`#204`）。
+ */
+const SUMMARY =
+	"治理 OneDev 工单、评论与平台资源。工单生命周期、子母工单拓扑、Wayfinder 前沿探针、运维与工时。";
+
+/**
+ * 8 叶 `leafKeywords` 定稿表（resolution §4 逐字）。
+ *
+ * 键是**叶名**而不是工具名：叶名 → 工具真名的唯一映射住在 `tool-surface-map.ts`
+ * （`LEAF_TOOL_NAMES`/`TOOL_SURFACE_LEAVES`）。本表因此只需与叶全集同域，
+ * 工具名在 `buildLeafKeywords` 里由真相源派生 —— 「`onedev_issue`」这类硬编码不会出现第二份。
+ */
+const LEAF_KEYWORDS: Readonly<Record<ToolSurfaceLeaf, readonly string[]>> = Object.freeze({
+	issue: Object.freeze(["工单", "子母工单", "拆单", "关单", "认领", "指派", "关系边"]),
+	comment: Object.freeze(["评论", "留痕", "更正评论", "删评论", "评论窗口"]),
+	frontier: Object.freeze(["前沿", "就绪票", "待认领", "阻塞链"]),
+	pull: Object.freeze(["PR", "合入单", "代码评审单"]),
+	build: Object.freeze(["构建", "流水线", "构建日志"]),
+	plan: Object.freeze(["迭代", "排期", "项目", "工时", "审计流水"]),
+	meta: Object.freeze(["字段池", "查询语法", "自检", "link spec"]),
+	attach: Object.freeze(["附件", "上传", "下载链接"]),
+});
+
+/**
+ * 叶声明面的**唯一拼接口**：叶名 → 工具真名（键 ⊆ `tools` 因此在结构上成立）。
+ * 抽屉侧对越界键判 `invalid-type` 并**整条清单拒收**，所以这里不给手写键留口子。
+ */
+function buildLeafKeywords(): Readonly<Record<string, readonly string[]>> {
+	const entries = TOOL_SURFACE_LEAVES.map(
+		(leaf) => [LEAF_TOOL_NAMES[leaf], LEAF_KEYWORDS[leaf]] as const
+	);
+	return Object.freeze(Object.fromEntries(entries));
 }
 
 /** 本扩展上架的清单（深冻结：桥侧按引用存，改动会静默污染队列）。 */
@@ -76,15 +124,21 @@ function buildOneDevManifest(): AppManifestInput {
 		id: APP_ID,
 		title: "OneDev 研发协作",
 		group: APP_GROUP,
-		summary: "OneDev 工单与施工闭环：工单生命周期、子母工单拓扑、Wayfinder 前沿探针与平台运维聚合",
+		summary: SUMMARY,
 		// 名单只从真相源取：本仓**不**在这里重复枚举工具名（新工具自动进抽屉）。
 		tools: [...EXPECTED_ONEDEV_TOOLS],
-		keywords: ["onedev", "工单", "子母工单", "wayfinder", "claim", "施工闭环"],
+		// 入口词**六词**定稿（顺序即定稿；`onedev` 同时是「⊇自己」的 id 词）。
+		// 刻意写成字面量数组：`lint:surface` 的词面闭合腿只从清单里读字面量（spread 取不出词）。
+		keywords: ["onedev", "工单", "子母工单", "wayfinder", "施工闭环", "工程留痕"],
+		// 叶级词表：8 叶各一条（键 = 工具真名，取自 `tool-surface-map.ts` 的叶 → 工具事实源）。
+		leafKeywords: buildLeafKeywords(),
 		skills: [
 			{
 				name: SKILL_NAME,
 				path: SKILL_PATH,
-				summary: "OneDev 工程记忆中枢：工具速查、施工闭环纪律与深水区索引",
+				// 措辞含「工程留痕」是**真锚点**而非凑数：该 skill 正文（skills/pi-onedev/SKILL.md:3、:23）
+				// 本来就覆盖留痕纪律，P3 词面闭合腿要求 App keywords 每个词在本 App 自面有落点（#212）。
+				summary: "OneDev 工程记忆中枢：工具速查、施工闭环纪律、工程留痕与深水区索引",
 			},
 		],
 		mustReadRules: ONEDEV_PROTOCOL_SECTION,
