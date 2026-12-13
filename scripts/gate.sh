@@ -12,7 +12,7 @@
 # 每条腿打印 `── [n/N] <腿名> ──` 横幅，末尾打印一张逐腿退出码汇总表，
 # 再打印**唯一一句聚合判词** `GATE: ALL GREEN` 或 `GATE: HAS RED`。
 # 汇总行 + 聚合判词 + 每条腿脚本自己的摘要行（Tests N passed / VERSION WINDOW: … /
-# MATRIX: … / TOOL SURFACE: GREEN / SIZE: GREEN）共同构成可核对的完整日志。
+# MATRIX: … / TOOL SURFACE: GREEN / SIZE: GREEN / SURFACE: GREEN）共同构成可核对的完整日志。
 #
 # 失败语义：沿用 `&&` 链的**首错即停**——某腿红则其后各腿记 `skipped`，
 # 不再执行（避免在已知破损的基础上刷噪声）。但汇总表照常打印，便于定位。
@@ -30,10 +30,17 @@ cd "$REPO_ROOT" || exit 2
 #    而不是先让 test 腿里的尺寸守卫代报（那样归因会指向 test，掩盖本腿存在）。
 #    新增腿的三条纪律：① 进 LEGS；② 进 package.json scripts；③ 进
 #    `test/gate-legs.guard.test.ts` 的 REQUIRED_LEGS —— 少任何一条都会被那条守卫判红。
+#
+# 🔴 pi-onedev#212 新增 `lint:surface`：工具面尺子（三谓词 + 举证键集，判据见
+#    `scripts/lint-surface.mjs`）。它同样是**廉价静态判据**，故排在 `test` 之前、
+#    `check:file-size` 之后（尺寸首报的归因仍属尺寸腿）。摘要行 = `SURFACE: GREEN`。
+#    它**不是**生成器：`npm run lint:surface` 只读，检查表的重锚入口是
+#    `npm run gen:evidence` —— 那条**永不**进 LEGS（门禁自动改基线比手工改更危险）。
 LEGS=(
 	"build|npm run build"
 	"check|npm run check"
 	"check:file-size|npm run check:file-size"
+	"lint:surface|npm run lint:surface"
 	"test|npm run test"
 	"check:deep|npm run check:deep"
 	"check:version-window|npm run check:version-window"
