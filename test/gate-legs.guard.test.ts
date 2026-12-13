@@ -15,14 +15,14 @@
  * 于是"腿是否接线"变成**可观察的进程行为**：日志里没有的腿 = 没跑的腿。
  *
  * 正反双向（防空跑/防恒红）：
- *   - 正向：7 条腿的命令**按序**全部出现在日志里，汇总表逐腿记 `0`，且 gate 自身判
+ *   - 正向：8 条腿的命令**按序**全部出现在日志里，汇总表逐腿记 `0`，且 gate 自身判
  *     `ALL GREEN`；
- *   - 反向：让假 `npm` 在**每一条**腿上各自返回非 0（7 条腿全遍历）⇒ 该腿的失败必须
+ *   - 反向：让假 `npm` 在**每一条**腿上各自返回非 0（8 条腿全遍历）⇒ 该腿的失败必须
  *     传播：gate exit≠0、判 `HAS RED`、**汇总表该腿记非零退出码**、且其后的腿不再派发
  *     （首错即停）。
  *
- * ## 为什么反向要遍历 7 条腿、还要看汇总表（pi-onedev#46 F2 / F1）
- * 只测一条腿（原 `run test`）时，其余 6 条腿「失败必须传播」无判据。更要命的是：
+ * ## 为什么反向要遍历全部腿、还要看汇总表（pi-onedev#46 F2 / F1）
+ * 只测一条腿（原 `run test`）时，其余腿「失败必须传播」无判据。更要命的是：
  * 单条腿的失败能否传播，正是「腿被阉割」的唯一可观测面 ——
  * `npm run X || true` / `npm run X; true` / `{ npm run X || true; }` 都不会改变
  * 假 `npm` 看到的参数（日志看起来完全正常），它们只让 `eval` 的退出码恒为 0。
@@ -58,6 +58,7 @@ const REQUIRED_LEGS = [
 	"build",
 	"check",
 	"check:file-size",
+	"lint:surface",
 	"test",
 	"check:deep",
 	"check:version-window",
@@ -129,7 +130,7 @@ function summaryCodes(out: string): Record<string, string> {
 }
 
 describe("guard: gate.sh 腿接线（pi-onedev#45 / #46）", () => {
-	it("7 条腿的命令按序全部被真实派发（腿被定义但不被执行 ⇒ 红）", () => {
+	it("8 条腿的命令按序全部被真实派发（腿被定义但不被执行 ⇒ 红）", () => {
 		const r = probeGate();
 		expect(r.status, r.out).toBe(0);
 		expect(r.out).toContain("GATE: ALL GREEN");
@@ -157,10 +158,10 @@ describe("guard: gate.sh 腿接线（pi-onedev#45 / #46）", () => {
 	//     而对 5s→20s 之间的回归仍敏感；旧的 60s ≈ 6.0× 会把这类回归吃成绿。
 	//   - 不改变任何断言语义；子进程自己另有 120s 预算（两层都只是预算，不是判据）。
 	it(
-		"🔴 反证 · 7 条腿逐条注入失败，每条都必须传播（腿被 `|| true` 阉割 ⇒ 红）",
-		{ timeout: 20_000 },
+		"🔴 反证 · 8 条腿逐条注入失败，每条都必须传播（腿被 `|| true` 阉割 ⇒ 红）",
+		{ timeout: 25_000 },
 		() => {
-			// 逐腿收集问题而不是首错即抛：一次跑完 7 条，让缺陷清单完整可读。
+			// 逐腿收集问题而不是首错即抛：一次跑完全部腿，让缺陷清单完整可读。
 			const problems: string[] = [];
 			for (const [i, leg] of REQUIRED_LEGS.entries()) {
 				const r = probeGate(`run ${leg}`);

@@ -33,6 +33,8 @@
 		"check:version-matrix": "bash scripts/check-version-matrix.sh",
 		"check:file-size": "node scripts/check-file-size.mjs",
 		"gen:golden": "node scripts/gen-tool-surface-golden.mjs",
+		"lint:surface": "node scripts/lint-surface.mjs",
+		"gen:evidence": "node scripts/lint-surface.mjs --write",
 		"smoke:live": "node scripts/smoke-live.mjs",
 		"gate": "bash scripts/gate.sh",
 		"prepare": "husky"
