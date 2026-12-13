@@ -154,7 +154,8 @@ const TOOL_CASES: ToolCase[] = [
 		params: { project: "demo/proj" },
 	},
 	{
-		name: "onedev_act",
+		// pi-onedev#213：`link` 已回并到 `onedev_issue`（同工单域、同信封），取消接线跟着搬。
+		name: "onedev_issue",
 		shape: "link:list",
 		params: { action: "link", linkAction: "list", ref: "demo/proj#1" },
 	},
@@ -189,7 +190,7 @@ const TOOL_CASES: ToolCase[] = [
 	// （字面量 census 抓不到），于是这条**写**路径上按 Esc ⇒ 信封 UNKNOWN。这里取消点落在
 	// 真正的 POST 上（GET 解析 source/target 先放行），判据仍是信封 code。
 	{
-		name: "onedev_act",
+		name: "onedev_issue",
 		shape: "link:add",
 		params: {
 			action: "link",

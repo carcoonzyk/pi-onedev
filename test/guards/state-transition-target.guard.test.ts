@@ -358,16 +358,21 @@ describe("guard: Map Guard 只有 close 会触发（#156 T8）", () => {
 // T9：claim start —— 失败必须分离
 // ---------------------------------------------------------------------------
 
-describe("guard: claim start（#156 T9）", () => {
+// pi-onedev#213：`claim` 从 `onedev_act` 回并到 `onedev_issue`（同工单域、同信封），
+// 判据一字不改，只把调用面搬到新家。
+describe("guard: claim start（#156 T9，pi-onedev#213 回并后走 onedev_issue）", () => {
 	it("T9 · 认领成功 + 流转成功 ⇒ claimed:true 且 state 为别名解析后的真名", async () => {
-		await withWorld({ issues: oneIssue(), fieldSpecs: { Assignees: {} } }, async ({ act, srv }) => {
-			const payload = await call(act, { action: "claim", ref: REF, start: true });
-			expect(payload.claimed).toBe(true);
-			expect(payload.state).toBe("In Progress");
-			expect(payload.stateWarning).toBeUndefined();
-			expect(srv.transitions).toHaveLength(1);
-			expect(srv.transitions[0].body.state).toBe("In Progress");
-		});
+		await withWorld(
+			{ issues: oneIssue(), fieldSpecs: { Assignees: {} } },
+			async ({ issue, srv }) => {
+				const payload = await call(issue, { action: "claim", ref: REF, start: true });
+				expect(payload.claimed).toBe(true);
+				expect(payload.state).toBe("In Progress");
+				expect(payload.stateWarning).toBeUndefined();
+				expect(srv.transitions).toHaveLength(1);
+				expect(srv.transitions[0].body.state).toBe("In Progress");
+			}
+		);
 	});
 
 	it("T9 · 认领成功但流转失败 ⇒ **claimed:true** + stateWarning（不把整个 claim 判失败）", async () => {
@@ -377,8 +382,8 @@ describe("guard: claim start（#156 T9）", () => {
 		};
 		await withWorld(
 			{ issues: oneIssue(), fieldSpecs: { Assignees: {} }, transitionFailure: failure },
-			async ({ act, srv }) => {
-				const payload = await call(act, { action: "claim", ref: REF, start: true });
+			async ({ issue, srv }) => {
+				const payload = await call(issue, { action: "claim", ref: REF, start: true });
 				// 票已经归你了：假装没认领就是撒谎。
 				expect(payload.claimed).toBe(true);
 				expect(payload.reason).toBe("assigned");
@@ -394,8 +399,8 @@ describe("guard: claim start（#156 T9）", () => {
 		const cfg = { ...CONFIG, states: { inReview: "In Review" } };
 		await withWorld(
 			{ issues: oneIssue(), fieldSpecs: { Assignees: {} } },
-			async ({ act, srv }) => {
-				const payload = await call(act, { action: "claim", ref: REF, start: true });
+			async ({ issue, srv }) => {
+				const payload = await call(issue, { action: "claim", ref: REF, start: true });
 				expect(srv.requests).toEqual([]);
 				expect(payload.code).toBe("VALIDATION");
 				expect(String(payload.message)).toContain("states.inProgress");
@@ -405,10 +410,13 @@ describe("guard: claim start（#156 T9）", () => {
 	});
 
 	it("T9 · start 只用于 claim（其它 action 同传 ⇒ 零 HTTP VALIDATION）", async () => {
-		await withWorld({ issues: oneIssue() }, async ({ act, srv }) => {
-			const payload = await call(act, { action: "link", ref: REF, start: true });
+		await withWorld({ issues: oneIssue() }, async ({ issue, srv }) => {
+			// 判据面在 `onedev_issue` 内（#156 的 start 守卫随 claim 一起搬过来）：非 claim 的
+			// 工单 action 同传 start ⇒ 零 HTTP VALIDATION。
+			const payload = await call(issue, { action: "update", ref: REF, start: true });
 			expect(srv.requests).toEqual([]);
 			expect(payload.code).toBe("VALIDATION");
+			expect(String(payload.message)).toContain("start 只用于 action=claim");
 		});
 	});
 });
@@ -571,8 +579,8 @@ describe("guard: 父票派生告警（#156 T10）", () => {
 	it("T10 · 声明式非覆盖（Q5）：claim({start:true}) 不做派生检查 ⇒ 无该键、无 links 探针", async () => {
 		await withWorld(
 			{ issues: parentWorld(), links: SUB_LINKS, fieldSpecs: { Assignees: {} } },
-			async ({ act, srv }) => {
-				const payload = await call(act, { action: "claim", ref: `${PROJECT}#1`, start: true });
+			async ({ issue, srv }) => {
+				const payload = await call(issue, { action: "claim", ref: `${PROJECT}#1`, start: true });
 				expect(payload.claimed).toBe(true);
 				// 本票的契约只覆盖 update.targetState；这条断言把「claim 不做派生检查」钉成
 				// 机器可判的事实，而不是一句散文声明（将来若给 claim 也加，这条会红并逼你改票）。

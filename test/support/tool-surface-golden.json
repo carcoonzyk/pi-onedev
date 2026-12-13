@@ -3,7 +3,7 @@
 		{
 			"name": "onedev_issue",
 			"label": "OneDev Issue",
-			"description": "onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 \"all\" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:[\"all\"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填；⑦ fields 是工单字段（Type / Priority / Build / Assignees 与本实例字段池同名，非「自定义」专属）：create/update 写入（写后回读校验），close/reopen 是工作流 promptFields；非法值/不存在的字段 ⇒ VALIDATION 信封点名字段并列可选值；⑧ update 支持 targetState（真名或 config states 别名）+ comment 留痕：别名解析与 closed 守卫零 HTTP（关单入口只允许 close，Map Guard 因而不可绕过）；已在目标态 ⇒ 零 POST + noop:true；流转后回读，被实例自动流转改写 ⇒ stateWarning。",
+			"description": "onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template | claim | link | search。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 \"all\" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:[\"all\"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填；⑦ fields 是工单字段（Type / Priority / Build / Assignees 与本实例字段池同名，非「自定义」专属）：create/update 写入（写后回读校验），close/reopen 是工作流 promptFields；非法值/不存在的字段 ⇒ VALIDATION 信封点名字段并列可选值；⑧ update 支持 targetState（真名或 config states 别名）+ comment 留痕：别名解析与 closed 守卫零 HTTP（关单入口只允许 close，Map Guard 因而不可绕过）；已在目标态 ⇒ 零 POST + noop:true；流转后回读，被实例自动流转改写 ⇒ stateWarning；⑨ claim 认领（pi-onedev#213，从 onedev_act 回并；防竞争：写前复查 + 写后回读）+ 可选 start:true 认领成功后切到 config states.inProgress（失败分离：claimed:true + stateWarning）；⑩ link 关系边（add/list/remove，list 用 view: blocked_by|blocking|all，每条边带 direction/peerRef/peerState/open；add/remove 用 relation 换算 source=blocker/target=blocked，旧 specId 形态保留；source===target 自环拒绝）；⑪ search（与 list **同一被查对象、同一条读路径**，信封逐键相同，只是 query 必填）。",
 			"promptSnippet": "OneDev issue lifecycle & sub-issues tree management",
 			"parameters": {
 				"type": "object",
@@ -38,9 +38,21 @@
 							{
 								"type": "string",
 								"const": "template"
+							},
+							{
+								"type": "string",
+								"const": "claim"
+							},
+							{
+								"type": "string",
+								"const": "link"
+							},
+							{
+								"type": "string",
+								"const": "search"
 							}
 						],
-						"description": "Issue action: get | create | update | close | reopen | list | template"
+						"description": "Issue action: get | create | update | close | reopen | list | template | claim | link | search"
 					},
 					"account": {
 						"type": "string",
@@ -219,7 +231,7 @@
 					},
 					"query": {
 						"type": "string",
-						"description": "list: 额外 OneDev 查询语法"
+						"description": "list/search: OneDev 查询语法（list 作附加过滤；search 必填，缺 ⇒ 零 HTTP 报错）"
 					},
 					"limit": {
 						"type": "number",
@@ -248,11 +260,83 @@
 							"type": "string"
 						},
 						"description": "get: 在默认集（fields + counts）上减去字段族。合法值同 include；不可与 include/verbose 同传"
+					},
+					"user": {
+						"type": "string",
+						"description": "claim: 指定认领者用户名 (默认当前登录账号)"
+					},
+					"start": {
+						"type": "boolean",
+						"description": "claim: 认领成功后把票切到 config states.inProgress（如 In Progress）。失败分离：认领成功 + 流转失败 ⇒ claimed:true + stateWarning（不把整个 claim 判失败）；未配置 states.inProgress ⇒ 零 HTTP VALIDATION"
+					},
+					"linkAction": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "add"
+							},
+							{
+								"type": "string",
+								"const": "list"
+							},
+							{
+								"type": "string",
+								"const": "remove"
+							}
+						],
+						"description": "link: 子动作 add | list | remove"
+					},
+					"source": {
+						"type": "string",
+						"description": "link add: source 工单引用 (阻塞者/父侧)"
+					},
+					"target": {
+						"type": "string",
+						"description": "link add: target 工单引用 (被阻塞者/子侧)"
+					},
+					"specId": {
+						"type": "number",
+						"description": "link add: 旧形态 specId (1=Sub, 2=Related, 3=Blocks)。语义化优先，见 relation",
+						"default": 1
+					},
+					"linkId": {
+						"type": "number",
+						"description": "link remove: 关系链接 ID"
+					},
+					"relation": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "blocked_by"
+							},
+							{
+								"type": "string",
+								"const": "blocking"
+							}
+						],
+						"description": "link add/remove: 语义化依赖关系，调用方不再面对 specId。subject=source、peer=target；\"blocked_by\"=我被 target 阻塞（换算成 source=target/target=source），\"blocking\"=我阻塞 target。内部恒用 Blocks(specId 3)"
+					},
+					"view": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "blocked_by"
+							},
+							{
+								"type": "string",
+								"const": "blocking"
+							},
+							{
+								"type": "string",
+								"const": "all"
+							}
+						],
+						"description": "link list: 依赖视角（默认 all）。blocked_by=别人阻塞我（入边），blocking=我阻塞别人（出边）；每条边带 direction/peerRef/peerState/open。方向由 sourceId 本地判定，不靠 specId"
 					}
 				}
 			},
 			"executeArity": 3,
-			"executeDigest": "42b136f38e8756ccee61e8d3e8158573c7710500db0278618abfd18728b8b296",
+			"executeDigest": "5aa577a43784d45d0e59e455d889542612ad5e3fa9186df3f404251bc51d183e",
 			"exposure": "deferred",
 			"outputSchema": {
 				"type": "object",
@@ -602,22 +686,14 @@
 		{
 			"name": "onedev_act",
 			"label": "OneDev Act",
-			"description": "onedev_act(action[, ...]) — OneDev 统一运维与平台操作。action: claim | link | pulls | builds | iterations | projects | search | context | attachment | audit | worklog | schema。特性：① claim 认领（防竞争：写前复查 + 写后回读）+ 可选 start:true 认领成功后切到 config states.inProgress（失败分离：claimed:true + stateWarning）；② attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；③ audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；④ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；⑤ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）；⑥ link 语义化依赖（list 用 view: blocked_by|blocking|all，每条边带 direction/peerRef/peerState/open；add/remove 用 relation 换算 source=blocker/target=blocked，旧 specId 形态保留；source===target 自环拒绝）。",
-			"promptSnippet": "OneDev secondary action aggregator (claim/link/pulls/builds/iterations/projects/search/context/attachment/audit/worklog/schema)",
+			"description": "onedev_act(action[, ...]) — OneDev 平台运维聚合。action: pulls | builds | iterations | projects | context | attachment | audit | worklog | schema。特性：① attachment 上传二进制证据（octet-stream 原始字节，回可引用的相对 URL + markdown 片段）；② audit 读变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）；③ worklog 填工时（list/log/estimate，406 能力缺口与 403 无权限分别结论）；④ schema 契约自省（fields/links/query/commit-rules/issue-settings/all，矩阵里 403≠404）；⑤ pulls/builds/iterations/projects 只读聚合。claim / link / search 已于 pi-onedev#213 迁入 onedev_issue（同工单域、同信封），本工具传这三者 ⇒ 零 HTTP VALIDATION 点名合法 action。",
+			"promptSnippet": "OneDev platform ops aggregator (pulls/builds/iterations/projects/context/attachment/audit/worklog/schema)",
 			"parameters": {
 				"type": "object",
 				"required": ["action"],
 				"properties": {
 					"action": {
 						"anyOf": [
-							{
-								"type": "string",
-								"const": "claim"
-							},
-							{
-								"type": "string",
-								"const": "link"
-							},
 							{
 								"type": "string",
 								"const": "pulls"
@@ -633,10 +709,6 @@
 							{
 								"type": "string",
 								"const": "projects"
-							},
-							{
-								"type": "string",
-								"const": "search"
 							},
 							{
 								"type": "string",
@@ -659,7 +731,7 @@
 								"const": "schema"
 							}
 						],
-						"description": "Act action: claim | link | pulls | builds | iterations | projects | search | context | attachment | audit | worklog | schema"
+						"description": "Act action: pulls | builds | iterations | projects | context | attachment | audit | worklog | schema"
 					},
 					"contextAction": {
 						"anyOf": [
@@ -689,78 +761,6 @@
 					"ref": {
 						"type": "string",
 						"description": "工单/项目引用"
-					},
-					"user": {
-						"type": "string",
-						"description": "claim: 指定认领者用户名 (默认当前登录账号)"
-					},
-					"start": {
-						"type": "boolean",
-						"description": "claim: 认领成功后把票切到 config states.inProgress（如 In Progress）。失败分离：认领成功 + 流转失败 ⇒ claimed:true + stateWarning（不把整个 claim 判失败）；未配置 states.inProgress ⇒ 零 HTTP VALIDATION"
-					},
-					"linkAction": {
-						"anyOf": [
-							{
-								"type": "string",
-								"const": "add"
-							},
-							{
-								"type": "string",
-								"const": "list"
-							},
-							{
-								"type": "string",
-								"const": "remove"
-							}
-						],
-						"description": "link: 子动作 add | list | remove"
-					},
-					"source": {
-						"type": "string",
-						"description": "link add: source 工单引用 (阻塞者/父侧)"
-					},
-					"target": {
-						"type": "string",
-						"description": "link add: target 工单引用 (被阻塞者/子侧)"
-					},
-					"specId": {
-						"type": "number",
-						"description": "link add: 旧形态 specId (1=Sub, 2=Related, 3=Blocks)。语义化优先，见 relation",
-						"default": 1
-					},
-					"linkId": {
-						"type": "number",
-						"description": "link remove: 关系链接 ID"
-					},
-					"relation": {
-						"anyOf": [
-							{
-								"type": "string",
-								"const": "blocked_by"
-							},
-							{
-								"type": "string",
-								"const": "blocking"
-							}
-						],
-						"description": "link add/remove: 语义化依赖关系，调用方不再面对 specId。subject=source、peer=target；\"blocked_by\"=我被 target 阻塞（换算成 source=target/target=source），\"blocking\"=我阻塞 target。内部恒用 Blocks(specId 3)"
-					},
-					"view": {
-						"anyOf": [
-							{
-								"type": "string",
-								"const": "blocked_by"
-							},
-							{
-								"type": "string",
-								"const": "blocking"
-							},
-							{
-								"type": "string",
-								"const": "all"
-							}
-						],
-						"description": "link list: 依赖视角（默认 all）。blocked_by=别人阻塞我（入边），blocking=我阻塞别人（出边）；每条边带 direction/peerRef/peerState/open。方向由 sourceId 本地判定，不靠 specId"
 					},
 					"pullId": {
 						"type": "number",
@@ -816,7 +816,7 @@
 					},
 					"query": {
 						"type": "string",
-						"description": "search/pulls/builds: 查询语法过滤字符串"
+						"description": "pulls/builds: 查询语法过滤字符串"
 					},
 					"limit": {
 						"type": "number",
@@ -915,7 +915,7 @@
 				}
 			},
 			"executeArity": 3,
-			"executeDigest": "fa52358e2ac4d5463c4b130ef55543846030a8335b52c2a02045635f6fea5e50",
+			"executeDigest": "cb15e66b5a5d43d70bbdc076bd80e8d86c8bf8869c13b233b55cfa2cf6d81ce0",
 			"exposure": "deferred",
 			"outputSchema": {
 				"type": "object",

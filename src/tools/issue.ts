@@ -11,19 +11,24 @@
  *   - Map Guard：内置守护防止服务端工作流自动连带关闭父地图。
  *   - targetState（pi-onedev#156）：`update` 的第三类写入——状态流转到 config 允许的**任意**状态
  *     （In Progress / In Review 等），解析与 closed 守卫零 HTTP 在 `../issues/state-target.ts`。
+ *   - claim / link / search（pi-onedev#213）：从 `onedev_act` **回并**工单域——同一实体、同一信封
+ *     （`#204` 判据 = 失败信封族；`#13558` §3 的 issue 叶 10 槽）。`search` 不再有第二套投影：
+ *     它与 `list` 共用 `issueWindow` 这一条读路径（旧 `src/search.ts` 随本票删除）。
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-import { OneDevError } from "../client.js";
+import * as assigneesOps from "../assignees.js";
+import { type OneDevClient, OneDevError } from "../client.js";
 import { briefGlobalIssues } from "../issues/brief.js";
 import type { DescriptionEdit } from "../issues/description-edits.js";
 import { fieldsParamDescription, knownFieldNames } from "../issues/known-fields.js";
-import { listIssuesDetailed } from "../issues/query.js";
+import { type ListIssuesOpts, listIssuesDetailed } from "../issues/query.js";
 import { READ_METHODS, issueRead, resolveReadMethod } from "../issues/read-ops.js";
 import {
 	assertCommentRequiresTarget,
+	resolveStartState,
 	resolveTransitionTarget,
 	stateCandidatesFrom,
 } from "../issues/state-target.js";
@@ -34,21 +39,64 @@ import {
 } from "../issues/templates.js";
 import { closeIssue, reopenIssue } from "../issues/transition.js";
 import { updateIssue } from "../issues/update.js";
+import * as linksOps from "../links.js";
 import { StringEnum, accountParam, verboseParam } from "../tool-params.js";
 import { BASE_OUTPUT_SCHEMA, makeClient, run, stateConfig } from "../tool-runtime.js";
 import { createIssueFlow } from "./issue-create.js";
+
+/**
+ * 工单叶的**能力槽全集**（10 槽 = 生命周期 7 + 从 `onedev_act` 回并的 `claim`/`link`/`search`，
+ * `#13558` §3 的算术）。schema 的 `action` 枚举与工具描述都从这里派生 ⇒ 没有第二份手写清单。
+ */
+const ISSUE_ACTIONS = [
+	"get",
+	"create",
+	"update",
+	"close",
+	"reopen",
+	"list",
+	"template",
+	"claim",
+	"link",
+	"search",
+] as const;
+
+/**
+ * `list` 与 `search` 的**唯一**读路径（`#204` 判据③：同一被查对象只许一条最短路径）。
+ *
+ * `search` 只是「必须给 `query` 的 `list`」：两者都走这里 ⇒ 信封**逐键相同**
+ * （`{returned, truncated, nextOffset, issues, hint?}`），不再有第二套 `{count, issues}`
+ * 投影——旧 `src/search.ts` 随 pi-onedev#213 删除，删掉的正是那个重复投影。
+ */
+async function issueWindow(cli: OneDevClient, opts: ListIssuesOpts): Promise<string> {
+	const { issues, hint, returned, truncated, nextOffset } = await listIssuesDetailed(cli, opts);
+	const { briefs, hint: urlHintHint } = await briefGlobalIssues(cli, issues, opts.project ?? null);
+	const hints = [hint, urlHintHint].filter((h): h is string => Boolean(h));
+	// `#112`：完整性契约 {returned, truncated, nextOffset}（单一真相在 list-envelope.ts）。
+	return JSON.stringify(
+		{
+			returned,
+			truncated,
+			nextOffset,
+			issues: briefs,
+			...(hints.length > 0 ? { hint: hints.join("；") } : {}),
+		},
+		null,
+		2
+	);
+}
 
 export function registerIssueTool(api: ExtensionAPI): void {
 	api.registerTool({
 		name: "onedev_issue",
 		label: "OneDev Issue",
-		description: `onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 "all" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:["all"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填；⑦ fields 是工单字段（${knownFieldNames()} 与本实例字段池同名，非「自定义」专属）：create/update 写入（写后回读校验），close/reopen 是工作流 promptFields；非法值/不存在的字段 ⇒ VALIDATION 信封点名字段并列可选值；⑧ update 支持 targetState（真名或 config states 别名）+ comment 留痕：别名解析与 closed 守卫零 HTTP（关单入口只允许 close，Map Guard 因而不可绕过）；已在目标态 ⇒ 零 POST + noop:true；流转后回读，被实例自动流转改写 ⇒ stateWarning。`,
+		description: `onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: ${ISSUE_ACTIONS.join(" | ")}。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 "all" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:["all"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填；⑦ fields 是工单字段（${knownFieldNames()} 与本实例字段池同名，非「自定义」专属）：create/update 写入（写后回读校验），close/reopen 是工作流 promptFields；非法值/不存在的字段 ⇒ VALIDATION 信封点名字段并列可选值；⑧ update 支持 targetState（真名或 config states 别名）+ comment 留痕：别名解析与 closed 守卫零 HTTP（关单入口只允许 close，Map Guard 因而不可绕过）；已在目标态 ⇒ 零 POST + noop:true；流转后回读，被实例自动流转改写 ⇒ stateWarning；⑨ claim 认领（pi-onedev#213，从 onedev_act 回并；防竞争：写前复查 + 写后回读）+ 可选 start:true 认领成功后切到 config states.inProgress（失败分离：claimed:true + stateWarning）；⑩ link 关系边（add/list/remove，list 用 view: blocked_by|blocking|all，每条边带 direction/peerRef/peerState/open；add/remove 用 relation 换算 source=blocker/target=blocked，旧 specId 形态保留；source===target 自环拒绝）；⑪ search（与 list **同一被查对象、同一条读路径**，信封逐键相同，只是 query 必填）。`,
 		promptSnippet: "OneDev issue lifecycle & sub-issues tree management",
 		// pi-onedev#200：经应用抽屉按需露出（不常驻系统提示词）；信封粒度见 `../tool-runtime.ts`。
 		exposure: "deferred",
 		parameters: Type.Object({
-			action: StringEnum(["get", "create", "update", "close", "reopen", "list", "template"], {
-				description: "Issue action: get | create | update | close | reopen | list | template",
+			action: StringEnum(ISSUE_ACTIONS, {
+				description: `Issue action: ${ISSUE_ACTIONS.join(" | ")}`,
 			}),
 			account: accountParam(),
 			project: Type.Optional(Type.String({ description: "项目路径 (例如 'my-proj')" })),
@@ -146,7 +194,12 @@ export function registerIssueTool(api: ExtensionAPI): void {
 				})
 			),
 			state: Type.Optional(Type.String({ description: "list: 状态过滤 ('Open'/'Closed')" })),
-			query: Type.Optional(Type.String({ description: "list: 额外 OneDev 查询语法" })),
+			query: Type.Optional(
+				Type.String({
+					description:
+						"list/search: OneDev 查询语法（list 作附加过滤；search 必填，缺 ⇒ 零 HTTP 报错）",
+				})
+			),
 			limit: Type.Optional(
 				Type.Number({ description: "list: 最大返回条数 (默认 50)", default: 50 })
 			),
@@ -172,6 +225,45 @@ export function registerIssueTool(api: ExtensionAPI): void {
 						"get: 在默认集（fields + counts）上减去字段族。合法值同 include；不可与 include/verbose 同传",
 				})
 			),
+			// —— 从 onedev_act 回并（pi-onedev#213）：参数名与语义逐个等价，不改名、不收窄 ——
+			user: Type.Optional(
+				Type.String({ description: "claim: 指定认领者用户名 (默认当前登录账号)" })
+			),
+			start: Type.Optional(
+				Type.Boolean({
+					description:
+						"claim: 认领成功后把票切到 config states.inProgress（如 In Progress）。失败分离：认领成功 + 流转失败 ⇒ claimed:true + stateWarning（不把整个 claim 判失败）；未配置 states.inProgress ⇒ 零 HTTP VALIDATION",
+				})
+			),
+			linkAction: Type.Optional(
+				StringEnum(["add", "list", "remove"], { description: "link: 子动作 add | list | remove" })
+			),
+			source: Type.Optional(
+				Type.String({ description: "link add: source 工单引用 (阻塞者/父侧)" })
+			),
+			target: Type.Optional(
+				Type.String({ description: "link add: target 工单引用 (被阻塞者/子侧)" })
+			),
+			specId: Type.Optional(
+				Type.Number({
+					description:
+						"link add: 旧形态 specId (1=Sub, 2=Related, 3=Blocks)。语义化优先，见 relation",
+					default: 1,
+				})
+			),
+			linkId: Type.Optional(Type.Number({ description: "link remove: 关系链接 ID" })),
+			relation: Type.Optional(
+				StringEnum(["blocked_by", "blocking"], {
+					description:
+						'link add/remove: 语义化依赖关系，调用方不再面对 specId。subject=source、peer=target；"blocked_by"=我被 target 阻塞（换算成 source=target/target=source），"blocking"=我阻塞 target。内部恒用 Blocks(specId 3)',
+				})
+			),
+			view: Type.Optional(
+				StringEnum(["blocked_by", "blocking", "all"], {
+					description:
+						"link list: 依赖视角（默认 all）。blocked_by=别人阻塞我（入边），blocking=我阻塞别人（出边）；每条边带 direction/peerRef/peerState/open。方向由 sourceId 本地判定，不靠 specId",
+				})
+			),
 		}),
 		outputSchema: BASE_OUTPUT_SCHEMA,
 		async execute(_id, params, signal) {
@@ -185,6 +277,17 @@ export function registerIssueTool(api: ExtensionAPI): void {
 						{
 							code: "VALIDATION",
 							hint: '要改正文请用 onedev_issue({action:"update", ref, descriptionEdits})',
+						}
+					);
+				// #156：`start` 只用于 claim（从 onedev_act 回并后判据跟着搬，零 HTTP 即报错）。
+				if (params.action !== "claim" && params.start !== undefined)
+					throw new OneDevError(
+						`start 只用于 action=claim（当前 action=${String(params.action)}，未发出任何请求）`,
+						undefined,
+						true,
+						{
+							code: "VALIDATION",
+							hint: '要把票切到进行中请用 onedev_issue({action:"claim", ref, start:true})',
 						}
 					);
 				// #81：template 是**纯本地渲染**（零 HTTP / 零凭据）⇒ 必须在 makeClient 之前返回。
@@ -299,36 +402,83 @@ export function registerIssueTool(api: ExtensionAPI): void {
 						);
 						return JSON.stringify(r, null, 2);
 					}
-					case "list": {
-						const { issues, hint, returned, truncated, nextOffset } = await listIssuesDetailed(
-							cli,
-							{
-								project: params.project,
-								state: params.state,
-								query: params.query,
-								limit: params.limit,
-								offset: params.offset,
+					case "claim": {
+						if (!params.ref) return "error: action=claim requires ref";
+						// #156：start 的目标态**只从 config 来**（`states.inProgress`，不硬编码 In Progress）。
+						// 未配置 ⇒ 零 HTTP VALIDATION（不猜默认名，也不静默无操作）。
+						const startState = params.start === true ? resolveStartState(stateConfig()) : undefined;
+						const r = await assigneesOps.claimIssue(cli, {
+							ref: params.ref,
+							user: params.user,
+							defaultProject: params.project,
+							...(startState !== undefined ? { startState } : {}),
+						});
+						return JSON.stringify(r, null, 2);
+					}
+					case "link": {
+						const sub = params.linkAction ?? "add";
+						if (sub === "add") {
+							if (!params.source || !params.target) {
+								return "error: link add requires source + target";
 							}
-						);
-						const { briefs, hint: urlHintHint } = await briefGlobalIssues(
-							cli,
-							issues,
-							params.project ?? null
-						);
-						const hints = [hint, urlHintHint].filter((h): h is string => Boolean(h));
-						// `#112`：完整性契约 {returned, truncated, nextOffset}（单一真相在 list-envelope.ts）。
-						// 旧字段 `total` 装的是**返回条数**却冒充“一共几条”，已删：拿不到真总数就**省略**。
-						return JSON.stringify(
-							{
-								returned,
-								truncated,
-								nextOffset,
-								issues: briefs,
-								...(hints.length > 0 ? { hint: hints.join("；") } : {}),
-							},
-							null,
-							2
-						);
+							const r = await linksOps.addLink(cli, {
+								source: params.source,
+								target: params.target,
+								...(params.relation ? { relation: params.relation } : {}),
+								specId: params.specId,
+								defaultProject: params.project,
+							});
+							return JSON.stringify(r, null, 2);
+						}
+						if (sub === "list") {
+							if (!params.ref) return "error: link list requires ref";
+							const r = await linksOps.listLinks(cli, {
+								ref: params.ref,
+								defaultProject: params.project,
+								...(params.view ? { view: params.view } : {}),
+							});
+							return JSON.stringify(r, null, 2);
+						}
+						if (sub === "remove") {
+							if (params.linkId) {
+								await linksOps.removeLink(cli, params.linkId);
+								return JSON.stringify({ success: true, removedLinkId: params.linkId }, null, 2);
+							}
+							// #91：语义化删除（relation + 对端），不必先 list 记 linkId。
+							if (params.relation) {
+								if (!params.ref || !params.target)
+									return "error: link remove with relation requires ref + target（ref=主体，target=对端）";
+								const r = await linksOps.removeLinkByRelation(cli, {
+									ref: params.ref,
+									target: params.target,
+									relation: params.relation,
+									defaultProject: params.project,
+								});
+								return JSON.stringify(r, null, 2);
+							}
+							return "error: link remove requires linkId，或 relation + ref + target";
+						}
+						return `unknown linkAction: ${String(sub)}`;
+					}
+					case "search": {
+						// `#204` 判据③：`search` 是「必须给 query 的 list」——**同一个** issueWindow，
+						// 于是信封逐键相同；`{count, issues}` 那套第二投影随 `src/search.ts` 一起删了。
+						if (!params.query) return "error: action=search requires query";
+						return issueWindow(cli, {
+							project: params.project,
+							query: params.query,
+							limit: params.limit,
+						});
+					}
+					case "list": {
+						// 与 `search` 共用同一条读路径（同一信封），见 `issueWindow` 头注。
+						return issueWindow(cli, {
+							project: params.project,
+							state: params.state,
+							query: params.query,
+							limit: params.limit,
+							offset: params.offset,
+						});
 					}
 					default:
 						return `unknown action: ${String(params.action)}`;

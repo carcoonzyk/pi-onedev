@@ -32,13 +32,14 @@ pi 编码代理的 OneDev 集成扩展（TypeScript）。工具面对标 `pi-git
 
 | 工具 | 操作 | 备注 |
 | --- | --- | --- |
-| onedev_issue | get（`method`：get / get_comments / get_sub_issues / get_parent / get_fields；`depth` 支持 1..N 或 `"all"` 真递归）/ create（`parentRef` 直挂父单、`subIssues` 批量派生）/ update（`descriptionMode` replace·append ＋ `descriptionEdits` 锚点外科编辑 ＋ `targetState` 状态流转）/ close（批量 refs:[], closeMap 可选）/ reopen / list（state·query·offset）/ template | 读法用 `method` 统一（`tree:true` 仅为等价别名）；`include`/`exclude` 裁剪字段族，`verbose` 降为 `include:["all"]` 语法糖；custom fields 即标签体系；close 内置 Map Guard；`targetState` 收真名或 config `states` 别名（终态目标零 HTTP 被拒 ⇒ 关单入口唯一），流转后回读、被自动流转改写 ⇒ `stateWarning` |
+| onedev_issue | get（`method`：get / get_comments / get_sub_issues / get_parent / get_fields；`depth` 支持 1..N 或 `"all"` 真递归）/ create（`parentRef` 直挂父单、`subIssues` 批量派生）/ update（`descriptionMode` replace·append ＋ `descriptionEdits` 锚点外科编辑 ＋ `targetState` 状态流转）/ close（批量 refs:[], closeMap 可选）/ reopen / list（state·query·offset）/ template / claim / link / search | 读法用 `method` 统一（`tree:true` 仅为等价别名）；`include`/`exclude` 裁剪字段族，`verbose` 降为 `include:["all"]` 语法糖；custom fields 即标签体系；close 内置 Map Guard；`targetState` 收真名或 config `states` 别名（终态目标零 HTTP 被拒 ⇒ 关单入口唯一），流转后回读、被自动流转改写 ⇒ `stateWarning` |
 | onedev_comment | add / list（`limit`·`offset`·`order`） | 客户端窗口化：limit 超上限直接报错，绝不静默钳制 |
 | onedev_ready | **frontier 组合查询** | open + 无未关 blocking 依赖（方向性入边 incoming-only，source 侧不阻断）+ 未指派 + 叶子 + （`mapRef` 给定时）属该地图；阻塞轴**恒开**（link 名 `Blocked By` 默认，`blockingLinkNames` 可覆盖，无关闭口子；实例缺该 spec ⇒ 结构化错误点名，绝不退回未过滤）；**全部判据下推为单条 query（恒 1 请求）**；wayfinder 核心操作 |
-| onedev_act | claim / link / pulls / builds / iterations / projects / search / context / attachment / audit / worklog / schema | 次要与运维动作聚合（`link` 含 parent-child `specId` 1: source=父侧, target=子侧；blocking `specId` 3: 方向性入边阻断 incoming-only, source=blocker, target=blocked，已实测确认）；`schema` 提供字段池/链接名/查询 DSL/提交规范自省，能力闸门 403≠404≠406；`claim` 可带 `start:true` 认领后切到 config `states.inProgress`（失败分离：`claimed:true` + `stateWarning`） |
+| onedev_act | pulls / builds / iterations / projects / context / attachment / audit / worklog / schema | 平台运维动作聚合（`schema` 提供字段池/链接名/查询 DSL/提交规范自省，能力闸门 403≠404≠406）。工单域的认领 / 关系边 / 检索三个动作已于 `pi-onedev#213` 回并到 `onedev_issue`（同实体同信封；两处只留一条路径） |
 
 ### 次级动作的已实测细节（不因聚合而丢失）
 
+- `onedev_issue({action:"link", ...})`: 关系边含 parent-child `specId` 1（source=父侧, target=子侧）与 blocking `specId` 3（方向性入边阻断 incoming-only, source=blocker, target=blocked，已实测确认）；`claim` 可带 `start:true` 认领后切到 config `states.inProgress`（失败分离：`claimed:true` + `stateWarning`）；`search` 与 `list` 同一条读路径（同一信封），只是 `query` 必填
 - `onedev_act({action:"builds", buildLogs:true})`: OneDev 特有；日志走 `/streaming/build-logs/{id}` 二进制帧流解帧为文本，不支持 offset/count，服务端只保留最后 ~1000 条（BuildLogStreamResource.MAX_LOG_ENTRIES）
 - `onedev_act({action:"iterations"})`: 除 list/get 外支持 `schedule`（ref + iterationIds，实体体就是 `List<Long>`）/ `unschedule`；`startDay`/`dueDay` 为 epoch days
 - `onedev_act({action:"attachment"})`: `octet-stream` 原始字节上传（≤64MB，不做远程抓取）；`audit` 归一 `GET /issues/{id}/changes`；`worklog` 的 `minutes` 单位是**分钟**（不是小时）
@@ -46,7 +47,7 @@ pi 编码代理的 OneDev 集成扩展（TypeScript）。工具面对标 `pi-git
 ## 关键语义
 
 - **双空间引用解析（#4）**: 引用首选 "projectPath#number"（项目内编号空间）；编号查不到时按全局内部 id 反查一次（GET /issues/{id}，与 getIssueFields 同一 id 空间先例），命中同项目则换算真实 number/projectPath 继续执行，并在响应附 `resolvedBy: "id N -> path#M"`；命中他项目不自动改写目标（防误关），报「疑似误用全局内部 id」并附映射建议；裸 `#N`/`N` 且无 project 时尽力列出候选项目。三类文案（格式非法 / 编号在该项目不存在 / 疑似误用全局内部 id）集中在 src/errors.ts 构造
-- **project 参数与裸引用（#11）**: `onedev_comment` 与 `onedev_act`（claim / link）注册面均有可选 `project` 参数并透传给 ops 层 defaultProject；裸引用（`"#12"`/`"12"`）必须配合 `project` 才能定位
+- **project 参数与裸引用（#11）**: `onedev_comment` 与 `onedev_issue`（claim / link / search）注册面均有可选 `project` 参数并透传给 ops 层 defaultProject；裸引用（`"#12"`/`"12"`）必须配合 `project` 才能定位
 - **分页语义（#18 / #39 / #40）**: 单批 count 与总 limit 解耦。`onedev_issue` 的 list 暴露可选 `offset` 参数。不带 `offset` 时自动跨页连续翻页拉取目标 `limit` 条（单批 <= 100，跨页无缝拼接）；带 `offset` 为单页窗口语义（一次 GET，count 钳制到服务端上限 100 并附 hint 说明，跳过跨页循环）。评论窗口（#83）与审计窗口（#64）走各自的 `limit`/`offset`，不共用这条续页循环
 - **全局 list urlHint 补全（R2 #15）**: 不带 project 的全局 list 按响应 projectId 收集去重，用一次 projects.list 建 projectId→path 映射，把每个 brief 的 urlHint 从歧义的 `"#N"` 补全为完整 `"path#N"`；映射构建失败时降级为 `"#N"` 并在 `hint` 明确说明
 - **链接 spec 文案（#16）与方向性约定**: stock 仅内置 `1="Sub Issues"`（source=父侧，1:N）与 `2="Related"`（对称）（DefaultDataService.java）；不存在 stock "Blocks(3)"；specId>2 为实例自定义 spec（Blocks 为方向性入边阻断 incoming-only，blocker 恒置 source，blocked 恒置 target），失败信息指向 docs/agents/issue-tracker.md；查询值转义 `qv()` 同时处理反斜杠与双引号（IssueQuery.g4 Quoted 规则）

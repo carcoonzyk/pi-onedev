@@ -9,15 +9,17 @@ import { Type } from "typebox";
 
 import { StringEnum, accountParam, projectScopeParam } from "../tool-params.js";
 
-/** 动作枚举（工具描述与派发 switch 的单一真相源顺序）。 */
+/**
+ * 动作枚举（工具描述与派发 switch 的单一真相源顺序）。
+ *
+ * `claim` / `link` / `search` 已按 pi-onedev#213 回并到 `onedev_issue`（同工单域、同信封）；
+ * 本枚举**不再含**这三者 —— 枚举就是"合法 action 全集"，传了别的一律零 HTTP `VALIDATION`。
+ */
 export const ACT_ACTIONS = [
-	"claim",
-	"link",
 	"pulls",
 	"builds",
 	"iterations",
 	"projects",
-	"search",
 	"context",
 	"attachment",
 	"audit",
@@ -40,16 +42,6 @@ export interface ActParams {
 	account?: string;
 	project?: string;
 	ref?: string;
-	user?: string;
-	/** #156: `claim` 认领成功后切到 config `states.inProgress`。 */
-	start?: boolean;
-	linkAction?: "add" | "list" | "remove";
-	source?: string;
-	target?: string;
-	specId?: number;
-	linkId?: number;
-	relation?: "blocked_by" | "blocking";
-	view?: "blocked_by" | "blocking" | "all";
 	pullId?: number;
 	buildId?: number;
 	buildLogs?: boolean;
@@ -84,39 +76,6 @@ export const ACT_PARAMETERS = Type.Object({
 	account: accountParam(),
 	project: projectScopeParam(),
 	ref: Type.Optional(Type.String({ description: "工单/项目引用" })),
-	// claim 参数
-	user: Type.Optional(Type.String({ description: "claim: 指定认领者用户名 (默认当前登录账号)" })),
-	start: Type.Optional(
-		Type.Boolean({
-			description:
-				"claim: 认领成功后把票切到 config states.inProgress（如 In Progress）。失败分离：认领成功 + 流转失败 ⇒ claimed:true + stateWarning（不把整个 claim 判失败）；未配置 states.inProgress ⇒ 零 HTTP VALIDATION",
-		})
-	),
-	// link 参数
-	linkAction: Type.Optional(
-		StringEnum(["add", "list", "remove"], { description: "link: 子动作 add | list | remove" })
-	),
-	source: Type.Optional(Type.String({ description: "link add: source 工单引用 (阻塞者/父侧)" })),
-	target: Type.Optional(Type.String({ description: "link add: target 工单引用 (被阻塞者/子侧)" })),
-	specId: Type.Optional(
-		Type.Number({
-			description: "link add: 旧形态 specId (1=Sub, 2=Related, 3=Blocks)。语义化优先，见 relation",
-			default: 1,
-		})
-	),
-	linkId: Type.Optional(Type.Number({ description: "link remove: 关系链接 ID" })),
-	relation: Type.Optional(
-		StringEnum(["blocked_by", "blocking"], {
-			description:
-				'link add/remove: 语义化依赖关系，调用方不再面对 specId。subject=source、peer=target；"blocked_by"=我被 target 阻塞（换算成 source=target/target=source），"blocking"=我阻塞 target。内部恒用 Blocks(specId 3)',
-		})
-	),
-	view: Type.Optional(
-		StringEnum(["blocked_by", "blocking", "all"], {
-			description:
-				"link list: 依赖视角（默认 all）。blocked_by=别人阻塞我（入边），blocking=我阻塞别人（出边）；每条边带 direction/peerRef/peerState/open。方向由 sourceId 本地判定，不靠 specId",
-		})
-	),
 	// PR 参数
 	pullId: Type.Optional(Type.Number({ description: "pulls get: PR ID" })),
 	// 构建参数
@@ -140,8 +99,8 @@ export const ACT_PARAMETERS = Type.Object({
 	// 项目参数
 	name: Type.Optional(Type.String({ description: "projects create: 项目名称" })),
 	description: Type.Optional(Type.String({ description: "projects create: 项目描述" })),
-	// 搜索与通用查询
-	query: Type.Optional(Type.String({ description: "search/pulls/builds: 查询语法过滤字符串" })),
+	// 通用查询
+	query: Type.Optional(Type.String({ description: "pulls/builds: 查询语法过滤字符串" })),
 	limit: Type.Optional(Type.Number({ description: "列表查询最大条数 (默认 50)", default: 50 })),
 	offset: Type.Optional(
 		Type.Number({ description: "audit: 0-based 窗口起点（作用在排序之后）", default: 0 })

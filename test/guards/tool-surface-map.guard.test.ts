@@ -107,19 +107,20 @@ describe("槽全集：从 golden 的 action 枚举派生（不手写第二份枚
 	});
 
 	it("🔴 方向二：golden 少了一个真槽 ⇒ ghost 非空（map 里那条就成了幽灵槽）", () => {
-		const mutated = goldenWithActActions((ACT_ACTIONS ?? []).filter((a) => a !== "search"));
+		// pi-onedev#213：`search` 已不是 act 的 action（回并到 issue），改用仍在 act 的 `audit`。
+		const mutated = goldenWithActActions((ACT_ACTIONS ?? []).filter((a) => a !== "audit"));
 		const census = slotCensus(goldenSlotIds(mutated));
 		expect(censusOk(census)).toBe(false);
-		expect(census.ghost).toEqual(["onedev_act.search"]);
+		expect(census.ghost).toEqual(["onedev_act.audit"]);
 		expect(census.unmapped).toEqual([]);
 		expect(census).toMatchObject({ derivedCount: 23, mappedCount: 24 });
 	});
 
 	it("🔴 golden 重复派生同一槽 ⇒ duplicated 非空（防'重复也全等'的假绿）", () => {
-		const mutated = goldenWithActActions([...(ACT_ACTIONS ?? []), "search"]);
+		const mutated = goldenWithActActions([...(ACT_ACTIONS ?? []), "audit"]);
 		const census = slotCensus(goldenSlotIds(mutated));
 		expect(censusOk(census)).toBe(false);
-		expect(census.duplicated).toEqual(["onedev_act.search"]);
+		expect(census.duplicated).toEqual(["onedev_act.audit"]);
 		// 重复不影响集合，只被 duplicated 抓到 —— 这正是这条判据存在的理由。
 		expect(census.unmapped).toEqual([]);
 		expect(census.ghost).toEqual([]);
@@ -209,7 +210,7 @@ describe("旧 10 面 → 今日槽位核对表（键集不多不少不重、每�
 		const row = LEGACY_FACE_CHECKS.find((r) => r.face === "assignees");
 		if (row === undefined) throw new Error("夹具失效：核对表里没有 assignees 行");
 		expect([...row.slots].sort()).toEqual(
-			["onedev_act.claim", "onedev_issue.get", "onedev_issue.update"].sort()
+			["onedev_issue.claim", "onedev_issue.get", "onedev_issue.update"].sort()
 		);
 	});
 });

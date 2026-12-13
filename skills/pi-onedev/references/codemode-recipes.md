@@ -60,20 +60,33 @@ console.log("关单结果：", closeResult);
 
 ---
 
-## 配方四：利用 onedev_act 统一执行运维操作
+## 配方四：工单域写入用 onedev_issue，平台运维用 onedev_act
+
+工单域的认领与关系边住在工单工具里（pi-onedev#213 回并：同实体、同信封、一条路径）；运维聚合
+（PR / 构建 / 迭代 / 附件 / 审计 / 工时 / 自省）住在 onedev_act。
 
 ```javascript
-// 认领工单（防竞争）
-await tools.onedev_act({
+// 认领工单（防竞争：check → set → 回读校验）
+await tools.onedev_issue({
   action: "claim",
   ref: "my-project#13"
 });
 
 // 建立阻塞依赖（Spec 3，blocker 恒置 source）
-await tools.onedev_act({
+await tools.onedev_issue({
   action: "link",
+  linkAction: "add",
   source: "my-project#12",
   target: "my-project#13",
   specId: 3
+});
+```
+
+平台运维面（PR / 构建 / 迭代 / 附件 / 审计 / 工时 / 自省）仍在 `onedev_act`：
+
+```javascript
+await tools.onedev_act({
+  action: "builds",
+  limit: 10
 });
 ```
