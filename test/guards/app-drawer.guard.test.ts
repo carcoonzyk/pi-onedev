@@ -35,6 +35,8 @@ interface ManifestInput {
 	summary?: string;
 	tools?: string[];
 	keywords?: string[];
+	/** 叶级声明面（pi-app-drawer#84 归一 + 校验；pi-onedev#215 落地）：键 ⊆ tools。 */
+	leafKeywords?: Record<string, string[]>;
 	skills?: Array<{ name?: string; path?: string; summary?: string }>;
 	mustReadRules?: string | string[];
 	guardPolicy?: string;
@@ -270,5 +272,100 @@ describe("guard: pi-onedev → pi-app-drawer 接缝（session_start 终检）", 
 		const { api, handlers } = makeApi();
 		register(api as unknown as import("@earendil-works/pi-coding-agent").ExtensionAPI);
 		expect([...handlers.keys()]).not.toContain("before_agent_start");
+	});
+});
+
+/**
+ * 声明面守卫（票 pi-onedev#215 = **逐字照抄** `#205` resolution 评论 13563）。
+ *
+ * 判据形态与其它守卫不同：这里比的是**文案的逐字相等**，因为票面唯一事实源就是那段 resolution
+ * 文本（`summary` 两句 / `keywords` 六词 / `alts` 键缺席 / 8 叶 `leafKeywords` 表）。
+ * 于是本文件里那份规格表**必须**是 src 的第二份拷贝——`toEqual` 就是那条判据；把两份合并成
+ * 一份（测试从 src 读期望值）会让这条守卫永远绿，正是 `#111` 治过的「基线被悄悄改掉」。
+ *
+ * 四个语义边界（都是票面点名的，不是本文件自创）：
+ *  ① `summary` 两句定稿：首句含动作词「治理」（R1 靶）、汉字数够（R2）、无黑名单词（R4）——
+ *     实测读数在真机探针里（`scentOf` 归抽屉，本仓不复制词表）。
+ *  ② `keywords` 六词定稿：`claim` 已删（它是 action 枚举名，不是用户叫法），改用 `工程留痕`。
+ *  ③ `alts` **键缺席**（不是空数组）：空数组会被抽屉当成「声明了替代关系表」去解析，而
+ *     「没有真实替代对象」与「空表」在语义上是两件事（resolution §3 的触发条件）。
+ *  ④ 8 叶词表**双向对账**：键集 == `EXPECTED_ONEDEV_TOOLS`（既不许缺口也不许幽灵叶），
+ *     抽屉侧校验口径也是这条（`leafKeywords` 键 ⊆ `tools`，越界即整条清单被拒）。
+ */
+const RESOLUTION_SUMMARY =
+	"治理 OneDev 工单、评论与平台资源。工单生命周期、子母工单拓扑、Wayfinder 前沿探针、运维与工时。";
+const RESOLUTION_KEYWORDS = ["onedev", "工单", "子母工单", "wayfinder", "施工闭环", "工程留痕"];
+/** 8 叶词表（resolution §4 的表格逐字；键 = 工具真名，因为它必须与 `manifest.tools` 同域）。 */
+const RESOLUTION_LEAF_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
+	onedev_issue: ["工单", "子母工单", "拆单", "关单", "认领", "指派", "关系边"],
+	onedev_comment: ["评论", "留痕", "更正评论", "删评论", "评论窗口"],
+	onedev_frontier: ["前沿", "就绪票", "待认领", "阻塞链"],
+	onedev_pull: ["PR", "合入单", "代码评审单"],
+	onedev_build: ["构建", "流水线", "构建日志"],
+	onedev_plan: ["迭代", "排期", "项目", "工时", "审计流水"],
+	onedev_meta: ["字段池", "查询语法", "自检", "link spec"],
+	onedev_attach: ["附件", "上传", "下载链接"],
+};
+
+describe("guard: 声明面（pi-onedev#215 逐字照抄 #205 resolution 13563）", () => {
+	const manifestOf = (): ManifestInput => {
+		const bridge = installBridge(makeBridge());
+		const { api } = makeApi();
+		register(api as unknown as import("@earendil-works/pi-coding-agent").ExtensionAPI);
+		return singleCall(bridge);
+	};
+
+	it("`summary` 逐字等于 resolution §1 定稿（两句，不是自创文案）", () => {
+		expect(manifestOf().summary).toBe(RESOLUTION_SUMMARY);
+	});
+
+	it("`keywords` 逐字等于 resolution §2 六词（顺序即定稿，`claim` 已删）", () => {
+		const keywords = manifestOf().keywords ?? [];
+		expect(keywords).toEqual(RESOLUTION_KEYWORDS);
+		expect(keywords).not.toContain("claim");
+		// ⊇自己：抽屉词面闭合（App 必须能被自己的 id 叫到）的前提在本仓自面成立。
+		expect(keywords).toContain("onedev");
+	});
+
+	it("🔴 `alts` 键**缺席**（不是空数组：空表 = 声明了替代关系面）", () => {
+		const manifest = manifestOf();
+		expect(Object.hasOwn(manifest, "alts")).toBe(false);
+		expect(Object.keys(manifest)).not.toContain("alts");
+	});
+
+	it("`leafKeywords` 键集 == `EXPECTED_ONEDEV_TOOLS`（缺口与幽灵叶两个方向都判红）", () => {
+		const manifest = manifestOf();
+		const declared = Object.keys(manifest.leafKeywords ?? {});
+		const tools = manifest.tools ?? [];
+		// 双向对账：声明面齐 + 不越界（抽屉校验口径 = 键 ⊆ tools，越界整条清单被拒）。
+		expect([...declared].sort()).toEqual([...EXPECTED_ONEDEV_TOOLS].sort());
+		expect(tools.filter((tool) => !declared.includes(tool))).toEqual([]);
+		expect(declared.filter((tool) => !tools.includes(tool))).toEqual([]);
+	});
+
+	it("8 叶词表逐字等于 resolution §4（全域扫描，不抽样、不前缀哨兵）", () => {
+		const manifest = manifestOf();
+		const declared = manifest.leafKeywords ?? {};
+		// 规格表的键集必须与叶全集同域：规格表自己被删掉一行也要在本行红，而不是静默跳过。
+		expect([...Object.keys(RESOLUTION_LEAF_KEYWORDS)].sort()).toEqual(
+			[...EXPECTED_ONEDEV_TOOLS].sort()
+		);
+		for (const tool of EXPECTED_ONEDEV_TOOLS) {
+			expect(declared[tool], `叶 ${tool} 的词表`).toEqual([
+				...(RESOLUTION_LEAF_KEYWORDS[tool] ?? []),
+			]);
+		}
+	});
+
+	it("每叶词表非空、无空白词（抽屉归一/校验的合法输入前提）", () => {
+		const declared = manifestOf().leafKeywords ?? {};
+		for (const tool of EXPECTED_ONEDEV_TOOLS) {
+			const words = declared[tool] ?? [];
+			expect(words.length, `叶 ${tool} 词表为空`).toBeGreaterThan(0);
+			expect(
+				words.filter((word) => word.trim().length === 0),
+				`叶 ${tool} 含空白词`
+			).toEqual([]);
+		}
 	});
 });
