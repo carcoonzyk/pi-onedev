@@ -4,7 +4,7 @@
  * ---------------------------------------------------------------------------
  * 病的不是"输出不整齐"，是**冒充**
  * ---------------------------------------------------------------------------
- * `onedev_issue list` 的字段名叫 `total`，值却是**返回条数**；`onedev_act` 的 pulls / builds /
+ * `onedev_issue list` 的字段名叫 `total`，值却是**返回条数**；`onedev_pull` / `onedev_build` /
  * iterations 干脆**零**完整性告知。于是调用方只能靠数长度猜"这是不是全集"——本轮已被骗过两次
  * （把 count=50 的满页当成服务端截断；把两组各 50 条当成"完美互补"）。工具若让人怀疑
  * "这是不是全集"，就会诱导旁路，而地图终点判据是"agent 不必想旁路"。
@@ -230,19 +230,20 @@ const LISTS: {
 		run: (limit) => call("onedev_comment", { action: "list", ref: "demo/proj#12", limit }),
 	},
 	{
-		name: "onedev_act pulls",
+		// pi-onedev#214：单动作叶（无 action 开关）—— pulls 由叶工具名直呼。
+		name: "onedev_pull",
 		payloadKey: "pulls",
-		run: (limit) => call("onedev_act", { action: "pulls", limit }),
+		run: (limit) => call("onedev_pull", { limit }),
 	},
 	{
-		name: "onedev_act builds",
+		name: "onedev_build",
 		payloadKey: "builds",
-		run: (limit) => call("onedev_act", { action: "builds", limit }),
+		run: (limit) => call("onedev_build", { limit }),
 	},
 	{
-		name: "onedev_act iterations (project)",
+		name: "onedev_plan iterations (project)",
 		payloadKey: "iterations",
-		run: (limit) => call("onedev_act", { action: "iterations", project: "demo/proj", limit }),
+		run: (limit) => call("onedev_plan", { action: "iterations", project: "demo/proj", limit }),
 	},
 ];
 
@@ -305,7 +306,7 @@ describe("轴2：所有列表类 action 的完整性投影**精确相等**（逐
 			seen.push({ name: list.name, keys: projection(await list.run(list.window ?? WINDOW)) });
 		}
 		// 工单所属迭代：服务端回全量数组 ⇒ 总数廉价可知 ⇒ 多一个**真的** totalCount。
-		const issueIterations = await call("onedev_act", {
+		const issueIterations = await call("onedev_plan", {
 			action: "iterations",
 			iterationAction: "list",
 			ref: "demo/proj#12",
@@ -314,7 +315,7 @@ describe("轴2：所有列表类 action 的完整性投影**精确相等**（逐
 		expect(issueIterations.returned).toBe(2);
 		expect(issueIterations.truncated).toBe(false);
 		expect(issueIterations.nextOffset).toBeNull();
-		seen.push({ name: "onedev_act iterations (issue)", keys: projection(issueIterations) });
+		seen.push({ name: "onedev_plan iterations (issue)", keys: projection(issueIterations) });
 
 		// 全域：`total` 在任何列表面上都不许出现（"冒充"就是这个字段）。
 		expect(seen.filter((s) => s.keys.includes("total"))).toEqual([]);
@@ -327,7 +328,7 @@ describe("轴2：所有列表类 action 的完整性投影**精确相等**（逐
 		// totalCount 的出现面被**机器化声明**：只有两处"服务端返全量数组"的面。
 		expect(seen.filter((s) => s.keys.includes("totalCount")).map((s) => s.name)).toEqual([
 			"onedev_comment list",
-			"onedev_act iterations (issue)",
+			"onedev_plan iterations (issue)",
 		]);
 		// 词表外的新 key 不许偷偷出现（防止"再加一个没人认识的完整性字段"）。
 		for (const s of seen) {
@@ -409,7 +410,7 @@ describe("反向约束：getPaged 的「短页 ⇒ 停」判据必须保留（�
 	it("1673 行 / limit=250 ⇒ 恰好 3 次请求（count 100,100,50），没有第 4 次", async () => {
 		totalRows = TOTAL;
 		fake.requests.length = 0;
-		await call("onedev_act", { action: "pulls", limit: WINDOW });
+		await call("onedev_pull", { limit: WINDOW });
 		const counts = fake.requests
 			.filter((r) => r.path === "/~api/pulls")
 			.map((r) => Number(r.params.get("count")));

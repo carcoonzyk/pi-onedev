@@ -31,7 +31,16 @@ import {
 
 const TOKEN = "canary-token-w6-matrix";
 const TOKEN_B64 = Buffer.from(`alice:${TOKEN}`, "utf8").toString("base64");
-const TOOLS = ["onedev_issue", "onedev_comment", "onedev_ready", "onedev_act"];
+const TOOLS = [
+	"onedev_issue",
+	"onedev_comment",
+	"onedev_frontier",
+	"onedev_pull",
+	"onedev_build",
+	"onedev_plan",
+	"onedev_meta",
+	"onedev_attach",
+];
 
 type RunDoctor = (opts?: {
 	account?: string;

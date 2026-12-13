@@ -161,10 +161,53 @@ describe("轴1 · action 枚举：新家多三个、旧家少三个", () => {
 		expect(enumConsts(props("onedev_issue").action)).toEqual([...ISSUE_ACTIONS_AFTER]);
 	});
 
-	it("onedev_act 的 action 枚举 = 9 槽，且**不含** claim/link/search", () => {
-		const actual = enumConsts(props("onedev_act").action);
-		expect(actual).toEqual([...ACT_ACTIONS_AFTER]);
-		for (const moved of MIGRATED) expect(actual).not.toContain(moved);
+	it("旧家退场：`onedev_act` 不在注册面（pi-onedev#214 五面拆出，硬切不留 alias）", () => {
+		expect(defs.some((d) => d.name === "onedev_act")).toBe(false);
+		expect(defs.some((d) => d.name === "onedev_ready")).toBe(false);
+	});
+
+	it("act 余 9 槽全部落到 5 叶：每个旧 action 名仍有一条可达路径", () => {
+		// 旧 action 名 → 新叶（`#204` 24×8 表；单动作叶无 action 开关，故按"工具名"可达）。
+		const LANDING = {
+			pulls: "onedev_pull",
+			builds: "onedev_build",
+			iterations: "onedev_plan",
+			projects: "onedev_plan",
+			worklog: "onedev_plan",
+			audit: "onedev_plan",
+			attachment: "onedev_attach",
+			context: "onedev_meta",
+			schema: "onedev_meta",
+		} as const;
+		expect(Object.keys(LANDING).sort()).toEqual([...ACT_ACTIONS_AFTER].sort());
+		for (const [action, toolName] of Object.entries(LANDING)) {
+			expect(
+				defs.some((d) => d.name === toolName),
+				`${action} 的落点 ${toolName} 未注册`
+			).toBe(true);
+			const actionEnum = enumConsts(props(toolName).action);
+			if (actionEnum.length > 0) {
+				// 多动作叶（plan / meta）：旧 action 名必须仍在枚举里。
+				expect(actionEnum, `${toolName} 的 action 枚举缺 ${action}`).toContain(action);
+			} else {
+				// 单动作叶：没有 action 开关，能力由叶工具名直呼（一个叶一条最短路径）。
+				expect(props(toolName).action, `${toolName} 不该有 action 开关`).toBeUndefined();
+			}
+		}
+	});
+
+	it("旧 action 名不再被任何一个新叶当作 action 枚举值（硬切，不是搬家留别名）", () => {
+		for (const def of defs) {
+			const actionEnum = enumConsts(def.parameters?.properties?.action);
+			for (const oldAction of ACT_ACTIONS_AFTER) {
+				// plan / meta 的枚举里只允许出现自己的 action 名；pulls/builds/... 一个都不许在。
+				const owned = new Set(["iterations", "projects", "worklog", "audit", "context", "schema"]);
+				if (owned.has(oldAction)) continue;
+				expect(actionEnum, `${def.name ?? "<unnamed>"} 仍收旧 action ${oldAction}`).not.toContain(
+					oldAction
+				);
+			}
+		}
 	});
 });
 
@@ -184,10 +227,13 @@ describe("轴2 · 参数面：搬走的参数在新家等价、在旧家消失",
 		}
 	});
 
-	it("旧家不再声明任何一个搬迁参数（传了就是未知键，不是静默忽略）", () => {
-		const actProps = props("onedev_act");
-		const leftovers = Object.keys(MIGRATED_PARAMS).filter((name) => name in actProps);
-		expect(leftovers).toEqual([]);
+	it("搬迁参数只住在 `onedev_issue`：任何新叶都不得再声明它们（防第二份参数面）", () => {
+		const movers = Object.keys(MIGRATED_PARAMS);
+		for (const def of defs) {
+			if (def.name === "onedev_issue") continue;
+			const leaked = movers.filter((name) => name in (def.parameters?.properties ?? {}));
+			expect(leaked, `${def.name ?? "<unnamed>"} 泄漏了搬迁参数`).toEqual([]);
+		}
 	});
 
 	it("search 的 query 在新家是**同一参数**（list 也用它，语义只增注释不改名）", () => {
@@ -197,36 +243,49 @@ describe("轴2 · 参数面：搬走的参数在新家等价、在旧家消失",
 });
 
 // ---------------------------------------------------------------------------
-// 轴 3：旧家对三个 action 零 HTTP 拒绝，并点名合法 action + 指路新家
+// 轴 3：旧名硬切后的"明确错误"从哪来（pi-onedev#214）
 // ---------------------------------------------------------------------------
+//
+// `onedev_act` 不是"还在但拒绝"——它在注册面上**不存在**。宿主对未注册工具的调用是硬错误
+// （unknown tool），所以"明确错误、不是静默 no-op"由**三处一致性**保证：
+//   ① 注册面没有它（本文件轴1）；② 真相源名单没有它；③ 声明面（抽屉清单 / 文档）没有它。
+// 任何一处留着，模型就会看到一个"存在但不可用"的名字 —— 那正是旧病的形态。
 
-describe("轴3 · onedev_act 传 claim/link/search ⇒ 零 HTTP VALIDATION", () => {
-	for (const moved of MIGRATED) {
-		it(`action=${moved} ⇒ VALIDATION + 点名 9 个合法 action + hint 指路 onedev_issue`, async () => {
-			await withIssues({ issues: oneIssue() }, async (srv) => {
-				const payload = await call(tool("onedev_act"), { action: moved, ref: REF });
-				// 零 HTTP：被拒的调用一个上游请求都不发（不是"发了再报错"）。
-				expect(srv.requests).toEqual([]);
-				expect(payload.status).toBe("error");
-				expect(payload.code).toBe("VALIDATION");
-				const message = String(payload.message);
-				for (const legal of ACT_ACTIONS_AFTER) expect(message).toContain(legal);
-				expect(message).toContain(moved);
-				// 硬切不留 alias，但错误必须**指路**新家（否则调用方只能猜）。
-				expect(String(payload.hint)).toContain("onedev_issue");
-				expect(String(payload.hint)).toContain(moved);
+describe("轴3 · 旧名硬切：注册面 / 真相源 / 抽屉清单三处一致地不存在", () => {
+	it("真相源 `EXPECTED_ONEDEV_TOOLS` 不含 onedev_act / onedev_ready（硬切不留 alias）", async () => {
+		const surface = await import("../../dist/tool-surface.js");
+		expect([...surface.EXPECTED_ONEDEV_TOOLS]).not.toContain("onedev_act");
+		expect([...surface.EXPECTED_ONEDEV_TOOLS]).not.toContain("onedev_ready");
+		expect([...surface.EXPECTED_ONEDEV_TOOLS]).toHaveLength(8);
+	});
+
+	it("抽屉清单（AppManifest.tools）也不含旧名（模型在抽屉里看不到它）", () => {
+		const registered: unknown[] = [];
+		const manifests: { tools?: string[] }[] = [];
+		const bridge = {
+			registerApp: (m: { tools?: string[] }) => {
+				manifests.push(m);
+			},
+			isClaimed: () => true,
+		};
+		(globalThis as unknown as Record<symbol, unknown>)[Symbol.for("pi-app-drawer.v1")] = bridge;
+		try {
+			(register as (api: unknown) => void)({
+				on() {},
+				registerTool(def: unknown) {
+					registered.push(def);
+				},
+				registerCommand() {},
+				async notify() {},
 			});
-		});
-	}
-
-	it("从未存在的 action 同样走信封（不是裸字符串）且没指路新家", async () => {
-		await withIssues({ issues: oneIssue() }, async (srv) => {
-			const payload = await call(tool("onedev_act"), { action: "bogusAction" });
-			expect(srv.requests).toEqual([]);
-			expect(payload.code).toBe("VALIDATION");
-			expect(String(payload.message)).toContain("bogusAction");
-			expect(payload.hint).toBeUndefined();
-		});
+		} finally {
+			delete (globalThis as unknown as Record<symbol, unknown>)[Symbol.for("pi-app-drawer.v1")];
+		}
+		expect(registered.length).toBe(8);
+		const tools = manifests[0]?.tools ?? [];
+		expect(tools).not.toContain("onedev_act");
+		expect(tools).not.toContain("onedev_ready");
+		expect(tools).toHaveLength(8);
 	});
 });
 

@@ -11,7 +11,7 @@
  *    是**同一份事实的两种呈现**（不是两条各自计算的路）。声明了 `outputSchema` 却不填
  *    `structuredContent`，codemode 脚本会静默回落到解析文本——那正是本票要消灭的形态。
  *
- * `outputSchema` 的粒度（决策 3A）：`onedev_ready` 写**具体字段**；其余多动作工具用
+ * `outputSchema` 的粒度（决策 3A）：`onedev_frontier` 写**具体字段**；其余工具用
  * **基础信封 + `additionalProperties: true`**（多动作工具的成功载荷按 action 变化，
  * 精确 schema 只能是假的约束）。基础信封同时承载两条非载荷出口：裸文本兜底 `{text}` 与
  * vNext 错误信封 `{status,code,message,hint?}`。
@@ -25,8 +25,8 @@ import { collectToolSurface } from "../support/tool-surface-snapshot.js";
 /** 基础信封的**声明键**（与 `src/errors.ts` 的 `ErrorEnvelope` + 裸文本兜底同源）。 */
 const ENVELOPE_KEYS = ["code", "hint", "message", "status", "text"];
 
-/** `onedev_ready` 的精确字段（`ReadyResult` 的**全部**载荷键，逐字段写进 schema）。 */
-const READY_KEYS = [
+/** `onedev_frontier` 的精确字段（`ReadyResult` 的**全部**载荷键，逐字段写进 schema）。 */
+const FRONTIER_KEYS = [
 	"blockingLinkNames",
 	"checked",
 	"issues",
@@ -89,21 +89,18 @@ describe("guard: outputSchema 声明（决策 3A 的两档粒度）", () => {
 		}
 	});
 
-	it("onedev_ready 写明**具体字段**：属性集 = ReadyResult 载荷键 ∪ 基础信封键（双向）", () => {
-		const keys = propertyKeys(schemaOf("onedev_ready"));
-		const expected = [...READY_KEYS, ...ENVELOPE_KEYS].sort();
-		expect(keys, "onedev_ready 的 outputSchema 字段集与 ReadyResult 不一致").toEqual(expected);
-		for (const key of READY_KEYS) {
-			expect(keys, `onedev_ready.outputSchema 缺少字段 ${key}`).toContain(key);
+	it("onedev_frontier 写明**具体字段**：属性集 = ReadyResult 载荷键 ∪ 基础信封键（双向）", () => {
+		const keys = propertyKeys(schemaOf("onedev_frontier"));
+		const expected = [...FRONTIER_KEYS, ...ENVELOPE_KEYS].sort();
+		expect(keys, "onedev_frontier 的 outputSchema 字段集与 ReadyResult 不一致").toEqual(expected);
+		for (const key of FRONTIER_KEYS) {
+			expect(keys, `onedev_frontier.outputSchema 缺少字段 ${key}`).toContain(key);
 		}
 	});
 
-	it("其余多动作工具用**同一份**基础信封（逐字段全等 ⇒ 不是各写一套）", () => {
-		const others = surface.tools.filter((t) => t.name !== "onedev_ready").map((t) => t.name);
-		expect(
-			others.length,
-			"除 onedev_ready 之外必须还有工具（否则本条退化成空集恒真）"
-		).toBeGreaterThan(0);
+	it("其余 7 叶用**同一份**基础信封（逐字段全等 ⇒ 不是各写一套）", () => {
+		const others = surface.tools.filter((t) => t.name !== "onedev_frontier").map((t) => t.name);
+		expect(others.length, "除 onedev_frontier 之外必须还有工具（否则本条退化成空集恒真）").toBe(7);
 		const base = JSON.stringify(schemaOf(others[0] ?? ""));
 		for (const name of others) {
 			expect(propertyKeys(schemaOf(name)), `${name} 的基础信封键集`).toEqual(ENVELOPE_KEYS);

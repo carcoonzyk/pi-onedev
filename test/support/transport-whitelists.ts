@@ -139,6 +139,8 @@ export const DIST_ENTRY_WHITELIST: Record<string, string> = {
 		"薄传输探针：自建 sandbox + writeConfig 装环境（不经业务夹具）",
 	"test/guards/tool-contract.guard.test.ts":
 		"声明面守卫：只读产物入口的 registerTool 定义（exposure / outputSchema / structuredContent），不执行任何工具",
+	"test/guards/tool-face-split.guard.test.ts":
+		"拆面形态守卫：只读产物入口的 registerTool 定义（叶名 / action 开关 / exposure / outputSchema），不执行任何工具",
 };
 
 /**

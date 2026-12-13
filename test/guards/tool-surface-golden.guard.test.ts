@@ -1,12 +1,16 @@
 /**
- * 守卫：4 个现代化 `onedev_*` 工具的**注册面 golden 全等**（pi-onedev#54 现代化收敛；
- * pi-onedev#46 F3 补上「execute 实现体调包」这条零守卫面）。
+ * 守卫：8 个 `onedev_*` 工具的**注册面 golden 全等**（pi-onedev#54 现代化收敛；
+ * pi-onedev#46 F3 补上「execute 实现体调包」这条零守卫面；pi-onedev#214 act 五面拆出）。
  *
- * 契约：
- *   - onedev_issue   (Tier-1 核心中枢)
- *   - onedev_comment (Tier-1 留痕中枢)
- *   - onedev_ready   (Tier-1 前沿探针)
- *   - onedev_act     (Tier-2 统一平台操作聚合)
+ * 契约（注册序 = `tool-surface-map.ts` 的叶序）：
+ *   - onedev_issue    (工单中枢，10 槽)
+ *   - onedev_comment  (留痕中枢，4 槽)
+ *   - onedev_frontier (前沿探针，1 槽；原 onedev_ready 硬改名)
+ *   - onedev_pull     (PR，1 槽)
+ *   - onedev_build    (构建 + 日志，1 槽)
+ *   - onedev_plan     (迭代/项目/工时/审计，4 槽)
+ *   - onedev_meta     (context/schema，2 槽)
+ *   - onedev_attach   (附件，1 槽)
  *
  * ## execute 实现体指纹（pi-onedev#46 F3）
  * 旧快照只采 `executeArity`，于是「把 A 的实现体换给 B」（形参个数不变）**零守卫**：
@@ -39,12 +43,16 @@ import {
 	snapshotProblems,
 } from "../support/tool-surface-snapshot.js";
 
-/** 注册序（数组下标即契约）：issue→comment→ready→act */
+/** 注册序（数组下标即契约，顺序 = `tool-surface-map.ts` 的叶序）。 */
 const IDX = {
 	issue: 0,
 	comment: 1,
-	ready: 2,
-	act: 3,
+	frontier: 2,
+	pull: 3,
+	build: 4,
+	plan: 5,
+	meta: 6,
+	attach: 7,
 } as const;
 
 const goldenPath = new URL("../support/tool-surface-golden.json", import.meta.url);
@@ -140,20 +148,20 @@ describe("guard: 工具注册面 golden 全等（pi-onedev#54）", () => {
 	it("🔴 反证 · M5 篡改 promptSnippet 必须判红", () => {
 		expectCaught(
 			mutated((s) => {
-				s.tools[IDX.ready].promptSnippet = "totally different snippet";
+				s.tools[IDX.frontier].promptSnippet = "totally different snippet";
 			}),
-			`tools[${IDX.ready}].promptSnippet`
+			`tools[${IDX.frontier}].promptSnippet`
 		);
 	});
 
-	it("🔴 反证 · M6 调换注册顺序（ready ↔ act）必须判红", () => {
+	it("🔴 反证 · M6 调换注册顺序（frontier ↔ plan）必须判红", () => {
 		expectCaught(
 			mutated((s) => {
-				const a = s.tools[IDX.ready];
-				s.tools[IDX.ready] = s.tools[IDX.act];
-				s.tools[IDX.act] = a;
+				const a = s.tools[IDX.frontier];
+				s.tools[IDX.frontier] = s.tools[IDX.plan];
+				s.tools[IDX.plan] = a;
 			}),
-			`tools[${IDX.ready}].name`
+			`tools[${IDX.frontier}].name`
 		);
 	});
 
@@ -162,25 +170,25 @@ describe("guard: 工具注册面 golden 全等（pi-onedev#54）", () => {
 	it("🔴 反证 · M11 execute 加第四个形参必须判红", () => {
 		expectCaught(
 			mutated((s) => {
-				s.tools[IDX.act].executeArity = 4;
+				s.tools[IDX.plan].executeArity = 4;
 			}),
-			`tools[${IDX.act}].executeArity`
+			`tools[${IDX.plan}].executeArity`
 		);
 	});
 
-	it("execute 实现体指纹：4 个工具两两不同（否则互换实现体不会产生差异）", () => {
+	it("execute 实现体指纹：8 个工具两两不同（否则互换实现体不会产生差异）", () => {
 		const digests = actual.tools.map((t) => t.executeDigest);
 		expect(new Set(digests).size, `实现体指纹有重复：${JSON.stringify(digests)}`).toBe(
 			digests.length
 		);
 	});
 
-	it("🔴 反证 · M12 execute 实现体调包（issue ↔ ready）必须判红", () => {
+	it("🔴 反证 · M12 execute 实现体调包（issue ↔ frontier）必须判红", () => {
 		expectCaught(
 			mutated((s) => {
 				const a = s.tools[IDX.issue].executeDigest;
-				s.tools[IDX.issue].executeDigest = s.tools[IDX.ready].executeDigest;
-				s.tools[IDX.ready].executeDigest = a;
+				s.tools[IDX.issue].executeDigest = s.tools[IDX.frontier].executeDigest;
+				s.tools[IDX.frontier].executeDigest = a;
 			}),
 			`tools[${IDX.issue}].executeDigest`
 		);
@@ -217,10 +225,10 @@ describe("guard: 工具注册面 golden 全等（pi-onedev#54）", () => {
 	it("🔴 反证 · M3b 只改 schema 内部 description（键数不变）必须判红", () => {
 		expectCaught(
 			mutated((s) => {
-				const limit = s.tools[IDX.act].parameters.properties as Record<string, unknown>;
+				const limit = s.tools[IDX.plan].parameters.properties as Record<string, unknown>;
 				(limit.limit as Record<string, unknown>).description = "MAX HITS RENAMED";
 			}),
-			`tools[${IDX.act}].parameters.properties.limit.description`
+			`tools[${IDX.plan}].parameters.properties.limit.description`
 		);
 	});
 

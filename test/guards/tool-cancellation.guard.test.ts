@@ -132,7 +132,8 @@ interface ToolCase {
 }
 
 /**
- * 四工具 × 两种形状。**list 形状不足以覆盖整族重建点**（review P1-1）：第一轮每个工具
+ * 8 叶 × 多种形状（pi-onedev#214 起 act 已五面拆出：pull/build/plan/meta/attach 各自成叶）。
+ * **list 形状不足以覆盖整族重建点**（review P1-1）：第一轮每个工具
  * 只跑了一个 list 动作，恰好走保留 cause 的 `query.ts`，于是 `addComment` / `createIssue`
  * / `logIssueWork` / `listIssueChanges` 这些"非 list"业务仍在丢 cause 时，四条用例全绿。
  * 故每个工具至少再钉一条非 list 动作作为防退化哨兵。
@@ -149,9 +150,31 @@ const TOOL_CASES: ToolCase[] = [
 		params: { action: "list", ref: "demo/proj#2" },
 	},
 	{
-		name: "onedev_ready",
+		name: "onedev_frontier",
 		shape: "frontier",
 		params: { project: "demo/proj" },
+	},
+	// pi-onedev#214：五面拆出后的四个新叶（迁移不改语义，只把调用面搬过来）。
+	{
+		name: "onedev_pull",
+		shape: "pull:list",
+		params: { limit: 5 },
+	},
+	{
+		name: "onedev_build",
+		shape: "build:list",
+		params: { limit: 5 },
+	},
+	{
+		name: "onedev_meta",
+		shape: "context:whoami",
+		params: { action: "context", contextAction: "whoami" },
+	},
+	{
+		// 附件先读本机文件、再解析工单：取消点落在第一个上游请求上（文件读取是本地同步段）。
+		name: "onedev_attach",
+		shape: "attach",
+		params: { ref: "demo/proj#2", attachmentPath: "package.json" },
 	},
 	{
 		// pi-onedev#213：`link` 已回并到 `onedev_issue`（同工单域、同信封），取消接线跟着搬。
@@ -177,12 +200,12 @@ const TOOL_CASES: ToolCase[] = [
 				: { status: 200, body: [{ id: 1, name: "proj", path: "demo/proj" }] },
 	},
 	{
-		name: "onedev_act",
+		name: "onedev_plan",
 		shape: "worklog:log",
 		params: { action: "worklog", worklogAction: "log", ref: "demo/proj#2", minutes: 30 },
 	},
 	{
-		name: "onedev_act",
+		name: "onedev_plan",
 		shape: "audit",
 		params: { action: "audit", ref: "demo/proj#2" },
 	},

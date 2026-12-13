@@ -268,6 +268,25 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 				[...pathOfId.entries()].map(([id, p]) => ({ id, path: p, name: p }))
 			);
 
+		// pi-onedev#214：五面拆出后，传输矩阵的薄探针需要 pull / build / attach 三族的最小端点。
+		// 只回"合法空集 / 合法下载 URL"，不做业务语义（字节级判据在 act-attachment-audit.test.ts）。
+		if (path === "/~api/pulls" && req.method === "GET") return reply(res, 200, []);
+		if (path === "/~api/builds" && req.method === "GET") return reply(res, 200, []);
+		const attachmentUpload = /^\/~api\/issues\/(\d+)\/attachments\/(.+)$/.exec(path);
+		if (attachmentUpload && req.method === "POST") {
+			const issueId = Number(attachmentUpload[1]);
+			const name = decodeURIComponent(attachmentUpload[2]);
+			const projectId = projectIds[paths[0] ?? ""] ?? 1;
+			readBody(req, () => {
+				replyText(
+					res,
+					200,
+					`/~downloads/projects/${String(projectId)}/attachments/uuid-${String(issueId)}/${name}`
+				);
+			});
+			return;
+		}
+
 		const project = /^\/~api\/projects\/(\d+)$/.exec(path);
 		if (project && req.method === "GET") {
 			const id = Number(project[1]);

@@ -1,6 +1,6 @@
 # pi-onedev
 
-OneDev 集成扩展 for [Pi](https://pi.dev/) —— **4 个工具**（`onedev_issue` / `onedev_comment` / `onedev_ready` / `onedev_act`）覆盖工单生命周期、子母工单树、评论留痕、wayfinder 就绪前沿与平台运维。工具面的唯一真相源是 [src/tool-surface.ts](src/tool-surface.ts) 的 `EXPECTED_ONEDEV_TOOLS`。
+OneDev 集成扩展 for [Pi](https://pi.dev/) —— **8 个工具叶**（`onedev_issue` / `onedev_comment` / `onedev_frontier` / `onedev_pull` / `onedev_build` / `onedev_plan` / `onedev_meta` / `onedev_attach`）覆盖工单生命周期、子母工单树、评论留痕、wayfinder 就绪前沿、PR / 构建 / 迭代排期 / 工时审计 / 环境自省与附件。工具面的唯一真相源是 [src/tool-surface.ts](src/tool-surface.ts) 的 `EXPECTED_ONEDEV_TOOLS`（由 [src/tool-surface-map.ts](src/tool-surface-map.ts) 的 24 槽 → 8 叶判决**派生**，不手写第二份）。
 
 [![Pi Package](https://img.shields.io/badge/Pi-Package-blue)](https://pi.dev/packages)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -8,9 +8,9 @@ OneDev 集成扩展 for [Pi](https://pi.dev/) —— **4 个工具**（`onedev_i
 
 ## Features
 
-- **4 工具唯一注册面**：`onedev_issue`（生命周期＋子母工单树＋认领/关系边/检索）/ `onedev_comment`（ADR、反证、门禁证据留痕）/ `onedev_ready`（wayfinder 就绪前沿）/ `onedev_act`（平台运维聚合，9 个 action）。`#54` 收敛前的 11 个原子工具已不存在
-- **认领防竞争**：`onedev_issue({action:"claim"})` 走 check→set→verify 三步，争用时返回持有人而非静默失败（`pi-onedev#213` 从 `onedev_act` 回并：工单域的写入住在工单工具里）
-- **frontier 查询**：`onedev_ready` 直达「非终态＋未指派＋叶子＋无开放阻塞」前沿（wayfinder 核心操作）；阻塞轴**恒开且由服务端判定**（默认 link 名 `Blocked By`，没有关闭口子；实例没配该 spec 时结构化报错点名缺哪个，绝不退回未过滤集合），`mapRef` 把前沿锚定到某张地图
+- **8 叶唯一注册面**（24 能力槽，`pi-onedev#214` 起）：`onedev_issue`（10 槽：生命周期＋子母工单树＋认领/关系边/检索）/ `onedev_comment`（4 槽：ADR、反证、门禁证据留痕）/ `onedev_frontier`（1 槽：wayfinder 就绪前沿）/ `onedev_pull`（1 槽：PR）/ `onedev_build`（1 槽：构建 + 日志）/ `onedev_plan`（4 槽：迭代 / 项目 / 工时 / 审计）/ `onedev_meta`（2 槽：context / schema 自省）/ `onedev_attach`（1 槽：二进制附件）。旧的 act 聚合工具与 ready 旧名**硬切退场**（`pi-onedev#214`，不留 alias：别名会造出第二条路径到同一意图）
+- **认领防竞争**：`onedev_issue({action:"claim"})` 走 check→set→verify 三步，争用时返回持有人而非静默失败（`pi-onedev#213` 从旧 act 聚合工具回并：工单域的写入住在工单工具里）
+- **frontier 查询**：`onedev_frontier` 直达「非终态＋未指派＋叶子＋无开放阻塞」前沿（wayfinder 核心操作）；阻塞轴**恒开且由服务端判定**（默认 link 名 `Blocked By`，没有关闭口子；实例没配该 spec 时结构化报错点名缺哪个，绝不退回未过滤集合），`mapRef` 把前沿锚定到某张地图
 - **子母工单一等公民**：建票即挂边——`parentRef` 直挂父工单、`subIssues` 批量派生；读树用 `method:"get_sub_issues"` ＋ `depth:"all"`（真递归，超节点预算回 `truncated:true`）
 - **成批与留痕**：`close` 接受 `refs[]` 批量关闭并内置 Map Guard（防服务端工作流连带误关父地图），流转可带评论留痕；评论读取客户端窗口化（`limit` / `offset` / `order`）
 - **阻塞语义**：Blocks N:N link spec（specId 见各仓 `docs/agents/issue-tracker.md`），方向性入边阻断（blocker 恒置 source，blocked 恒置 target）
@@ -51,8 +51,12 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 | --- | --- | --- |
 | `onedev_issue` | 1 | `get`（`method` 选读法：get / get_comments / get_sub_issues / get_parent / get_fields；`include`/`exclude` 裁剪字段族）· `create`（`parentRef` 直挂父票、`subIssues` 批量派生、`templateKind` 模板回填、`fields` 工单字段）· `update`（`descriptionMode` ＋ `descriptionEdits` 锚点外科编辑 ＋ `fields` 工单字段（Type/Priority/Build/Assignees，写后回读校验）＋ `targetState` 状态流转（真名或 `states` 别名，回读告警））· `close`（单个 `ref` 或批量 `refs[]`，内置 Map Guard）· `reopen` · `list` · `template` · `claim`（可选 `start:true` 认领后切到 `states.inProgress`，流转失败只告 `stateWarning`）· `link`（add / list / remove）· `search`（DSL 检索；与 `list` 同一条读路径、同一信封） |
 | `onedev_comment` | 1 | `add` / `list`（窗口化：`limit` / `offset` / `order`） |
-| `onedev_ready` | 1 | 非终态＋未指派＋叶子＋无阻塞 frontier；阻塞轴恒开且下推（默认 link 名 `Blocked By`，`blockingLinkNames` 可覆盖），`mapRef` 锚定到某张地图；**全部判据（含阻塞）下推为单条 query（恒 1 请求、零 per-issue 跟单）**，另支持 `titlePrefix` / `query` / `closedStates` 服务端过滤 |
-| `onedev_act` | 2 | 平台运维聚合：`pulls` · `builds` · `iterations`（含排期与工时同源）· `projects` · `context`（whoami / health / config）· `attachment`（二进制证据上传）· `audit`（变更时间线）· `worklog`（工时）· `schema`（契约自省） |
+| `onedev_frontier` | 1 | 非终态＋未指派＋叶子＋无阻塞 frontier；阻塞轴恒开且下推（默认 link 名 `Blocked By`，`blockingLinkNames` 可覆盖），`mapRef` 锚定到某张地图；**全部判据（含阻塞）下推为单条 query（恒 1 请求、零 per-issue 跟单）**，另支持 `titlePrefix` / `query` / `closedStates` 服务端过滤 |
+| `onedev_pull` | 2 | PR 读取面（单动作叶，无 action 开关）：`pullId` 取详情或 `query`/`limit` 列列表（信封带 `returned`/`truncated`/`nextOffset`） |
+| `onedev_build` | 2 | 构建面（单动作叶）：列表 / 单条状态（`buildId`）/ 日志流（`buildId` + `buildLogs:true`） |
+| `onedev_plan` | 2 | 规划与流水（4 槽，action 开关）：`iterations`（含排期 schedule/unschedule）· `projects` · `worklog`（工时）· `audit`（变更时间线） |
+| `onedev_meta` | 2 | 环境与契约自省（2 槽）：`context`（whoami / health / config）· `schema`（字段池 / link spec / 查询 DSL / 提交规范） |
+| `onedev_attach` | 2 | 二进制附件上传（单动作叶）：`octet-stream` 原始字节（≤64MB），回下载 URL + markdown 片段 |
 
 查询语言注意：项目路径必须全路径加引号（`"Project" is "infra"`），裸名匹配不到。
 

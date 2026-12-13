@@ -339,10 +339,14 @@ describe("guard: 业务回归跑在真 UDS 上（pi-onedev#175 轮 6）", () => 
 			"矩阵又变成第二套业务断言（同一工具有多条调用）"
 		).toEqual([]);
 		expect([...perTool.keys()].sort()).toEqual([
-			"onedev_act",
+			"onedev_attach",
+			"onedev_build",
 			"onedev_comment",
+			"onedev_frontier",
 			"onedev_issue",
-			"onedev_ready",
+			"onedev_meta",
+			"onedev_plan",
+			"onedev_pull",
 		]);
 	});
 });

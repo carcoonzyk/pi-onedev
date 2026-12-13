@@ -265,13 +265,13 @@ describe("guard: 文档里的 onedev_* 名字必须在注册面内（pi-onedev#9
 		}
 	});
 
-	it("🔴 反证 M2：抹掉某份文档里的 onedev_ready，覆盖轴必须点名 onedev_ready", () => {
+	it("🔴 反证 M2：抹掉某份文档里的 onedev_frontier，覆盖轴必须点名 onedev_frontier", () => {
 		const readme = docOf("README.md");
-		const stripped = readme.text.split("onedev_ready").join("readiness-probe");
+		const stripped = readme.text.split("onedev_frontier").join("readiness-probe");
 		expect(
 			findUnknownToolNames({ rel: readme.rel, text: stripped }, EXPECTED_ONEDEV_TOOLS)
 		).toEqual([]);
-		expect(findUndeclaredTools(stripped, EXPECTED_ONEDEV_TOOLS)).toEqual(["onedev_ready"]);
+		expect(findUndeclaredTools(stripped, EXPECTED_ONEDEV_TOOLS)).toEqual(["onedev_frontier"]);
 	});
 
 	it("🔴 反证 M3：白名单被清空时必须判红而不是 [] ⊆ [] 恒绿", () => {

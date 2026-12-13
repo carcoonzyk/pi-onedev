@@ -1,5 +1,6 @@
 /**
- * 守卫：`onedev_ready` 的阻塞轴必须是**服务端谓词**、**恒开**、且**缺 spec 时响亮失败**
+ * 守卫：`onedev_frontier`（原 `onedev_ready`，pi-onedev#214 硬改名）的阻塞轴必须是
+ * **服务端谓词**、**恒开**、且**缺 spec 时响亮失败**
  * （pi-onedev#72；契约取代 `pi-onedev#82` 的 `blockingSpecIds` 必填断言）。
  *
  * ---------------------------------------------------------------------------
@@ -55,7 +56,7 @@ const errorsUrl = new URL("../../dist/errors.js", import.meta.url).pathname;
 const { errorEnvelope } = await import(errorsUrl);
 
 const surface = await collectToolSurface(new URL("../../dist/index.js", import.meta.url).href);
-const readyTool = surface.tools.find((t) => t.name === "onedev_ready");
+const readyTool = surface.tools.find((t) => t.name === "onedev_frontier");
 
 type ReadyResult = import("../../dist/ready.js").ReadyResult;
 
@@ -438,7 +439,7 @@ describe("guard F · 单一真相源：删掉的键不许复活（返回体 + �
 	});
 
 	it("注册面：blockingLinkNames 已注册，blockingSpecIds 彻底下线", () => {
-		expect(readyTool, "注册面里没有 onedev_ready").toBeDefined();
+		expect(readyTool, "注册面里没有 onedev_frontier").toBeDefined();
 		expect(schemaProblems(readyTool?.parameters)).toEqual([]);
 	});
 

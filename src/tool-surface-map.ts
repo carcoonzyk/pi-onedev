@@ -5,7 +5,7 @@
  * ---------------------------------------------------------------------------
  * 为什么"判决"与"事实"分居两个文件
  * ---------------------------------------------------------------------------
- * **事实**（今天注册了哪 4 个工具、每个工具的 `action` 枚举）在
+ * **事实**（今天注册了哪 8 个工具、每个工具的 `action` 枚举）在
  * `test/support/tool-surface-golden.json`，唯一写入口 `npm run gen:golden`（`#111`）。
  * **判决**（某个 action 归哪个叶）是人的裁定，**推不出来** —— 它属于本文件。
  * `#209` 决议：二者**交叉校验**而不是合并成一份。合并的代价是把判据混进事实快照：
@@ -26,9 +26,15 @@
  * ---------------------------------------------------------------------------
  * 槽的身份怎么来（为什么是 `onedev_issue.search` 而不是 `search`）
  * ---------------------------------------------------------------------------
- * 槽 id = 今日的**事实坐标**：`<工具名>.<action>`；无 action 开关的工具（`onedev_ready`
+ * 槽 id = 今日的**事实坐标**：`<工具名>.<action>`；无 action 开关的工具（`onedev_frontier`
  * 是单动作探针）直接用工具名。这样 golden 的 `parameters.properties.action` 能**机械地**
  * 枚举出槽全集，交叉校验不需要第二份手写清单，也不需要人眼对照。叶名才是判决。
+ *
+ * **槽 id 跟着工具名走**（pi-onedev#214 落地时的事实迁移）：act 拆成 5 叶后，
+ * `onedev_act.pulls` → `onedev_pull`（单动作叶无 action 开关），`onedev_act.audit` →
+ * `onedev_plan.audit`（plan/meta 仍是多动作叶），`onedev_ready` → `onedev_frontier`。
+ * **判决不动**（槽仍属同一叶），变的只是事实坐标 —— 这正是"判决与事实分居"的收益：
+ * 迁移只改坐标，配额与覆盖对账照旧抓缺口。
  */
 
 /**
@@ -94,19 +100,20 @@ export const SLOT_TO_LEAF = {
 	"onedev_comment.list": "comment",
 	"onedev_comment.edit": "comment",
 	"onedev_comment.delete": "comment",
-	// frontier 叶（1）：`onedev_ready` 无 action 开关，仍是 1 槽。
-	onedev_ready: "frontier",
+	// frontier 叶（1）：`onedev_frontier` 无 action 开关，仍是 1 槽（`#204` §4：ready → frontier 硬切）。
+	onedev_frontier: "frontier",
 	// 平台运维域按实体分叶：pull / build / plan（iterations+projects+worklog+audit）/ attach。
-	"onedev_act.pulls": "pull",
-	"onedev_act.builds": "build",
-	"onedev_act.iterations": "plan",
-	"onedev_act.projects": "plan",
-	"onedev_act.worklog": "plan",
-	"onedev_act.audit": "plan",
-	"onedev_act.attachment": "attach",
-	// 元/会话域（2）：`#210` 未举证拆面，暂并一叶。
-	"onedev_act.context": "meta",
-	"onedev_act.schema": "meta",
+	// 单动作叶（pull / build / attach）**不设** action 开关 ⇒ 槽 id 就是工具名（同 frontier 的形态）。
+	onedev_pull: "pull",
+	onedev_build: "build",
+	"onedev_plan.iterations": "plan",
+	"onedev_plan.projects": "plan",
+	"onedev_plan.worklog": "plan",
+	"onedev_plan.audit": "plan",
+	onedev_attach: "attach",
+	// 元/会话域（2）：`#210` 举证成立（不同信封 + 收益 > 代价），独立成 `onedev_meta` 叶。
+	"onedev_meta.context": "meta",
+	"onedev_meta.schema": "meta",
 } as const satisfies Record<string, ToolSurfaceLeaf>;
 
 type ToolSurfaceSlot = keyof typeof SLOT_TO_LEAF;
@@ -232,17 +239,17 @@ export const LEGACY_ONEDEV_FACES = [
 ] as const;
 
 export const LEGACY_FACE_CHECKS: readonly LegacyFaceCheck[] = [
-	{ face: "context", slots: ["onedev_act.context"], leaf: "meta", shape: "exact", note: null },
-	{ face: "projects", slots: ["onedev_act.projects"], leaf: "plan", shape: "exact", note: null },
-	{ face: "pulls", slots: ["onedev_act.pulls"], leaf: "pull", shape: "exact", note: null },
-	{ face: "builds", slots: ["onedev_act.builds"], leaf: "build", shape: "exact", note: null },
+	{ face: "context", slots: ["onedev_meta.context"], leaf: "meta", shape: "exact", note: null },
+	{ face: "projects", slots: ["onedev_plan.projects"], leaf: "plan", shape: "exact", note: null },
+	{ face: "pulls", slots: ["onedev_pull"], leaf: "pull", shape: "exact", note: null },
+	{ face: "builds", slots: ["onedev_build"], leaf: "build", shape: "exact", note: null },
 	// `search` 与 `issue list` 查同一对象：`#204` 判据③"每个意图有且仅有最短一条路径"
 	// ⇒ 必须消重叠。pi-onedev#213 落法 = 回并 issue 叶 + 两者共用 `issueWindow` 这一条读路径
 	// （`src/tools/issue.ts`，信封逐键相同；旧的 `src/search.ts` 第二套 `{count, issues}` 投影已删）。
 	{ face: "search", slots: ["onedev_issue.search"], leaf: "issue", shape: "exact", note: null },
 	{
 		face: "iterations",
-		slots: ["onedev_act.iterations"],
+		slots: ["onedev_plan.iterations"],
 		leaf: "plan",
 		shape: "exact",
 		note: null,

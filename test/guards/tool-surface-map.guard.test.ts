@@ -54,18 +54,21 @@ const rawGolden = JSON.parse(
 /** 真实派生：golden 的 action 枚举 → 槽全集（不是手写清单）。 */
 const derivedSlots = goldenSlotIds(rawGolden);
 
-/** 深拷贝一份 golden 再改 `onedev_act` 的 action 枚举（不碰真实文件）。 */
-function goldenWithActActions(next: readonly string[]): RawGolden {
+/**
+ * 深拷贝一份 golden 再改 `onedev_plan` 的 action 枚举（不碰真实文件）。
+ * pi-onedev#214：`onedev_act` 已退场；`onedev_plan` 是仍带多动作枚举的叶（4 槽）。
+ */
+function goldenWithPlanActions(next: readonly string[]): RawGolden {
 	const clone = structuredClone(rawGolden);
-	const act = clone.tools?.find((t) => t.name === "onedev_act");
-	const anyOf = act?.parameters?.properties?.action?.anyOf;
-	if (anyOf === undefined) throw new Error("夹具失效：golden 里找不到 onedev_act 的 action 枚举");
-	act.parameters.properties.action.anyOf = next.map((c) => ({ const: c }));
+	const plan = clone.tools?.find((t) => t.name === "onedev_plan");
+	const anyOf = plan?.parameters?.properties?.action?.anyOf;
+	if (anyOf === undefined) throw new Error("夹具失效：golden 里找不到 onedev_plan 的 action 枚举");
+	plan.parameters.properties.action.anyOf = next.map((c) => ({ const: c }));
 	return clone;
 }
 
-const ACT_ACTIONS = (rawGolden.tools ?? [])
-	.find((t) => t.name === "onedev_act")
+const PLAN_ACTIONS = (rawGolden.tools ?? [])
+	.find((t) => t.name === "onedev_plan")
 	?.parameters?.properties?.action?.anyOf?.map((b) => b.const)
 	.filter((c): c is string => typeof c === "string");
 
@@ -89,7 +92,7 @@ describe("槽全集：从 golden 的 action 枚举派生（不手写第二份枚
 			expect(slot).toMatch(/^onedev_[a-z]+(\.[a-z_]+)?$/);
 		}
 		// 防空集恒真：单动作工具（无 action 开关）也必须派生出 1 槽，而不是 0。
-		expect(derivedSlots).toContain("onedev_ready");
+		expect(derivedSlots).toContain("onedev_frontier");
 	});
 
 	it("map 与 golden 双向一致：四个缺口清单全空，两侧计数都是 24", () => {
@@ -98,29 +101,29 @@ describe("槽全集：从 golden 的 action 枚举派生（不手写第二份枚
 	});
 
 	it("🔴 方向一：golden 出现未归位槽 ⇒ unmapped 非空（走真派生路径）", () => {
-		const mutated = goldenWithActActions([...(ACT_ACTIONS ?? []), "undeclaredAction"]);
+		const mutated = goldenWithPlanActions([...(PLAN_ACTIONS ?? []), "undeclaredAction"]);
 		const census = slotCensus(goldenSlotIds(mutated));
 		expect(censusOk(census)).toBe(false);
-		expect(census.unmapped).toEqual(["onedev_act.undeclaredAction"]);
+		expect(census.unmapped).toEqual(["onedev_plan.undeclaredAction"]);
 		expect(census.ghost).toEqual([]);
 		expect(census).toMatchObject({ derivedCount: 25, mappedCount: 24 });
 	});
 
 	it("🔴 方向二：golden 少了一个真槽 ⇒ ghost 非空（map 里那条就成了幽灵槽）", () => {
-		// pi-onedev#213：`search` 已不是 act 的 action（回并到 issue），改用仍在 act 的 `audit`。
-		const mutated = goldenWithActActions((ACT_ACTIONS ?? []).filter((a) => a !== "audit"));
+		// 去掉 plan 的一个真槽（audit）：map 里那条就成了幽灵槽。
+		const mutated = goldenWithPlanActions((PLAN_ACTIONS ?? []).filter((a) => a !== "audit"));
 		const census = slotCensus(goldenSlotIds(mutated));
 		expect(censusOk(census)).toBe(false);
-		expect(census.ghost).toEqual(["onedev_act.audit"]);
+		expect(census.ghost).toEqual(["onedev_plan.audit"]);
 		expect(census.unmapped).toEqual([]);
 		expect(census).toMatchObject({ derivedCount: 23, mappedCount: 24 });
 	});
 
 	it("🔴 golden 重复派生同一槽 ⇒ duplicated 非空（防'重复也全等'的假绿）", () => {
-		const mutated = goldenWithActActions([...(ACT_ACTIONS ?? []), "audit"]);
+		const mutated = goldenWithPlanActions([...(PLAN_ACTIONS ?? []), "audit"]);
 		const census = slotCensus(goldenSlotIds(mutated));
 		expect(censusOk(census)).toBe(false);
-		expect(census.duplicated).toEqual(["onedev_act.audit"]);
+		expect(census.duplicated).toEqual(["onedev_plan.audit"]);
 		// 重复不影响集合，只被 duplicated 抓到 —— 这正是这条判据存在的理由。
 		expect(census.unmapped).toEqual([]);
 		expect(census.ghost).toEqual([]);

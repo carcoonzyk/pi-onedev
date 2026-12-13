@@ -1,5 +1,6 @@
 /**
- * 判据：工单**敏捷排期与工时面**（pi-onedev#65）。
+ * 判据：工单**敏捷排期与工时面**（pi-onedev#65；pi-onedev#214 起调用面 = `onedev_plan`
+ * 的 `iterations` / `worklog` 两个 action —— 旧 `onedev_act` 已硬切退场）。
  *
  * ---------------------------------------------------------------------------
  * 每个轴为什么这样断言
@@ -38,7 +39,7 @@ interface ToolDef {
 	) => Promise<{ content: [{ text: string }] }>;
 }
 
-function loadActTool(): ToolDef {
+function loadTool(name: string): ToolDef {
 	const defs: ToolDef[] = [];
 	(register as (api: unknown) => void)({
 		on() {},
@@ -48,8 +49,8 @@ function loadActTool(): ToolDef {
 		registerCommand() {},
 		async notify() {},
 	});
-	const def = defs.find((d) => d.name === "onedev_act");
-	if (!def) throw new Error("onedev_act not registered");
+	const def = defs.find((d) => d.name === name);
+	if (!def) throw new Error(`${name} not registered`);
 	return def;
 }
 
@@ -66,8 +67,11 @@ async function withActServer<T>(
 	}
 }
 
-async function callAct(params: Record<string, unknown>): Promise<Record<string, unknown>> {
-	const res = await loadActTool().execute("t", params);
+async function callTool(
+	name: string,
+	params: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+	const res = await loadTool(name).execute("t", params);
 	return JSON.parse(res.content[0].text) as Record<string, unknown>;
 }
 
@@ -90,7 +94,7 @@ describe("#65 迭代排期", () => {
 				],
 			},
 			async (srv) => {
-				const r = await callAct({
+				const r = await callTool("onedev_plan", {
 					action: "iterations",
 					iterationAction: "schedule",
 					ref: REF,
@@ -107,7 +111,11 @@ describe("#65 迭代排期", () => {
 
 	it("unschedule 发空数组（语义是清空，不是 DELETE）", async () => {
 		await withActServer({ issues: [issue], issueIterations: { [ISSUE_ID]: [7] } }, async (srv) => {
-			const r = await callAct({ action: "iterations", iterationAction: "unschedule", ref: REF });
+			const r = await callTool("onedev_plan", {
+				action: "iterations",
+				iterationAction: "unschedule",
+				ref: REF,
+			});
 			expect(srv.iterationsPosts[0].body).toEqual([]);
 			expect(r.iterationIds).toEqual([]);
 			expect(srv.requests.every((q) => q.method !== "DELETE")).toBe(true);
@@ -122,7 +130,11 @@ describe("#65 迭代排期", () => {
 				issueIterations: { [ISSUE_ID]: [7] },
 			},
 			async () => {
-				const r = await callAct({ action: "iterations", iterationAction: "list", ref: REF });
+				const r = await callTool("onedev_plan", {
+					action: "iterations",
+					iterationAction: "list",
+					ref: REF,
+				});
 				const list = r.iterations as { id: number; name: string }[];
 				expect(list).toHaveLength(1);
 				expect(list[0]).toMatchObject({ id: 7, name: "Sprint 7" });
@@ -133,7 +145,11 @@ describe("#65 迭代排期", () => {
 
 	it("入参校验：schedule 缺 iterationIds 在零请求下 VALIDATION", async () => {
 		await withActServer({ issues: [issue] }, async (srv) => {
-			const r = await callAct({ action: "iterations", iterationAction: "schedule", ref: REF });
+			const r = await callTool("onedev_plan", {
+				action: "iterations",
+				iterationAction: "schedule",
+				ref: REF,
+			});
 			expect(r.status).toBe("error");
 			expect(r.code).toBe("VALIDATION");
 			expect(srv.requests).toHaveLength(0);
@@ -144,7 +160,7 @@ describe("#65 迭代排期", () => {
 describe("#65 预估工时与消耗流水", () => {
 	it("estimate 的实体体是裸 JSON 整数（不是对象）", async () => {
 		await withActServer({ issues: [issue] }, async (srv) => {
-			const r = await callAct({
+			const r = await callTool("onedev_plan", {
 				action: "worklog",
 				worklogAction: "estimate",
 				ref: REF,
@@ -158,7 +174,7 @@ describe("#65 预估工时与消耗流水", () => {
 
 	it("estimate 允许 0（清空），负数/小数在零请求下 VALIDATION", async () => {
 		await withActServer({ issues: [issue] }, async (srv) => {
-			const ok = await callAct({
+			const ok = await callTool("onedev_plan", {
 				action: "worklog",
 				worklogAction: "estimate",
 				ref: REF,
@@ -168,7 +184,7 @@ describe("#65 预估工时与消耗流水", () => {
 			expect(srv.estimatePosts[0].raw).toBe("0");
 			srv.reset();
 			for (const bad of [-5, 1.5]) {
-				const r = await callAct({
+				const r = await callTool("onedev_plan", {
 					action: "worklog",
 					worklogAction: "estimate",
 					ref: REF,
@@ -182,7 +198,7 @@ describe("#65 预估工时与消耗流水", () => {
 
 	it("log 发扁平 FK 体 {issueId,userId,minutes,note}（键集合恰好四个）", async () => {
 		await withActServer({ issues: [issue] }, async (srv) => {
-			const r = await callAct({
+			const r = await callTool("onedev_plan", {
 				action: "worklog",
 				worklogAction: "log",
 				ref: REF,
@@ -226,7 +242,11 @@ describe("#65 预估工时与消耗流水", () => {
 				},
 			},
 			async () => {
-				const r = await callAct({ action: "worklog", worklogAction: "list", ref: REF });
+				const r = await callTool("onedev_plan", {
+					action: "worklog",
+					worklogAction: "list",
+					ref: REF,
+				});
 				expect(r.totalCount).toBe(2);
 				expect(r.totalMinutes).toBe(75);
 				expect((r.works as { id: number }[]).map((w) => w.id)).toEqual([1, 2]);
@@ -238,7 +258,7 @@ describe("#65 预估工时与消耗流水", () => {
 describe("#65 能力缺口与权限必须可辨（不是一句「失败」）", () => {
 	it("406（无订阅）⇒ {ok:false, diagnosis:'unavailable', missing:['subscription']}，不是错误信封", async () => {
 		await withActServer({ issues: [issue], workStatus: 406 }, async () => {
-			const r = await callAct({
+			const r = await callTool("onedev_plan", {
 				action: "worklog",
 				worklogAction: "log",
 				ref: REF,
@@ -261,7 +281,7 @@ describe("#65 能力缺口与权限必须可辨（不是一句「失败」）", 
 				workStatusMessage: "Time tracking needs to be enabled for the project",
 			},
 			async () => {
-				const r = await callAct({
+				const r = await callTool("onedev_plan", {
 					action: "worklog",
 					worklogAction: "log",
 					ref: REF,
@@ -275,7 +295,7 @@ describe("#65 能力缺口与权限必须可辨（不是一句「失败」）", 
 
 	it("403（真无权限）仍然是错误信封且 code:'AUTH'（不与能力缺口合并）", async () => {
 		await withActServer({ issues: [issue], workStatus: 403 }, async () => {
-			const r = await callAct({
+			const r = await callTool("onedev_plan", {
 				action: "worklog",
 				worklogAction: "log",
 				ref: REF,
