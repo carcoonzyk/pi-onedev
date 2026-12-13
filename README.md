@@ -51,7 +51,7 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 | --- | --- | --- |
 | `onedev_issue` | 1 | `get`（`method` 选读法：get / get_comments / get_sub_issues / get_parent / get_fields；`include`/`exclude` 裁剪字段族）· `create`（`parentRef` 直挂父票、`subIssues` 批量派生、`templateKind` 模板回填、`fields` 工单字段）· `update`（`descriptionMode` ＋ `descriptionEdits` 锚点外科编辑 ＋ `fields` 工单字段（Type/Priority/Build/Assignees，写后回读校验）＋ `targetState` 状态流转（真名或 `states` 别名，回读告警））· `close`（单个 `ref` 或批量 `refs[]`，内置 Map Guard）· `reopen` · `list` · `template` · `claim`（可选 `start:true` 认领后切到 `states.inProgress`，流转失败只告 `stateWarning`）· `link`（add / list / remove）· `search`（DSL 检索；与 `list` 同一条读路径、同一信封） |
 | `onedev_comment` | 1 | `add` / `list`（窗口化：`limit` / `offset` / `order`） |
-| `onedev_frontier` | 1 | 非终态＋未指派＋叶子＋无阻塞 frontier；阻塞轴恒开且下推（默认 link 名 `Blocked By`，`blockingLinkNames` 可覆盖），`mapRef` 锚定到某张地图；**全部判据（含阻塞）下推为单条 query（恒 1 请求、零 per-issue 跟单）**，另支持 `titlePrefix` / `query` / `closedStates` 服务端过滤 |
+| `onedev_frontier` | 1 | 非终态＋未指派＋叶子＋无阻塞 frontier；阻塞轴恒开且下推（默认 link 名 `Blocked By`，`blockingLinkNames` 可覆盖），`mapRef` 锚定到某张地图；**全部判据（含阻塞）下推为服务端 query（零 per-issue 跟单；地图锚定路径 = 前沿 1 次 + 嵌套容器探测 1 次，递归时每容器 +2，只随容器数增长、不随票数增长）**；`depth`（默认 1 / `"all"`）决定下潜层数，**非递归时若锚点下还有容器票必给 `nestedContainers` 警告，绝不静默返回空集**；另支持 `titlePrefix` / `query` / `closedStates` 服务端过滤 |
 | `onedev_pull` | 2 | PR 读取面（单动作叶，无 action 开关）：`pullId` 取详情或 `query`/`limit` 列列表（信封带 `returned`/`truncated`/`nextOffset`） |
 | `onedev_build` | 2 | 构建面（单动作叶）：列表 / 单条状态（`buildId`）/ 日志流（`buildId` + `buildLogs:true`） |
 | `onedev_plan` | 2 | 规划与流水（4 槽，action 开关）：`iterations`（含排期 schedule/unschedule）· `projects` · `worklog`（工时）· `audit`（变更时间线） |

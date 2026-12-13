@@ -143,7 +143,7 @@ await onedev_issue({action:"create", project:"infra", title:"Map 2", fields:{Typ
 
 **`mapRef` — 图归属锚点（#96）**：`onedev_frontier({mapRef:"infra#84"})` 把前沿锚定到某张地图，只返该地图的 Sub Issues 子单。`mapRef` 走**既有 ref 文法**(`#84` / `infra#84` / `84`)--带项目前缀时 `project` 可省(项目取该前缀),裸 `#84`/`84` 仍需配 `project`;两者都给且**不一致 ⇒ fail-fast 不发请求**。省略 `mapRef` 即纯项目扫描。
 
-**全部下推为单条 query（#96 → #72）**：未指派（`"Assignees" is empty`）、叶子性（`not (has any "Sub Issues")`）、图归属（`any "Parent Issue" matching (…)`）与阻塞（`not (any "Blocked By" matching ("State" is not "Closed"))`）**全部下推为一条 list query**（改造前 2N 次跟单，`#96` 后 1+K+M，`#72` 后**恒 1 次**）。per-candidate 的 `GET /issues/{id}/fields`、`GET /issues/{id}/links` 与 `GET /issues/{id}` 三趟跟单已全部删除。
+**全部下推为服务端 query（#96 → #72 → #221）**：未指派（`"Assignees" is empty`）、叶子性（`not (has any "Sub Issues")`）、图归属（`any "Parent Issue" matching (…)`）与阻塞（`not (any "Blocked By" matching ("State" is not "Closed"))`）**全部下推为 list query**（改造前 2N 次跟单，`#96` 后 1+K+M，`#72` 后每条锚点 query 恒 1 次）。`#221` 起「每锚点 1 条前沿 query + 1 条容器探测 query」：容器探测是结构轴（`has any "Sub Issues"`），因为叶子性只是**判定**不是**投影**，行载荷里没有字段能区分叶子与容器；请求数只随**容器**增长、不随票数增长。per-candidate 的 `GET /issues/{id}/fields`、`GET /issues/{id}/links` 与 `GET /issues/{id}` 三趟跟单已全部删除。
 
 **阻塞过滤恒开且由服务端执行（#72，作废 #82 的「必填 + 显式 [] 关闭」契约）**：`blockingLinkNames?: string[]` 默认 `["Blocked By"]`，参数**可省**——省略即默认过滤，因为「忘传」这个动作在下推后物理上不存在（谓词恒在 query 里）；反之 `[]` 是 `VALIDATION` 错误（“关闭过滤”状态已不存在），返回体里也没有 `blockingFilterApplied` 这种恒真字段。实例若**没配**该 link spec，DSL 会拒绝（语法错 406；未知 spec 名 live 实测 `HTTP 500 Link spec not found: <name>`），工具报**结构化错误**点名叫缺哪个名字并指路 `~administration/settings/issue-links`，**绝不退回未过滤集合**。方向反例：把名字写成 `Blocks`（出边）会把“我阻塞别人”的票误踢出前沿——这是合法语法、语义错，守卫专门点名。
 
