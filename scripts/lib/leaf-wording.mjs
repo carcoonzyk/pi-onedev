@@ -24,8 +24,11 @@
  *
  * 退出语义由调用方决定：`problems` 为空 ⇔ P4 绿（本文件不 print、不 exit）。
  */
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+
+import { drawerCandidatesHint, loadDrawerScent, locateDrawer } from "./drawer-judge.mjs";
 
 /** 桥接符号（与 `pi-app-drawer` 的 `types.ts` 同源：`Symbol.for` 让双方共享同一实例）。 */
 const BRIDGE_SYMBOL = Symbol.for("pi-app-drawer.v1");
@@ -48,7 +51,7 @@ function probeApi() {
  * 从**构建产物**的真 `register()` 截获清单与注册面（`#220`：生产字节，不读源码文本）。
  * 上架次数必须恰为 1 —— 0 次 = 桥没被用上（清单没递出去），≥2 次 = 双相幂等被破坏。
  */
-export async function captureRegistration(root) {
+async function captureRegistration(root) {
 	const host = globalThis;
 	const seen = [];
 	const bridge = {
@@ -153,7 +156,42 @@ export function judgeWording({ manifest, toolNames, leafSummaries, scent }) {
 	return problems;
 }
 
+/** P4 的输入层失败（缺构建产物 / 缺抽屉检出）：与「判据红」分开，调用方按 exit 2 处理。 */
+export class WordingInputError extends Error {}
+
+/**
+ * P4 分组（`lint:surface` 的第四谓词）：把「取生产字节 + 取抽屉判据 + 判」串成一条。
+ * 与 P1–P3 分开的理由是**输入不同**——前三条读仓内文本，这里读的是运行时注册面
+ * （`dist/index.js` 的 `register(api)` 真跑一遍截获的清单与工具描述），故是 async 且要求
+ * 构建产物与抽屉检出齐备；缺一件 ⇒ `WordingInputError`（不静默跳过）。
+ */
+export async function wordingGroup({ root, drawer }) {
+	const distEntry = join(root, "dist", "index.js");
+	if (!existsSync(distEntry)) {
+		throw new WordingInputError(`缺少 ${distEntry}（P4 判注册面生产字节：先跑 npm run build）`);
+	}
+	const drawerRoot = locateDrawer(root, drawer);
+	if (drawerRoot === undefined) {
+		throw new WordingInputError(
+			`找不到 pi-app-drawer 检出（R1–R4 的词表只住在抽屉，本仓不复制）。候选：${drawerCandidatesHint(root)}`
+		);
+	}
+	const { manifest, leafSummaries, toolNames } = await captureRegistration(root);
+	const { module, path: scentPath } = await loadDrawerScent(drawerRoot);
+	const leafNames = Object.keys(manifest.leafKeywords ?? {});
+	return {
+		id: "P4",
+		title: "叶级词面（叶 leafKeywords 齐全 + R1–R4 + 工具名不入词面）",
+		problems: judgeWording({ manifest, toolNames, leafSummaries, scent: module }),
+		detail: wordingDetail({
+			leafNames,
+			verbCount: module.SCENT_VERBS.length,
+			drawerPath: scentPath,
+		}),
+	};
+}
+
 /** 一行读数（P4 detail / 守卫日志共用同一形状；`verbCount` 现读抽屉，不写死数字）。 */
-export function wordingDetail({ leafNames, verbCount, drawerPath }) {
+function wordingDetail({ leafNames, verbCount, drawerPath }) {
 	return `叶 ${leafNames.length} 个 / 词表 ${verbCount} 词 / 判据 ${drawerPath}`;
 }
