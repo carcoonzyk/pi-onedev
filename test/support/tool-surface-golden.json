@@ -3,7 +3,7 @@
 		{
 			"name": "onedev_issue",
 			"label": "OneDev Issue",
-			"description": "onedev_issue(action[, ...]) — OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template | claim | link | search。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 \"all\" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:[\"all\"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填；⑦ fields 是工单字段（Type / Priority / Build / Assignees 与本实例字段池同名，非「自定义」专属）：create/update 写入（写后回读校验），close/reopen 是工作流 promptFields；非法值/不存在的字段 ⇒ VALIDATION 信封点名字段并列可选值；⑧ update 支持 targetState（真名或 config states 别名）+ comment 留痕：别名解析与 closed 守卫零 HTTP（关单入口只允许 close，Map Guard 因而不可绕过）；已在目标态 ⇒ 零 POST + noop:true；流转后回读，被实例自动流转改写 ⇒ stateWarning；⑨ claim 认领（pi-onedev#213，从 onedev_act 回并；防竞争：写前复查 + 写后回读）+ 可选 start:true 认领成功后切到 config states.inProgress（失败分离：claimed:true + stateWarning）；⑩ link 关系边（add/list/remove，list 用 view: blocked_by|blocking|all，每条边带 direction/peerRef/peerState/open；add/remove 用 relation 换算 source=blocker/target=blocked，旧 specId 形态保留；source===target 自环拒绝）；⑪ search（与 list **同一被查对象、同一条读路径**，信封逐键相同，只是 query 必填）。",
+			"description": "onedev_issue(action[, ...]) — 编排 OneDev 工单生命周期与子母工单中枢。action: get | create | update | close | reopen | list | template | claim | link | search。特性：① create 支持 parentRef 直挂父工单或 subIssues 批量派生；② get 用 method 选读法：get(默认，带 has_parent/has_children/sub_issues_summary 速判) | get_comments | get_sub_issues(depth=1 或 \"all\" 真递归，超 MAX_NODES 回 truncated:true) | get_parent | get_fields；③ get 输出用 include/exclude 字段族裁剪（verbose 是 include:[\"all\"] 的语法糖）；④ close 支持单个 ref 或批量 refs 并内置 Map Guard 守护；⑤ update 支持 descriptionEdits 锚点外科编辑（每个 oldText 必须恰好命中一次，否则零写入）；⑥ template 零 HTTP 渲染内置工单模板骨架（map/research/task，支持变量填充），create 可自动回填；⑦ fields 是工单字段（Type / Priority / Build / Assignees 与本实例字段池同名，非「自定义」专属）：create/update 写入（写后回读校验），close/reopen 是工作流 promptFields；非法值/不存在的字段 ⇒ VALIDATION 信封点名字段并列可选值；⑧ update 支持 targetState（真名或 config states 别名）+ comment 留痕：别名解析与 closed 守卫零 HTTP（关单入口只允许 close，Map Guard 因而不可绕过）；已在目标态 ⇒ 零 POST + noop:true；流转后回读，被实例自动流转改写 ⇒ stateWarning；⑨ claim 认领（pi-onedev#213，从 onedev_act 回并；防竞争：写前复查 + 写后回读）+ 可选 start:true 认领成功后切到 config states.inProgress（失败分离：claimed:true + stateWarning）；⑩ link 关系边（add/list/remove，list 用 view: blocked_by|blocking|all，每条边带 direction/peerRef/peerState/open；add/remove 用 relation 换算 source=blocker/target=blocked，旧 specId 形态保留；source===target 自环拒绝）；⑪ search（与 list **同一被查对象、同一条读路径**，信封逐键相同，只是 query 必填）。",
 			"promptSnippet": "OneDev issue lifecycle & sub-issues tree management",
 			"parameters": {
 				"type": "object",
@@ -369,7 +369,7 @@
 		{
 			"name": "onedev_comment",
 			"label": "OneDev Comment",
-			"description": "onedev_comment(action[, ...]) — OneDev 工单留痕中枢。action: add | list | edit | delete。触发场景：动手前立项、重大架构决策（ADR）、排障反转铁证与测试门禁证据沉淀。未沉淀至工单评论的技术推演生命周期为 0。edit 就地改正并**自动追加一条更正评论**（服务端编辑零审计，痕迹只能由本工具补）；delete **默认关闭**且删除后必留不含原文的墓碑。",
+			"description": "onedev_comment(action[, ...]) — 沉淀 OneDev 工单留痕中枢。action: add | list | edit | delete。触发场景：动手前立项、重大架构决策（ADR）、排障反转铁证与测试门禁证据沉淀。未沉淀至工单评论的技术推演生命周期为 0。edit 就地改正并**自动追加一条更正评论**（服务端编辑零审计，痕迹只能由本工具补）；delete **默认关闭**且删除后必留不含原文的墓碑。",
 			"promptSnippet": "OneDev issue comment & evidence anchor",
 			"parameters": {
 				"type": "object",
@@ -482,7 +482,7 @@
 		{
 			"name": "onedev_frontier",
 			"label": "OneDev Frontier",
-			"description": "onedev_frontier(project | mapRef[, ...]) — 探明 wayfinder 前沿：非终态（closedStates 配置，默认 [\"Closed\"]）+ 未指派 + 叶子工单（无 Sub Issues）+ （mapRef 给定时）属于该地图 + 无开放阻塞链。四条判据全部下推为服务端 query（零 per-issue 跟单）。depth 决定下潜层数（默认 1 = 只扫锚点直接子票；\"all\" = 递归到底，Sub Issues 是 1:N 层级树）：修前「地图→容器票→叶子票」两层结构会静默漏掉全部就绪叶子，现在非递归时若锚点下还有容器票，载荷必给 nestedContainers（带 ref/title/state）+ note，绝不返回看着像空图的空集。触发：wayfinder 地图推进——找可认领 ticket、查 ready frontier；mapRef 把前沿锚定到某张地图（如 \"pi-onedev#84\"），省略则按整项目扫描。关键契约（pi-onedev#72）：阻塞过滤恒开且由服务端执行——blockingLinkNames 默认 [\"Blocked By\"]（#97 给 Blocks 补的入边 opposite 名；写成 \"Blocks\" 是反向语义），不需要也不能关闭（[] 是 VALIDATION 错误），因此不存在 \"忘传就不过滤\" 的降级；实例没配该 link spec 时服务端会拒绝，工具报结构化错误点名叫缺哪个并指路 ~administration/settings/issue-links，绝不退回未过滤集合。方向性——仅入边阻塞，自己作为 source 阻塞别人不影响自身就绪。失败：结构化信封按 code 分支。",
+			"description": "onedev_frontier(project | mapRef[, ...]) — 检索 wayfinder 前沿：非终态（closedStates 配置，默认 [\"Closed\"]）+ 未指派 + 叶子工单（无 Sub Issues）+ （mapRef 给定时）属于该地图 + 无开放阻塞链。四条判据全部下推为服务端 query（零 per-issue 跟单）。depth 决定下潜层数（默认 1 = 只扫锚点直接子票；\"all\" = 递归到底，Sub Issues 是 1:N 层级树）：修前「地图→容器票→叶子票」两层结构会静默漏掉全部就绪叶子，现在非递归时若锚点下还有容器票，载荷必给 nestedContainers（带 ref/title/state）+ note，绝不返回看着像空图的空集。触发：wayfinder 地图推进——找可认领 ticket、查 ready frontier；mapRef 把前沿锚定到某张地图（如 \"pi-onedev#84\"），省略则按整项目扫描。关键契约（pi-onedev#72）：阻塞过滤恒开且由服务端执行——blockingLinkNames 默认 [\"Blocked By\"]（#97 给 Blocks 补的入边 opposite 名；写成 \"Blocks\" 是反向语义），不需要也不能关闭（[] 是 VALIDATION 错误），因此不存在 \"忘传就不过滤\" 的降级；实例没配该 link spec 时服务端会拒绝，工具报结构化错误点名叫缺哪个并指路 ~administration/settings/issue-links，绝不退回未过滤集合。方向性——仅入边阻塞，自己作为 source 阻塞别人不影响自身就绪。失败：结构化信封按 code 分支。",
 			"promptSnippet": "OneDev frontier: open+unassigned+unblocked ready issues",
 			"parameters": {
 				"type": "object",
@@ -733,7 +733,7 @@
 		{
 			"name": "onedev_pull",
 			"label": "OneDev Pull",
-			"description": "onedev_pull(...) — 读 OneDev PR（拉取请求）：列表（query/limit，信封带 returned/truncated/nextOffset）或按 pullId 取单条详情。只读面，无写路径；写/合入/评审属 PR 写工具票（pi-onedev#36 未落地），本叶不冒充。失败走结构化信封（AUTH / NOT_FOUND / UPSTREAM / CANCELLED），按 code 分支。",
+			"description": "onedev_pull(...) — 读取 OneDev PR（拉取请求）：列表（query/limit，信封带 returned/truncated/nextOffset）或按 pullId 取单条详情。只读面，无写路径；写/合入/评审属 PR 写工具票（pi-onedev#36 未落地），本叶不冒充。失败走结构化信封（AUTH / NOT_FOUND / UPSTREAM / CANCELLED），按 code 分支。",
 			"promptSnippet": "OneDev pull requests: list/detail (read-only)",
 			"parameters": {
 				"type": "object",
@@ -791,7 +791,7 @@
 		{
 			"name": "onedev_build",
 			"label": "OneDev Build",
-			"description": "onedev_build(...) — 读 OneDev 构建：列表（query/limit）、单条状态（buildId）或构建日志（buildId + buildLogs:true → GET /builds/{id}/log）。日志是流式/二进制载荷，中断会以 UPSTREAM / CANCELLED 信封出现；只读面，触发 CI 不在此叶。失败按 code 分支（AUTH / NOT_FOUND / UPSTREAM / CANCELLED）。",
+			"description": "onedev_build(...) — 读取 OneDev 构建：列表（query/limit）、单条状态（buildId）或构建日志（buildId + buildLogs:true → GET /builds/{id}/log）。日志是流式/二进制载荷，中断会以 UPSTREAM / CANCELLED 信封出现；只读面，触发 CI 不在此叶。失败按 code 分支（AUTH / NOT_FOUND / UPSTREAM / CANCELLED）。",
 			"promptSnippet": "OneDev builds: list/status/logs (read-only)",
 			"parameters": {
 				"type": "object",
@@ -853,7 +853,7 @@
 		{
 			"name": "onedev_plan",
 			"label": "OneDev Plan",
-			"description": "onedev_plan(action[, ...]) — OneDev 规划与流水面。action: iterations | projects | worklog | audit。特性：① iterations 看板迭代周期与进度 + **工单排期**（list 工单所属迭代 / get 按 id / schedule 需 ref+iterationIds / unschedule 清空）；② projects 查找项目、取 cloneUrl 或创建项目；③ worklog 工时（list 读消耗流水 / log 填一条消耗 / estimate 覆写预估，406 能力缺口与 403 无权限分别结论）；④ audit 变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）。失败：结构化信封按 code 分支。",
+			"description": "onedev_plan(action[, ...]) — OneDev 规划与流水面：查询迭代排期、工时消耗与变更审计。action: iterations | projects | worklog | audit。特性：① iterations 看板迭代周期与进度 + **工单排期**（list 工单所属迭代 / get 按 id / schedule 需 ref+iterationIds / unschedule 清空）；② projects 查找项目、取 cloneUrl 或创建项目；③ worklog 工时（list 读消耗流水 / log 填一条消耗 / estimate 覆写预估，406 能力缺口与 403 无权限分别结论）；④ audit 变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）。失败：结构化信封按 code 分支。",
 			"promptSnippet": "OneDev plan: iterations/projects/worklog/audit",
 			"parameters": {
 				"type": "object",
@@ -1016,7 +1016,7 @@
 		{
 			"name": "onedev_meta",
 			"label": "OneDev Meta",
-			"description": "onedev_meta(action[, ...]) — OneDev 环境自检与契约自省。action: context | schema。特性：① context 会话与环境（whoami 身份 / health 连通性 / config 配置面），失败面是鉴权与配置；② schema 契约自省（fields 字段池 / links 链接名 / query 查询 DSL / commit-rules 提交规范 / issue-settings 管理员视图 / all 能力矩阵），矩阵里 403≠404 分别结论。触发：开工前探明身份与配置、字段池与查询语法自省。失败：结构化信封按 code 分支。",
+			"description": "onedev_meta(action[, ...]) — OneDev 环境自检与契约自省：诊断身份、配置面与字段池。action: context | schema。特性：① context 会话与环境（whoami 身份 / health 连通性 / config 配置面），失败面是鉴权与配置；② schema 契约自省（fields 字段池 / links 链接名 / query 查询 DSL / commit-rules 提交规范 / issue-settings 管理员视图 / all 能力矩阵），矩阵里 403≠404 分别结论。触发：开工前探明身份与配置、字段池与查询语法自省。失败：结构化信封按 code 分支。",
 			"promptSnippet": "OneDev meta: context (whoami/health/config) + schema introspection",
 			"parameters": {
 				"type": "object",

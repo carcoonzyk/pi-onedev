@@ -103,7 +103,7 @@ function fixture(options: { drop?: string[]; keepEvidence?: boolean } = {}): str
 		mkdirSync(path.dirname(dest), { recursive: true });
 		cpSync(path.join(REPO_ROOT, rel), dest);
 	}
-	// P4（pi-onedev#220）判的是**注册面生产字节**（dist/index.js）⇒ 夹具也得有它：否则
+	// P4（pi-onedev#220）判的是**注册面生产字节**（dist 的入口模块）⇒ 夹具也得有它：否则
 	// 「判据缺输入」会以 exit 2 抢在 P1-P3 判红之前（那正是本文件末尾要钉的 fail-closed 面）。
 	cpSync(path.join(REPO_ROOT, "dist"), path.join(root, "dist"), { recursive: true });
 	// dist/ 的运行时依赖（typebox 等）须可解析：夹具不重装 node_modules，直接链到真仓那份.

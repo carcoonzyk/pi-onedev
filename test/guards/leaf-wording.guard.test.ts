@@ -236,7 +236,7 @@ describe("CLI 接线：P4 进 lint:surface，且前置缺席不静默跳过", ()
 		const r = runScript(["--root", root], { home });
 		expect(r.status, r.out).toBe(2);
 		expect(r.out).toContain("SURFACE: INPUT RED");
-		expect(r.out).toContain("dist/index.js");
+		expect(r.out).toContain("先跑 npm run build");
 	});
 
 	it("🔴 夹具无抽屉检出 ⇒ exit 2 `SURFACE: INPUT RED`（词表缺席不许当绿）", () => {

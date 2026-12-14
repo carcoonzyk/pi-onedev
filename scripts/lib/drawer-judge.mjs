@@ -32,7 +32,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** 抽屉判据源（相对抽屉仓根）：`scentOf` + 词表常量，唯一事实源。 */
-export const DRAWER_SRC_REL = join("src", "scent.ts");
+const DRAWER_SRC_REL = join("src", "scent.ts");
 
 /**
  * 同族仓（`PLUIN/` 下并列的兄弟仓）里找抽屉：用 git 的 **common dir** 定位真实仓根，
