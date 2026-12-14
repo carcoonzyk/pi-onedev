@@ -67,7 +67,7 @@ export function registerPlanTool(api: ExtensionAPI): void {
 	api.registerTool({
 		name: "onedev_plan",
 		label: "OneDev Plan",
-		description: `onedev_plan(action[, ...]) — OneDev 规划与流水面。action: ${PLAN_ACTIONS.join(" | ")}。特性：① iterations 看板迭代周期与进度 + **工单排期**（list 工单所属迭代 / get 按 id / schedule 需 ref+iterationIds / unschedule 清空）；② projects 查找项目、取 cloneUrl 或创建项目；③ worklog 工时（list 读消耗流水 / log 填一条消耗 / estimate 覆写预估，406 能力缺口与 403 无权限分别结论）；④ audit 变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）。失败：结构化信封按 code 分支。`,
+		description: `onedev_plan(action[, ...]) — OneDev 规划与流水面：查询迭代排期、工时消耗与变更审计。action: ${PLAN_ACTIONS.join(" | ")}。特性：① iterations 看板迭代周期与进度 + **工单排期**（list 工单所属迭代 / get 按 id / schedule 需 ref+iterationIds / unschedule 清空）；② projects 查找项目、取 cloneUrl 或创建项目；③ worklog 工时（list 读消耗流水 / log 填一条消耗 / estimate 覆写预估，406 能力缺口与 403 无权限分别结论）；④ audit 变更审计时间线（按时间归一成 kind/summary，正文类变更只报字符数）。失败：结构化信封按 code 分支。`,
 		promptSnippet: "OneDev plan: iterations/projects/worklog/audit",
 		// pi-onedev#200：经应用抽屉按需露出（不常驻系统提示词）。
 		exposure: "deferred",

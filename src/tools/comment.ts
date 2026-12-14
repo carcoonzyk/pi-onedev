@@ -23,7 +23,7 @@ export function registerCommentTool(api: ExtensionAPI): void {
 		name: "onedev_comment",
 		label: "OneDev Comment",
 		description:
-			"onedev_comment(action[, ...]) — OneDev 工单留痕中枢。action: add | list | edit | delete。触发场景：动手前立项、重大架构决策（ADR）、排障反转铁证与测试门禁证据沉淀。未沉淀至工单评论的技术推演生命周期为 0。edit 就地改正并**自动追加一条更正评论**（服务端编辑零审计，痕迹只能由本工具补）；delete **默认关闭**且删除后必留不含原文的墓碑。",
+			"onedev_comment(action[, ...]) — 沉淀 OneDev 工单留痕中枢。action: add | list | edit | delete。触发场景：动手前立项、重大架构决策（ADR）、排障反转铁证与测试门禁证据沉淀。未沉淀至工单评论的技术推演生命周期为 0。edit 就地改正并**自动追加一条更正评论**（服务端编辑零审计，痕迹只能由本工具补）；delete **默认关闭**且删除后必留不含原文的墓碑。",
 		promptSnippet: "OneDev issue comment & evidence anchor",
 		// pi-onedev#200：经应用抽屉按需露出（不常驻系统提示词）。
 		exposure: "deferred",

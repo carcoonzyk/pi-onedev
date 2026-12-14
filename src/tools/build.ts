@@ -26,7 +26,7 @@ export function registerBuildTool(api: ExtensionAPI): void {
 		name: "onedev_build",
 		label: "OneDev Build",
 		description:
-			"onedev_build(...) — 读 OneDev 构建：列表（query/limit）、单条状态（buildId）或构建日志（buildId + buildLogs:true → GET /builds/{id}/log）。日志是流式/二进制载荷，中断会以 UPSTREAM / CANCELLED 信封出现；只读面，触发 CI 不在此叶。失败按 code 分支（AUTH / NOT_FOUND / UPSTREAM / CANCELLED）。",
+			"onedev_build(...) — 读取 OneDev 构建：列表（query/limit）、单条状态（buildId）或构建日志（buildId + buildLogs:true → GET /builds/{id}/log）。日志是流式/二进制载荷，中断会以 UPSTREAM / CANCELLED 信封出现；只读面，触发 CI 不在此叶。失败按 code 分支（AUTH / NOT_FOUND / UPSTREAM / CANCELLED）。",
 		promptSnippet: "OneDev builds: list/status/logs (read-only)",
 		// pi-onedev#200：经应用抽屉按需露出（不常驻系统提示词）。
 		exposure: "deferred",

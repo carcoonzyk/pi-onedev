@@ -27,7 +27,7 @@ export function registerPullTool(api: ExtensionAPI): void {
 		name: "onedev_pull",
 		label: "OneDev Pull",
 		description:
-			"onedev_pull(...) — 读 OneDev PR（拉取请求）：列表（query/limit，信封带 returned/truncated/nextOffset）或按 pullId 取单条详情。只读面，无写路径；写/合入/评审属 PR 写工具票（pi-onedev#36 未落地），本叶不冒充。失败走结构化信封（AUTH / NOT_FOUND / UPSTREAM / CANCELLED），按 code 分支。",
+			"onedev_pull(...) — 读取 OneDev PR（拉取请求）：列表（query/limit，信封带 returned/truncated/nextOffset）或按 pullId 取单条详情。只读面，无写路径；写/合入/评审属 PR 写工具票（pi-onedev#36 未落地），本叶不冒充。失败走结构化信封（AUTH / NOT_FOUND / UPSTREAM / CANCELLED），按 code 分支。",
 		promptSnippet: "OneDev pull requests: list/detail (read-only)",
 		// pi-onedev#200：经应用抽屉按需露出（不常驻系统提示词）。
 		exposure: "deferred",

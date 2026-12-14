@@ -13,7 +13,8 @@
  * ---------------------------------------------------------------------------
  * 机器守什么、人不守什么（`#209` §3 的同一纪律）
  * ---------------------------------------------------------------------------
- * **机器**守三件结构性事实（本文件三条谓词，全部纯函数、可离线、零网络）：
+ * **机器**守三件结构性事实（本文件 P1–P3，全部纯函数、可离线、零网络；P4 叶级词面见
+ * `wordingGroup`：输入是构建产物 + 抽屉判据，判据本体仍只有抽屉那一份）：
  *   P1 `枚举交叉校验`：golden 派生的槽全集 ⇄ map 的 `{槽 → 叶}` 判决，双向对账 + 分叶配额。
  *      （判据本体仍是 `slotCensus`/`censusOk` —— 本文件只**消费**，不复制。）
  *   P2 `举证键集`：举证表每槽恰一行（不多不少不重）、叶与 map 一致、机器列不漂移、**每格非空**。
@@ -41,6 +42,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { LEAF_TOOL_NAMES, SLOT_TO_LEAF, censusOk, slotCensus } from "../src/tool-surface-map.ts";
 import { goldenSlotIds } from "../test/support/tool-surface-census.ts";
 import { gitDirtyPaths } from "./gen-tool-surface-golden.mjs";
+import { WordingInputError, wordingGroup } from "./lib/leaf-wording.mjs";
 
 /** 本仓根（`--root` 只换"被检查的树"，不换本文件位置）。 */
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -313,7 +315,7 @@ export function lexiconVerdict(input) {
 	return problems;
 }
 
-/** 一次全量判定（三谓词 + 计数 + 挂账）。纯函数除读盘外无副作用。 */
+/** 一次全量判定（P1–P3 三谓词 + 计数 + 挂账）。纯函数除读盘外无副作用；P4 见 `wordingGroup`。 */
 export function runLint(options = {}) {
 	const root = options.root ?? REPO_ROOT;
 	const slots = readDerivedSlots(root);
@@ -428,15 +430,16 @@ export function writeEvidence(root = REPO_ROOT) {
 // CLI
 // ---------------------------------------------------------------------------
 function parseArgs(argv) {
-	const opts = { root: REPO_ROOT, write: false, help: false };
+	const opts = { root: REPO_ROOT, write: false, help: false, drawer: undefined };
 	for (let i = 0; i < argv.length; i += 1) {
 		const a = argv[i];
 		if (a === "--write") opts.write = true;
 		else if (a === "--help") opts.help = true;
-		else if (a === "--root") {
+		else if (a === "--root" || a === "--drawer") {
 			const v = argv[i + 1];
-			if (v === undefined) throw new LintInputError("--root 缺少取值");
-			opts.root = path.resolve(v);
+			if (v === undefined) throw new LintInputError(`${a} 缺少取值`);
+			if (a === "--root") opts.root = path.resolve(v);
+			else opts.drawer = path.resolve(v);
 			i += 1;
 		} else throw new LintInputError(`未知参数 ${a}（--help 看用法）`);
 	}
@@ -444,7 +447,7 @@ function parseArgs(argv) {
 }
 
 function report(verdict) {
-	console.log("════════ lint:surface · pi-onedev#212 · 仓内自面三谓词 ════════");
+	console.log("════════ lint:surface · pi-onedev#212/#220 · 仓内自面四谓词 ════════");
 	for (const g of verdict.groups) {
 		const mark = g.problems.length === 0 ? "✓" : "✗";
 		console.log(`  ${mark} ${g.id} ${g.title} —— ${g.detail}`);
@@ -468,7 +471,9 @@ function report(verdict) {
 async function main(argv) {
 	const opts = parseArgs(argv);
 	if (opts.help) {
-		console.log("用法：node scripts/lint-surface.mjs [--root <dir>] [--write|--help]");
+		console.log(
+			"用法：node scripts/lint-surface.mjs [--root <dir>] [--drawer <dir>] [--write|--help]"
+		);
 		console.log("  默认 = 判据（只读，gate 腿）；--write = 重锚检查表模板（唯一写入口）");
 		return 0;
 	}
@@ -480,14 +485,18 @@ async function main(argv) {
 		console.log("EVIDENCE: OK");
 		return 0;
 	}
-	return report(runLint({ root: opts.root }));
+	const verdict = runLint({ root: opts.root });
+	// P4 是 async（要真跑 register + 载抽屉判据）：串在同一张判词表里，红绿/退出码口径不变。
+	verdict.groups.push(await wordingGroup({ root: opts.root, drawer: opts.drawer }));
+	verdict.ok = verdict.groups.every((g) => g.problems.length === 0);
+	return report(verdict);
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
 	try {
 		process.exitCode = await main(process.argv.slice(2));
 	} catch (e) {
-		if (e instanceof LintInputError) {
+		if (e instanceof LintInputError || e instanceof WordingInputError) {
 			console.error(`SURFACE: INPUT RED —— ${e.message}`);
 			process.exitCode = 2;
 		} else {

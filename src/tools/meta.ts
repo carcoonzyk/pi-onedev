@@ -48,7 +48,7 @@ export function registerMetaTool(api: ExtensionAPI): void {
 	api.registerTool({
 		name: "onedev_meta",
 		label: "OneDev Meta",
-		description: `onedev_meta(action[, ...]) — OneDev 环境自检与契约自省。action: ${META_ACTIONS.join(" | ")}。特性：① context 会话与环境（whoami 身份 / health 连通性 / config 配置面），失败面是鉴权与配置；② schema 契约自省（fields 字段池 / links 链接名 / query 查询 DSL / commit-rules 提交规范 / issue-settings 管理员视图 / all 能力矩阵），矩阵里 403≠404 分别结论。触发：开工前探明身份与配置、字段池与查询语法自省。失败：结构化信封按 code 分支。`,
+		description: `onedev_meta(action[, ...]) — OneDev 环境自检与契约自省：诊断身份、配置面与字段池。action: ${META_ACTIONS.join(" | ")}。特性：① context 会话与环境（whoami 身份 / health 连通性 / config 配置面），失败面是鉴权与配置；② schema 契约自省（fields 字段池 / links 链接名 / query 查询 DSL / commit-rules 提交规范 / issue-settings 管理员视图 / all 能力矩阵），矩阵里 403≠404 分别结论。触发：开工前探明身份与配置、字段池与查询语法自省。失败：结构化信封按 code 分支。`,
 		promptSnippet: "OneDev meta: context (whoami/health/config) + schema introspection",
 		// pi-onedev#200：经应用抽屉按需露出（不常驻系统提示词）。
 		exposure: "deferred",
