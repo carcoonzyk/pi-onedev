@@ -90,21 +90,37 @@ const SUMMARY =
 	"治理 OneDev 工单、评论与平台资源。工单生命周期、子母工单拓扑、Wayfinder 前沿探针、运维与工时。";
 
 /**
- * 8 叶 `leafKeywords` 定稿表（resolution §4 逐字）。
+ * 8 叶 `leafKeywords` 定稿表（pi-onedev#220 = `#215` 原表 + 逐叶补纯 ASCII 英文写法）。
  *
  * 键是**叶名**而不是工具名：叶名 → 工具真名的唯一映射住在 `tool-surface-map.ts`
  * （`LEAF_TOOL_NAMES`/`TOOL_SURFACE_LEAVES`）。本表因此只需与叶全集同域，
  * 工具名在 `buildLeafKeywords` 里由真相源派生 —— 「`onedev_issue`」这类硬编码不会出现第二份。
+ *
+ * 两条口径（`#220`）：
+ *  ① 每叶 **≥1 条纯 ASCII** 英文入口词 —— 抽屉 R3 的双语判据（`#45`）此前在本 App 只有
+ *    `PR` / `link spec` 两处命中，中文 query 之外一律检索不到这 8 片叶。
+ *  ② 英文写法是**用户会怎么叫它**（issue / comment / frontier …），不是工具名本身：
+ *    「工具名不进 keywords」由 `lint:surface` 的 P4 拿全体入口词 × 全体工具名全域比对。
  */
 const LEAF_KEYWORDS: Readonly<Record<ToolSurfaceLeaf, readonly string[]>> = Object.freeze({
-	issue: Object.freeze(["工单", "子母工单", "拆单", "关单", "认领", "指派", "关系边"]),
-	comment: Object.freeze(["评论", "留痕", "更正评论", "删评论", "评论窗口"]),
-	frontier: Object.freeze(["前沿", "就绪票", "待认领", "阻塞链"]),
-	pull: Object.freeze(["PR", "合入单", "代码评审单"]),
-	build: Object.freeze(["构建", "流水线", "构建日志"]),
-	plan: Object.freeze(["迭代", "排期", "项目", "工时", "审计流水"]),
-	meta: Object.freeze(["字段池", "查询语法", "自检", "link spec"]),
-	attach: Object.freeze(["附件", "上传", "下载链接"]),
+	issue: Object.freeze([
+		"工单",
+		"子母工单",
+		"拆单",
+		"关单",
+		"认领",
+		"指派",
+		"关系边",
+		"issue",
+		"ticket",
+	]),
+	comment: Object.freeze(["评论", "留痕", "更正评论", "删评论", "评论窗口", "comment"]),
+	frontier: Object.freeze(["前沿", "就绪票", "待认领", "阻塞链", "frontier"]),
+	pull: Object.freeze(["PR", "合入单", "代码评审单", "pull request"]),
+	build: Object.freeze(["构建", "流水线", "构建日志", "build", "pipeline"]),
+	plan: Object.freeze(["迭代", "排期", "项目", "工时", "审计流水", "iteration", "worklog"]),
+	meta: Object.freeze(["字段池", "查询语法", "自检", "link spec", "schema"]),
+	attach: Object.freeze(["附件", "上传", "下载链接", "attachment", "upload"]),
 });
 
 /**

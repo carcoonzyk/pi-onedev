@@ -276,7 +276,8 @@ describe("guard: pi-onedev → pi-app-drawer 接缝（session_start 终检）", 
 });
 
 /**
- * 声明面守卫（票 pi-onedev#215 = **逐字照抄** `#205` resolution 评论 13563）。
+ * 声明面守卫（票 pi-onedev#215 = **逐字照抄** `#205` resolution 评论 13563；
+ * 叶词表按 `#220` 词面定稿评论 13854 更新，`summary` / `keywords` 两段保持 `#205` 原文不动）。
  *
  * 判据形态与其它守卫不同：这里比的是**文案的逐字相等**，因为票面唯一事实源就是那段 resolution
  * 文本（`summary` 两句 / `keywords` 六词 / `alts` 键缺席 / 8 叶 `leafKeywords` 表）。
@@ -295,16 +296,20 @@ describe("guard: pi-onedev → pi-app-drawer 接缝（session_start 终检）", 
 const RESOLUTION_SUMMARY =
 	"治理 OneDev 工单、评论与平台资源。工单生命周期、子母工单拓扑、Wayfinder 前沿探针、运维与工时。";
 const RESOLUTION_KEYWORDS = ["onedev", "工单", "子母工单", "wayfinder", "施工闭环", "工程留痕"];
-/** 8 叶词表（resolution §4 的表格逐字；键 = 工具真名，因为它必须与 `manifest.tools` 同域）。 */
+/**
+ * 8 叶词表（pi-onedev**#220** 词面定稿评论 13854 的表格逐字；键 = 工具真名，因为它必须与
+ * `manifest.tools` 同域）。`#215` 的原表是 `#205` resolution §4；`#220` 在它之上**逐叶补了
+ * 纯 ASCII 英文写法**（R3 双语判据：此前 8 叶里只有 `PR` / `link spec` 两处含 ASCII）。
+ */
 const RESOLUTION_LEAF_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
-	onedev_issue: ["工单", "子母工单", "拆单", "关单", "认领", "指派", "关系边"],
-	onedev_comment: ["评论", "留痕", "更正评论", "删评论", "评论窗口"],
-	onedev_frontier: ["前沿", "就绪票", "待认领", "阻塞链"],
-	onedev_pull: ["PR", "合入单", "代码评审单"],
-	onedev_build: ["构建", "流水线", "构建日志"],
-	onedev_plan: ["迭代", "排期", "项目", "工时", "审计流水"],
-	onedev_meta: ["字段池", "查询语法", "自检", "link spec"],
-	onedev_attach: ["附件", "上传", "下载链接"],
+	onedev_issue: ["工单", "子母工单", "拆单", "关单", "认领", "指派", "关系边", "issue", "ticket"],
+	onedev_comment: ["评论", "留痕", "更正评论", "删评论", "评论窗口", "comment"],
+	onedev_frontier: ["前沿", "就绪票", "待认领", "阻塞链", "frontier"],
+	onedev_pull: ["PR", "合入单", "代码评审单", "pull request"],
+	onedev_build: ["构建", "流水线", "构建日志", "build", "pipeline"],
+	onedev_plan: ["迭代", "排期", "项目", "工时", "审计流水", "iteration", "worklog"],
+	onedev_meta: ["字段池", "查询语法", "自检", "link spec", "schema"],
+	onedev_attach: ["附件", "上传", "下载链接", "attachment", "upload"],
 };
 
 describe("guard: 声明面（pi-onedev#215 逐字照抄 #205 resolution 13563）", () => {
