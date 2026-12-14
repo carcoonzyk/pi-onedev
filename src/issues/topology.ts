@@ -24,7 +24,7 @@
 import { type OneDevClient, OneDevError } from "../client.js";
 import { qv } from "../format.js";
 import type { Issue } from "../types.js";
-import { SUB_ISSUES_LINK_NAME } from "./ready-query.js";
+import { SUB_ISSUES_LINK_NAME, parentAnchorClause } from "./ready-query.js";
 import { pathOfProjectId } from "./ref.js";
 
 /** 单次子树展开的节点上限（熔断线）。超限 ⇒ `truncated:true`，绝不静默少给。 */
@@ -70,21 +70,19 @@ export interface TopoScope {
 	number: number;
 }
 
-/** `"Project" is P and "Number" is N` —— DSL 里唯一合法的锚点形态（`path#N` 是 406）。 */
+/**
+ * `"Project" is P and "Number" is N` —— DSL 里唯一合法的锚点形态（`path#N` 是 406）。
+ * 仅服务**反向**（父票 `any "Sub Issues" matching`）那条 query；父侧锚点谓词
+ * （`any "Parent Issue" matching`）的唯一事实源是 `ready-query.ts` 的
+ * `parentAnchorClause`（`childQuery` 直接消费它，pi-onedev#226）。
+ */
 function anchor(scope: { projectPath: string; number: number }): string {
 	return `"Project" is ${qv(scope.projectPath)} and "Number" is ${qv(String(scope.number))}`;
 }
 
-/**
- * ⚠️ [存量债务，已挂账 pi-onedev#226] 下面 `childQuery` 复用的 {@link anchor} 是
- * `issues/ready-query.ts` 的 `parentAnchorClause` **之外的第二份生产者**：两者字节可等价，
- * 但不在同一条读路径上（前沿面一份、读路径面一份），改一处不会连带另一处。
- * 本票（pi-onedev#221 收口）**只登记不动逻辑**；合流（消费 `parentAnchorClause` 或断言等价）
- * 与「census 域扩到全仓 grep 域」的守卫见 pi-onedev#226。
- */
-/** 直接子票的 query：候选票的 `Parent Issue` 侧匹配 P#N。 */
+/** 直接子票的 query：候选票的 `Parent Issue` 侧匹配 P#N —— 消费唯一事实源（pi-onedev#226）。 */
 function childQuery(scope: { projectPath: string; number: number }): string {
-	return `any "Parent Issue" matching (${anchor(scope)})`;
+	return parentAnchorClause(scope.projectPath, scope.number);
 }
 
 /** 父票的 query：候选票的 `Sub Issues` 侧匹配 P#N（反向同一语法）。 */

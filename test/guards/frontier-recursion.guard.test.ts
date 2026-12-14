@@ -19,6 +19,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { anchorClauseViolations, anchorViolationLine } from "../support/anchor-clause-census.js";
 import { startFakeIssues } from "../support/fake-issues-server.js";
 import type { EvalIssue, EvalLink } from "../support/issue-query-eval.js";
 import {
@@ -125,6 +126,9 @@ function depthProblems(raw: unknown, legal: boolean): string[] {
  * 探测 query 必须：① 用**同一个**父锚点子句（单一事实源）；② 只问结构轴
  * （`has any "Sub Issues"`）；③ 不夹带前沿判据（状态/认领/阻塞/叶子否定），
  * 否则「哪些票是容器」会被前沿的四条过滤污染 —— 边界容器就会被过滤掉、又变成静默。
+ *
+ * 边界：只比对**产出的 query 字符串**；字节等价的手抄在这一层不可分辨 —— 生产源码里
+ * 谁手写了锚点由全仓 census 守卫 `anchor-clause-single-source.guard.test.ts` 点名（#226）。
  */
 function probeProblems(q: string, anchor: { projectPath: string; number: number }): string[] {
 	const problems: string[] = [];
@@ -231,13 +235,23 @@ describe("guard: 容器探测 query 的形态（结构轴，不夹带前沿判�
 		]);
 	});
 
-	it("🔴 反证 · 手抄锚点（第二份真相源）与丢结构轴都要点名", () => {
+	it("🔴 反证 · query 形态判据只认字节（缺子句/丢结构轴点名）；手抄锚点作为**源码**由全仓 census 点名", () => {
+		// probeProblems 只看产出的 query 字符串：字节等价的手抄在这一层不可分辨（所以要有源码 census）。
 		expect(
 			probeProblems(
 				`any "Parent Issue" matching ("Project" is "${PROJECT}" and "Number" is "${MAP_NUMBER}") and has any "Sub Issues"`,
 				anchor
 			)
 		).toEqual([]);
+		// 同一段手抄作为**生产源码**（pi-onedev#226）：全仓 census 红并点名 file:line。
+		expect(
+			anchorClauseViolations([
+				{
+					rel: "src/issues/topology.ts",
+					text: `const handCopied = \`any "Parent Issue" matching ("Project" is "${PROJECT}" and "Number" is "${MAP_NUMBER}")\`;`,
+				},
+			]).map(anchorViolationLine)
+		).toEqual(["anchor-clause-not-single-source:src/issues/topology.ts:1"]);
 		expect(
 			probeProblems(
 				`any "Parent Issue" matching ("Number" is "${MAP_NUMBER}") and has any "Sub Issues"`,
