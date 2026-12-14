@@ -21,10 +21,13 @@
 
 import type { OneDevClient } from "./client.js";
 import { resolveIssue } from "./issues.js";
+import { SPEC_SUB_ISSUES } from "./map-guard.js";
 import type { Issue, IssueLink } from "./types.js";
 
 /** 实例 provision 的 `Blocks` spec id（两侧共用；方向不在 specId 上，见模块头）。 */
 export const SPEC_BLOCKS = 3;
+/** stock `Related` spec id（对称：没有 blocker/blocked 方向）。 */
+const SPEC_RELATED = 2;
 /** 判定 `open` 的终态集合（实例默认只有一个终态；`open` 是 `peerState` 的派生便利字段）。 */
 const CLOSED_STATES = ["Closed"];
 
@@ -62,6 +65,49 @@ export function rolesOf(
 	return relation === "blocking"
 		? { blockerId: srcId, blockedId: tgtId }
 		: { blockerId: tgtId, blockedId: srcId };
+}
+
+/**
+ * specId → 语义真名（pi-onedev#202 的**唯一词源**）。
+ *
+ * 为什么需要它：`hint` 曾经只按方向二分（outgoing ⇒ "it blocks"），于是
+ * `Related`(2) 与 `Sub Issues`(1) 的边都被描述成阻塞关系 —— 与
+ * `view:"blocking"`（只认 spec 3）自相矛盾。表外 specId 属实例自定义，
+ * 文案只报数字，不得替它猜方向语义。
+ */
+const LINK_SPEC_NAMES: Readonly<Record<number, string>> = {
+	[SPEC_SUB_ISSUES]: "Sub Issues",
+	[SPEC_RELATED]: "Related",
+	[SPEC_BLOCKS]: "Blocks",
+};
+
+/** 人读标签：已知 spec ⇒ `Name(specId)`；未知 ⇒ 显式标注实例自定义。 */
+function linkSpecLabel(specId: number): string {
+	const name = LINK_SPEC_NAMES[specId];
+	return name === undefined ? `spec ${specId}（实例自定义）` : `${name}(${specId})`;
+}
+
+/**
+ * 一条边的 `hint`：按 **specId 真名 + 方向** 生成，方向性措辞只属于 `Blocks`(3)。
+ *
+ * 判据（pi-onedev#202 Done when）：只有 spec 3 的 hint 会说 "it blocks" / "blocked by"；
+ * Related 是对称关系，不得出现阻塞措辞；未知 spec 只报 `spec N` 并指向实例文档。
+ */
+function linkHintText(specId: number, direction: LinkDirection, peerRef: string): string {
+	if (specId === SPEC_BLOCKS) {
+		return direction === "outgoing"
+			? `this issue is the SOURCE side of ${linkSpecLabel(specId)} (it blocks ${peerRef})`
+			: `this issue is the TARGET side of ${linkSpecLabel(specId)} (blocked by ${peerRef})`;
+	}
+	if (specId === SPEC_RELATED) {
+		return `this issue and ${peerRef} are related — ${linkSpecLabel(specId)} is symmetric, so this edge carries no blocker direction`;
+	}
+	if (specId === SPEC_SUB_ISSUES) {
+		return direction === "outgoing"
+			? `this issue is the SOURCE side of ${linkSpecLabel(specId)} (parent side: ${peerRef} is its child)`
+			: `this issue is the TARGET side of ${linkSpecLabel(specId)} (parent side lives at ${peerRef})`;
+	}
+	return `this issue is the ${direction === "outgoing" ? "SOURCE" : "TARGET"} side of spec ${specId}（实例自定义 spec：方向语义以 docs/agents/issue-tracker.md 为准），peer ${peerRef}`;
 }
 
 /** projectId → path 的记忆（同一 client 内；项目路径不可变，故可安全复用）。 */
@@ -156,10 +202,7 @@ export async function listLinks(
 				peerRef: peer.ref,
 				peerState: peer.state,
 				open: peer.open,
-				hint:
-					direction === "outgoing"
-						? `this issue is the SOURCE side of spec ${link.specId} (it blocks ${peer.ref})`
-						: `this issue is the TARGET side of spec ${link.specId} (blocked by ${peer.ref})`,
+				hint: linkHintText(link.specId, direction, peer.ref),
 			};
 		})
 	);
