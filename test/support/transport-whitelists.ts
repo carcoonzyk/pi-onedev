@@ -41,7 +41,8 @@
  * pi-onedev#216 新增的 assignees-mirror / param-face / output-contract 三条守卫同样真起
  * 假上游，故一并纳入受管范围——加条目 = 扩大**受管**面，不是放宽；
  * pi-onedev#221 新增的 frontier-depth（行为）与 frontier-recursion（守卫）同样经
- * `startFakeIssues` 起真 UDS + 假上游，故一并纳入），
+ * `startFakeIssues` 起真 UDS + 假上游，故一并纳入；pi-onedev#226 新增的 anchor-clause-single-source
+ * 守卫经 `startFakeIssues` 钉读路径 query 接线，同样纳入），
  * 不是按目录猜的；`test/guards/business-uds-transport.guard.test.ts` 会把这 47 条与
  * "调用装环境原语的文件"做双向对账，防止清单腐坏。
  */
@@ -56,6 +57,7 @@ export const BUSINESS_UDS_FILES: readonly string[] = [
 	"test/default-project.test.ts",
 	"test/frontier-depth.test.ts",
 	"test/global-urlhint.test.ts",
+	"test/guards/anchor-clause-single-source.guard.test.ts",
 	"test/guards/business-uds-transport.guard.test.ts",
 	"test/guards/capability-diagnosis.guard.test.ts",
 	"test/guards/comment-delete.guard.test.ts",
