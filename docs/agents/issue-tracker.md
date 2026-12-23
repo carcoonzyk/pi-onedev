@@ -2,7 +2,7 @@
 
 > **Dual-tracker routing (wayfinder):**
 >
-> - **Canonical: OneDev** via `pi-onedev` extension (`onedev_*` tools). Server: `https://www.onedev.test`. All new wayfinder maps/tickets live here. `infra` is the canonical project (`"Project" is "infra"`).
+> - **Canonical: OneDev** via `pi-onedev` extension (`onedev_*` tools). Server: `https://www.onedev.test`. All new wayfinder maps/tickets live here. 地图与子票建在承载该工作的仓库所对应的 OneDev 项目（例：pi-bookmark 的适配地图建在 `pi-bookmark`）；仅跨仓库的基建决策建在 `infra`。不设固定的默认项目。
 > - **Archived: Gitea** — `gitea.test` / `gh` CLI / `pi-gitea-rust` is read-only after migration (see `infra#9` Gitea 转入活跃归档). Do not create new maps there. Gitea reference kept below for historical lookup only.
 > - **Agent entrypoint:** `docs/agents/issue-tracker.md` in any repo (this file). `blockingLinkNames`（阻塞 link 名 `Blocked By`）、project path, and operation examples below are authoritative for OneDev. Gitea operations are documented in the archived section at the end.
 
@@ -52,7 +52,7 @@ Wayfinder Blocks spec: N:N link spec named "Blocks" (multiple:true), provisioned
 
 | Topic | OneDev truth | Gotcha | Correct example |
 | ------- | -------------- | -------- | ----------------- |
-| **Project path** | Flat, full path required for query scoping | A bare name (`"Sub Issues"` criterion with `"Project" is "pi-inject"` matches nothing) | `"Project" is "infra"` or full `trial-import-issue2-r2/carcoonzyk/pi-inject` — always full path, query value must be quoted |
+| **Project path** | Flat, full path required for query scoping | A bare name (`"Sub Issues"` criterion with `"Project" is "pi-inject"` matches nothing) | `"Project" is "pi-bookmark"` or full `trial-import-issue2-r2/carcoonzyk/pi-inject` — always full path, query value must be quoted |
 | **cloneUrl from project create** | `onedev_plan({action:"projects", name})` returns `{id, project:{path, ...}, cloneUrl}` (HTTP clone root + path) | Do not construct URL manually — use returned `cloneUrl`/`httpCloneUrl` | `onedev_plan({action:"projects", name:"my-proj"})` → use `project.cloneUrl` for `git clone` |
 | **Issue refs** | `projectPath#number` or `#number` with scope | Number is per-project, REST uses internal `id` | `infra#42`, `pi-ultra-compact#7` |
 | **Batch usage** | Single object vs array both accepted by OneDev fields endpoint where relevant | `Assignees` expects array; single string is coerced | Single: `{"Assignees":["alice"]}`  Array: `{"Assignees":["alice","bob"]}` — always send array for assignees |
@@ -80,10 +80,10 @@ await onedev_issue({action:"claim", ref:"infra#10"})
 // 代他人指派
 await onedev_issue({action:"claim", ref:"infra#11", user:"alice"})
 // 建地图，再建一张直挂它的子票（parentRef 自动建 spec 1）
-const m = await onedev_issue({action:"create", project:"infra", title:"Map: <destination>", fields:{Type:["wayfinder","map"]}});
-await onedev_issue({action:"create", project:"infra", title:"[wayfinder:task] Ticket A", parentRef:`infra#${m.number}`});
+const m = await onedev_issue({action:"create", project:"<归属项目>", title:"Map: <destination>", fields:{Type:["wayfinder","map"]}});
+await onedev_issue({action:"create", project:"<归属项目>", title:"[wayfinder:task] Ticket A", parentRef:`<归属项目>#${m.number}`});
 // 一次调用批量派生 N 张子票（= N 张工单 + N 条 spec 1 边）
-await onedev_issue({action:"create", project:"infra", title:"Map 2", fields:{Type:["wayfinder","map"]}, subIssues:[{title:"A"},{title:"B"}]});
+await onedev_issue({action:"create", project:"<归属项目>", title:"Map 2", fields:{Type:["wayfinder","map"]}, subIssues:[{title:"A"},{title:"B"}]});
 ```
 
 ### Blocks vs Related — guidance
@@ -139,7 +139,7 @@ await onedev_issue({action:"create", project:"infra", title:"Map 2", fields:{Typ
 
 ### `onedev_frontier` — 就绪前沿
 
-`onedev_frontier({project:"infra"})` — 非终态(`closedStates`)+ 未指派 + 无开放**入边**阻塞(方向性 incoming-only:target 侧且 source 仍开放才阻断;自己作为 source 阻塞别人不影响自身就绪);按 `not ("Type" is "map")` 排除地图根单、按 spec 1 子边排除有子单的父单,仅返可认领叶子。可选 `titlePrefix`(`"Title" contains`)、原始 `query` 透传(and 追加在末位)、逐次 `closedStates` 覆盖。阻塞轴默认按 link 名 `Blocked By`(`#97` 给 Blocks 补的 opposite 名)--不需要传任何参数,也**不能**关闭。
+`onedev_frontier({project:"<归属项目>"})` — 非终态(`closedStates`)+ 未指派 + 无开放**入边**阻塞(方向性 incoming-only:target 侧且 source 仍开放才阻断;自己作为 source 阻塞别人不影响自身就绪);按 `not ("Type" is "map")` 排除地图根单、按 spec 1 子边排除有子单的父单,仅返可认领叶子。可选 `titlePrefix`(`"Title" contains`)、原始 `query` 透传(and 追加在末位)、逐次 `closedStates` 覆盖。阻塞轴默认按 link 名 `Blocked By`(`#97` 给 Blocks 补的 opposite 名)--不需要传任何参数,也**不能**关闭。
 
 **`mapRef` — 图归属锚点（#96）**：`onedev_frontier({mapRef:"infra#84"})` 把前沿锚定到某张地图，只返该地图的 Sub Issues 子单。`mapRef` 走**既有 ref 文法**(`#84` / `infra#84` / `84`)--带项目前缀时 `project` 可省(项目取该前缀),裸 `#84`/`84` 仍需配 `project`;两者都给且**不一致 ⇒ fail-fast 不发请求**。省略 `mapRef` 即纯项目扫描。
 
@@ -185,8 +185,8 @@ await onedev_issue({action:"create", project:"infra", title:"Map 2", fields:{Typ
 
 Used by `/wayfinder`. The **map** is an issue whose `Type` contains `map`(多值 ChoiceField 的成员判定;标题不参与); **tickets** are its child issues via `specId 1` (Sub Issues) and carry `wayfinder` + a role (`research` / `prototype` / `grilling` / `task`) in `Type`. 角色写在**字段**里而不是 label 上,因为 OneDev 无 IssueLabel 实体(见 Hard facts)--`onedev_frontier` 也正是按 `not ("Type" is "map")` 识别并排除地图根单。
 
-- **Map**: `onedev_issue({action:"create", project:"infra", title:"Map: <destination>", fields:{Type:["wayfinder","map"]}})`
-- **Child ticket**: `onedev_issue({action:"create", project:"infra", title:"<question>", fields:{Type:["wayfinder","task"]}, parentRef:mapRef})` — `parentRef` 直接建 spec 1 边；迁移一张**已有**子票时必须先断旧边再挂新边（spec 1 是 1:N，先挂会 400）
+- **Map**: `onedev_issue({action:"create", project:"<归属项目>", title:"Map: <destination>", fields:{Type:["wayfinder","map"]}})`
+- **Child ticket**: `onedev_issue({action:"create", project:"<归属项目>", title:"<question>", fields:{Type:["wayfinder","task"]}, parentRef:mapRef})` — `parentRef` 直接建 spec 1 边；迁移一张**已有**子票时必须先断旧边再挂新边（spec 1 是 1:N，先挂会 400）
 - **Blocking**: `onedev_issue({action:"link", linkAction:"add", source:blockerRef, target:blockedRef, specId:3})` — wayfinder Blocks N:N（方向性 **incoming-only**：blocker 恒置 `source`，blocked 恒置 `target`）。只有入边且 source 仍开放才阻断；`onedev_frontier` **默认**按 link 名 `Blocked By` 过滤（恒开，无需传参）
 - **Frontier query**: `onedev_frontier({mapRef:"infra#84"})` — 该地图下无阻塞、未指派、无子单的开放子工单（叶子）。`mapRef` 走既有 ref 文法，`project` 可省；不给 `mapRef` 即整项目扫描
 - **Claim**: `onedev_issue({action:"claim", ref:"infra#N"})` — 开工**前**认领，别双开
