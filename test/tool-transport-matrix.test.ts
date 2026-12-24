@@ -84,6 +84,8 @@ const CALLS: Array<[string, Record<string, unknown>]> = [
 	["onedev_meta", { action: "context", contextAction: "whoami" }],
 	// 本仓内一个真实可读文件：附件探针只验传输链路，字节级判据在 act-attachment-audit.test.ts。
 	["onedev_attach", { ref: "demo/proj#2", attachmentPath: "package.json" }],
+	// 第 9 叶：dry-run 默认只读（零写）；夹具只需 GET /issues、/comments、/fields、/links 与 /projects。
+	["onedev_migrate", { refs: "demo/proj#1", targetProject: "demo/proj" }],
 ];
 
 interface World {

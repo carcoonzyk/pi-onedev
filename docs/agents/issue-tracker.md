@@ -10,7 +10,7 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 
 ## Tool surface — 9 叶 / 25 能力槽（唯一注册面）
 
-`pi-onedev#214` 按 `#204` 的 24×8 表完成五面拆出：聚合工具 act 退场，工具面是 **8 叶**。本文档里出现的每一个 `onedev_*` 名字都必须落在这 8 个之内：守卫 `test/guards/docs-tool-names.guard.test.ts` 会全量抽取本文档的工具名并与 `EXPECTED_ONEDEV_TOOLS`（`src/tool-surface.ts`，由 `src/tool-surface-map.ts` 的 `LEAF_TOOL_NAMES` 派生）求成员资格，写错名字当场点名 `docs/agents/issue-tracker.md:<行>`。
+`pi-onedev#214` 按 `#204` 的 24×8 表完成五面拆出：聚合工具 act 退场，工具面是 **8 叶**；`pi-onedev#248` 移植 `onedev_migrate` 成为第 9 叶（25 槽）。本文档里出现的每一个 `onedev_*` 名字都必须落在这 9 个之内：守卫 `test/guards/docs-tool-names.guard.test.ts` 会全量抽取本文档的工具名并与 `EXPECTED_ONEDEV_TOOLS`（`src/tool-surface.ts`，由 `src/tool-surface-map.ts` 的 `LEAF_TOOL_NAMES` 派生）求成员资格，写错名字当场点名 `docs/agents/issue-tracker.md:<行>`。
 
 | 工具 | 槽 | 职责 | action |
 | ---- | ---- | ---- | ------ |
@@ -190,7 +190,7 @@ await onedev_issue({action:"create", project:"<归属项目>", title:"Map 2", fi
 
 `onedev_migrate(scope:"issue"|"comment", mode:"copy"|"relocate", refs, targetProject | targetRef, ...)`。决议 #189 的契约：**不改服务端 ⇒ 只有「复制 + 退役」，没有 move**（无 `movedTo` stub、无编号延续）；`relocate` = 复制成功后关源单 + 源单留指针评论，**永不删除源单**。
 
-- **保真度（写死在工具 description）**：零损失 = 标题/正文/confidential/字段/评论正文/原作者（admin token）/链接/附件字节/父子树/迭代/预估工时/状态；降级 = 编号（重新发号）/提交时间/提交人/评论时间/变更历史/工作日志（一律文本化）；不可得 = `movedTo` stub、评论 `date` 原值、原子性、附件物理搬移。
+- **保真度（写死在工具 description）**：零损失 = 标题/正文/confidential/字段/评论正文/原作者（admin token）/链接/附件字节/父子树/迭代/预估工时/状态；降级 = 编号（重新发号）/提交时间/提交人/评论时间/评论编辑历史/变更历史/工作日志（一律文本化）；不可得 = `movedTo` stub、原子性（评论时间由服务端重打、附件为下载重上传复制而非物理搬移）。
 - **dry-run 报告分节**（一次只读计划，**零 POST/PUT/DELETE**）：`fields / states / links / comments / attachments / refs / scheduling / degradations / blockers`，另有 `idempotency`（marker + 只读预检结果）与 `writes:{performed:0, planned}`。`comments` 复用 #191 的 `(date,id)` 升序；`attachments` 复用 #192 的 markdown 引用清单；`scheduling` 给源迭代（按服务端 `isSelfOrAncestorOf` 判据标 `targetCompatible`）与 `ownEstimatedTime`（`visible:false` ⇒ 降级项）。
 - **引用（#189 Q2=A）**：集合内 `#N` 改写为新号（dry-run 目标号未知 ⇒ 记 `unresolved` 并限定为源项目）；集合外一律限定为 `{project}#{N}`。**绝不允许裸 `#N` 落到目标项目**——裸号不会悬空，它会静默错指到目标项目里真实存在的另一个工单。报告 `refs:{rewritten,qualified,unresolved,ambiguous,typedQualified}` + 明细前 50 条（`details[].ambiguous` / `details[].typed`）。
 - **什么算裸号：以 OneDev 渲染权威为准，不自己发明判据**（server-core `entityreference/ReferenceUtils.java:28` 的 PATTERN，实现在 `src/migrate/ref-context.ts`）。三条推论：① 前缀是 `^|\W+`，且 Java 默认 `\W` 是 **ASCII** ⇒ 只有 ASCII 词字符前缀（`a#1` / `other/x#1`）算已限定；`问题-#7`、`(#7)`、`:#7`、`"#7"` **都会被渲染成当前项目引用**，必须限定（把它们当"不是裸号"跳过 = 静默错指）。② `build #3` / `workspace #4` / `pr #5` / `pull request #6` 是 build/workspace/PR 引用，**不是 issue 号** ⇒ 只做**带映射限定** `build {project}#3`（权威 PATTERN 允许 type 组与 projectPath 组并存），并计入 `typedQualified`；**绝不**按 issue 映射改号（build 3 → issue 500 是把事实写错），也**绝不**跳过（跳过会让它落进目标项目后指向目标项目的 build #3，与裸号同构的静默错指，评审 P2-1）；`issue #42` 仍是 issue 号。③ `IGNORED_TAGS={code,a}` ⇒ 围栏/行内代码里的 `#N` 不改；链接目标 `[x](#7)`、链接定义与裸 URL 的 `#7` 是 href 不是正文，改了会写坏 URL。④ 全十进制 `#123` / `#123456` 形似 CSS 颜色 ⇒ **照旧安全限定**（方向安全：只过度限定、不错指），但单独记 `ambiguous: "hex-color-like"`，不静默改写。**标记口径与实现严格对齐**：6 位无条件标；3 位**只在紧邻冒号（`color: #123` 这种 CSS 声明分隔符）时**标——否则任何三位工单号（`#196`）都会被刷成噪声。

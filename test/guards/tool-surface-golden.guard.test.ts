@@ -1,5 +1,5 @@
 /**
- * 守卫：8 个 `onedev_*` 工具的**注册面 golden 全等**（pi-onedev#54 现代化收敛；
+ * 守卫：9 个 `onedev_*` 工具的**注册面 golden 全等**（pi-onedev#54 现代化收敛；
  * pi-onedev#46 F3 补上「execute 实现体调包」这条零守卫面；pi-onedev#214 act 五面拆出）。
  *
  * 契约（注册序 = `tool-surface-map.ts` 的叶序）：
@@ -176,7 +176,7 @@ describe("guard: 工具注册面 golden 全等（pi-onedev#54）", () => {
 		);
 	});
 
-	it("execute 实现体指纹：8 个工具两两不同（否则互换实现体不会产生差异）", () => {
+	it("execute 实现体指纹：9 个工具两两不同（否则互换实现体不会产生差异）", () => {
 		const digests = actual.tools.map((t) => t.executeDigest);
 		expect(new Set(digests).size, `实现体指纹有重复：${JSON.stringify(digests)}`).toBe(
 			digests.length

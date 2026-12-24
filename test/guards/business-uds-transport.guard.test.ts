@@ -75,6 +75,9 @@ import {
 
 // 🔴 reviewer R3 / W-5：探针与被测链路必须同图。客户端来自 dist（生产加载的那份），
 // 业务函数也必须来自 dist —— src 的类型只作编译期引用（运行时不加载第二个模块图）。
+const { EXPECTED_ONEDEV_TOOLS } = (await import("../../dist/tool-surface.js")) as {
+	EXPECTED_ONEDEV_TOOLS: readonly string[];
+};
 const { DirectOneDevClient } = (await import("../../dist/client.js")) as {
 	DirectOneDevClient: new (...args: never[]) => object;
 };
@@ -338,15 +341,8 @@ describe("guard: 业务回归跑在真 UDS 上（pi-onedev#175 轮 6）", () => 
 			[...perTool.entries()].filter(([, n]) => n > 1),
 			"矩阵又变成第二套业务断言（同一工具有多条调用）"
 		).toEqual([]);
-		expect([...perTool.keys()].sort()).toEqual([
-			"onedev_attach",
-			"onedev_build",
-			"onedev_comment",
-			"onedev_frontier",
-			"onedev_issue",
-			"onedev_meta",
-			"onedev_plan",
-			"onedev_pull",
-		]);
+		// 名单**不在这里手写第二遍**（pi-onedev#248 评审 B2）：从注册面真相源派生 ——
+		// 否则新增叶会被这份手写名单反向锁死在传输探针之外。
+		expect([...perTool.keys()].sort()).toEqual([...EXPECTED_ONEDEV_TOOLS].sort());
 	});
 });

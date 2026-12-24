@@ -47,7 +47,7 @@ export interface ToolParamFace {
 const ANY = "*" as const;
 
 /**
- * 参数面**唯一事实源**（8 叶 × 各 action；`#204` 的 24 槽终态）。
+ * 参数面**唯一事实源**（9 叶 × 各 action；`#204` 的 24 槽 × 8 叶终态 + #248 migrate 第 9 叶 ⇒ 25 槽）。
  *
  * 键集必须与各叶 `parameters.properties` 精确相等（census 双向对账，见文件头）。
  */

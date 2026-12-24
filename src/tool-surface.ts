@@ -1,7 +1,7 @@
 /**
- * onedev_* 工具注册面的**唯一真相源**（pi-onedev#54 现代化收敛定稿；pi-onedev#214 起 8 叶）。
+ * onedev_* 工具注册面的**唯一真相源**（pi-onedev#54 现代化收敛定稿；pi-onedev#214 起 8 叶 + #248 移植的第 9 叶 migrate）。
  *
- * 8 叶（`#204` resolution 13558 §3 的 24 槽 × 8 叶终态）：
+ * 9 叶（`#204` resolution 13558 §3 的 24 槽 × 8 叶终态 + #248 的 migrate 叶，共 25 槽）：
  *   - onedev_issue    : 工单生命周期与子母工单一体化中枢（10 槽，含 claim/link/search）
  *   - onedev_comment  : 施工留痕与工程事实锚点（4 槽）
  *   - onedev_frontier : Wayfinder 就绪前沿探针（1 槽；`#204` §4：原名 onedev_ready 硬切）
@@ -9,7 +9,8 @@
  *   - onedev_build    : 构建状态与日志面（1 槽）
  *   - onedev_plan     : 迭代 / 项目 / 工时 / 审计（4 槽）
  *   - onedev_meta     : 环境自检 / 契约自省（2 槽）
- *   - onedev_attach   : 二进制附件上传（1 槽）
+ *   - onedev_attach   : 工单附件（上传 / 清单 / 下载落盘；1 槽）
+ *   - onedev_migrate  : 工单/评论迁移（dry-run 计划 + confirm 闸门 apply；1 槽）
  *
  * 🔴 **名单不在这里手写第二遍**：叶 → 工具名的判决在 `./tool-surface-map.ts`
  * （`LEAF_TOOL_NAMES`，`satisfies Record<ToolSurfaceLeaf, string>` 钉死键集）。

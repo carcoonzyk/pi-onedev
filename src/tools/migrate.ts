@@ -200,7 +200,7 @@ export function registerMigrateTool(api: ExtensionAPI): void {
 		name: "onedev_migrate",
 		label: "OneDev Migrate",
 		description:
-			"onedev_migrate(...) — 工单/评论迁移：dry-run 计划与确认写入。scope issue|comment，mode copy|relocate（仅 issue）；dryRun 默认 true（零写入计划），写入需 dryRun:false + confirm 与 targetProject|targetRef 精确相等。保真度：零损失=标题/正文/confidential/字段/评论正文/原作者/链接/附件字节/父子树/迭代排期(同 fork root)/预估工时/状态；降级=编号/提交时间/提交人/评论时间/评论编辑历史/变更历史/工作日志；不可得=movedTo stub/原子性。引用改写：集合内 #N → 新号，集合外与类型化引用限定为 {project}#{N}。写入顺序：读快照→幂等预检(marker 复用)→建单→附件→引用改写→评论((date,id) 升序)→链接(同 (source,target,specId) 已存在则跳过)→状态→provenance→relocate(关源单+指针评论，永不删源单)。comment scope 的 deleteSource:true 即复制后硬删源评论；墓碑默认不写，仅 tombstone:true（必须配 deleteSource:true）先写墓碑评论（含被删 id/作者/时间，不含原文）再硬删。失败面：VALIDATION / AUTH / NOT_FOUND / UPSTREAM。",
+			"onedev_migrate(...) — 工单/评论迁移：dry-run 计划与确认写入。保真度：零损失=标题/正文/confidential/字段/评论正文/原作者(admin token)/链接/附件字节/父子树/迭代排期(同 fork root)/预估工时(time tracking 可见)/状态；降级=编号/提交时间/提交人/评论时间/评论编辑历史/变更历史/工作日志；不可得=movedTo stub/原子性。引用：集合内 #N 改写为新号、集合外与类型化引用限定为 {project}#{N}，绝不裸号落目标项目；规格缺失只报告不自动创建。dryRun 默认 true（零写入计划）；写入需 dryRun:false + confirm 与解析出的 targetProject|targetRef 精确相等。写入顺序：读快照→幂等预检(marker 复用)→建单(含迭代排期/预估工时)→附件→引用改写→评论(按 (date,id) 升序、管理员 token 保原作者)→链接(同 (source,target,specId) 已有边跳过)→状态一次→provenance→relocate(关源单+指针评论，永不删除源单)。跨 fork root 的迭代与不可见的预估工时只报告不写；附件单个失败记 attachmentFailures 不中断。comment scope 的 deleteSource:true 即复制后硬删源评论（无环境门）；墓碑默认不写（tombstone 默认 false），仅 tombstone:true 时先写墓碑评论再硬删（墓碑含被删 id/作者/时间，不含原文）；tombstone:true 必须配 deleteSource:true。",
 		promptSnippet: "OneDev migrate: dry-run plan, apply on confirm",
 		// pi-onedev#200：经应用抽屉按需露出（不常驻系统提示词）。
 		exposure: "deferred",

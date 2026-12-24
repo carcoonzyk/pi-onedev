@@ -90,7 +90,7 @@ export default function register(api: ExtensionAPI): void {
 		});
 	}
 
-	// 注册 8 叶（注册序 = `EXPECTED_ONEDEV_TOOLS` = `tool-surface-map.ts` 的叶序；
+	// 注册 9 叶（注册序 = `EXPECTED_ONEDEV_TOOLS` = `tool-surface-map.ts` 的叶序；
 	// golden 的数组下标即注册序，故这里的顺序是契约的一部分）。
 	registerIssueTool(api);
 	registerCommentTool(api);

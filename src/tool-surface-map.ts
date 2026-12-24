@@ -1,5 +1,5 @@
 /**
- * 工具面**判决面**：24 个能力槽 → 8 叶（pi-onedev#211；判决来源 `#204` resolution 13558 §3、
+ * 工具面**判决面**：25 个能力槽 → 9 叶（pi-onedev#211；#204 24 槽 × 8 叶终态 + #248 migrate 第 9 叶；判决来源 `#204` resolution 13558 §3、
  * `#209` resolution 13561 §2）。
  *
  * ---------------------------------------------------------------------------
@@ -38,9 +38,9 @@
  */
 
 /**
- * 8 个叶（`#204` resolution 13558 §3 的 24×8 表；总和 10+4+1+1+1+4+2+1 = 24）。
+ * 9 个叶（`#204` resolution 13558 §3 的 24×8 表 + #248 移植的 migrate 叶；总和 10+4+1+1+1+4+2+1+1 = 25）。
  *
- * 顺序 = 决议里的书写顺序（`issue`/`comment` 保留 → 前沿探针 → 平台运维 → 元 → 附件）。
+ * 顺序 = 决议里的书写顺序（`issue`/`comment` 保留 → 前沿探针 → 平台运维 → 元 → 附件 → migrate）。
  * 这张表是**叶全集**：`slotCensus` 用它判"孤儿叶"（有叶无槽 ⇒ 红）。
  */
 export const TOOL_SURFACE_LEAVES = [
@@ -77,7 +77,7 @@ export const LEAF_TOOL_NAMES = {
 } as const satisfies Record<ToolSurfaceLeaf, string>;
 
 /**
- * **24 槽 → 8 叶**（单一事实源）。左值必须是 golden 能机械枚举出的真实槽 ——
+ * **25 槽 → 9 叶**（单一事实源；原 `#204` 24 槽 × 8 叶终态 + 第 9 叶 migrate）。左值必须是 golden 能机械枚举出的真实槽 ——
  * 幽灵槽（golden 里没有）与未归位槽（golden 有、这里没有）两个方向都由 `slotCensus` 判红。
  *
  * 对象字面量的键天然唯一 ⇒ "无重复"不需要运行时检查；"无孤儿"由 `TOOL_SURFACE_LEAVES`
@@ -123,7 +123,7 @@ export const SLOT_TO_LEAF = {
 type ToolSurfaceSlot = keyof typeof SLOT_TO_LEAF;
 
 /**
- * 每个叶**应有多少槽**（取自 `#204` resolution 13558 §3 的算术：10/4/1/1/1/4/2/1 = 24）。
+ * 每个叶**应有多少槽**（取自 `#204` resolution 13558 §3 的算术 10/4/1/1/1/4/2/1 = 24，再加 #248 的 `migrate: 1` ⇒ 25）。
  *
  * 它不是第二份槽清单（槽清单只有 `SLOT_TO_LEAF` 一处），而是**决议里的分叶配额**：覆盖对账
  * 只能抓"多/少一个槽"，抓不到"把一个槽搬到别的叶"（集合没变）。配额让跨叶搬运当场出声。
@@ -157,7 +157,7 @@ export interface SlotCensus {
 	duplicated: string[];
 	/** 与 `LEAF_SLOT_QUOTA` 不符的叶（"叶 ⊆ 槽"仍成立的搬运 ⇒ 红，形如 `issue: 9 ≠ 10`）。 */
 	quotaViolations: string[];
-	/** golden 派生的槽数（去重后）；与 `mappedCount` 一起构成"正好 24"的可读证据。 */
+	/** golden 派生的槽数（去重后）；与 `mappedCount` 一起构成"正好 25"的可读证据。 */
 	derivedCount: number;
 	/** `SLOT_TO_LEAF` 的槽数。 */
 	mappedCount: number;
