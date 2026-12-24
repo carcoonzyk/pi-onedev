@@ -203,6 +203,24 @@ export const PARAM_FACE: Readonly<Record<string, ToolParamFace>> = {
 			account: [ANY],
 		},
 	},
+	onedev_migrate: {
+		actions: null,
+		accepted: {
+			scope: [ANY],
+			mode: [ANY],
+			refs: [ANY],
+			targetProject: [ANY],
+			project: [ANY],
+			commentIds: [ANY],
+			targetRef: [ANY],
+			deleteSource: [ANY],
+			tombstone: [ANY],
+			dryRun: [ANY],
+			includeAttachments: [ANY],
+			confirm: [ANY],
+			account: [ANY],
+		},
+	},
 };
 
 /** 某 (工具, action) 的合法参数清单（顺序 = 表内声明序，稳定可断言）。 */

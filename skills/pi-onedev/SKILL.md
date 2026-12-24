@@ -26,7 +26,8 @@ OneDev 施工闭环与工程记忆中枢。支持工单全生命周期、子母�
 | `onedev_build` | tool | 构建面：列表 / 单次状态 / 构建日志（只读；单动作叶，无 action 开关） |
 | `onedev_plan` | tool | 规划面 `action`：iterations（迭代 list/get/schedule/unschedule）\| projects \| worklog（流水/填报/预估工时）\| audit（变更审计） |
 | `onedev_meta` | tool | 自省面 `action`：context（whoami/health/config 环境自检）\| schema（字段池 / link / 查询 DSL / 提交规范 / 管理员视图） |
-| `onedev_attach` | tool | 附件上传（octet-stream，≤64MB，证据落工单） |
+| `onedev_attach` | tool | 附件面（取值子形状）：`{ref}` 清单 / `{ref, attachmentPath}` 上传（octet-stream，≤64MB）/ `{attachmentUrl, outputPath}` 下载落盘 |
+| `onedev_migrate` | tool | 工单/评论迁移：`dryRun:true`（默认）只读计划；`dryRun:false` + `confirm` 精确匹配后 apply；comment scope `deleteSource` / `tombstone`（默认 false） |
 
 - 单回合内完成批量拆单、拓扑流转等复杂事务 ⇒ 进入 `codemode` 使用 `onedev.*` 高阶方法。
 - 运行期自检 ⇒ 用户命令 `/onedev-doctor`（`registerCommand` 面，**不是** Agent 工具，故不在上表）。

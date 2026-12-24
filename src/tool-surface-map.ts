@@ -52,6 +52,7 @@ export const TOOL_SURFACE_LEAVES = [
 	"plan",
 	"meta",
 	"attach",
+	"migrate",
 ] as const;
 
 export type ToolSurfaceLeaf = (typeof TOOL_SURFACE_LEAVES)[number];
@@ -72,6 +73,7 @@ export const LEAF_TOOL_NAMES = {
 	plan: "onedev_plan",
 	meta: "onedev_meta",
 	attach: "onedev_attach",
+	migrate: "onedev_migrate",
 } as const satisfies Record<ToolSurfaceLeaf, string>;
 
 /**
@@ -111,6 +113,8 @@ export const SLOT_TO_LEAF = {
 	"onedev_plan.worklog": "plan",
 	"onedev_plan.audit": "plan",
 	onedev_attach: "attach",
+	// migrate 叶（1）：`onedev_migrate` 无 action 开关（dryRun 是取值不是 action），第 9 叶（#195/#196 移植）。
+	onedev_migrate: "migrate",
 	// 元/会话域（2）：`#210` 举证成立（不同信封 + 收益 > 代价），独立成 `onedev_meta` 叶。
 	"onedev_meta.context": "meta",
 	"onedev_meta.schema": "meta",
@@ -135,6 +139,7 @@ const LEAF_SLOT_QUOTA = {
 	plan: 4,
 	meta: 2,
 	attach: 1,
+	migrate: 1,
 } as const satisfies Record<ToolSurfaceLeaf, number>;
 
 /**

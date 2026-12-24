@@ -28,7 +28,7 @@ pi 编码代理的 OneDev 集成扩展（TypeScript）。工具面对标 `pi-git
 - **多账户约定**: 每个工具带可选 `account` 参数；缺省 `defaultAccount`；未知账户名 → 报错并列出可用账户
 - token 经 HTTP Basic（密码位）发送
 
-## 工具清单（8 叶 / 24 能力槽）
+## 工具清单（9 叶 / 25 能力槽）
 
 | 工具 | 操作 | 备注 |
 | --- | --- | --- |
@@ -39,7 +39,8 @@ pi 编码代理的 OneDev 集成扩展（TypeScript）。工具面对标 `pi-git
 | onedev_build | 列表 / 状态 / 日志（无 action 开关，1 槽） | 构建面：`buildId` + `buildLogs:true` 走 `/streaming/build-logs/{id}` 二进制帧流；日志中断以 UPSTREAM / CANCELLED 信封呈现 |
 | onedev_plan | iterations / projects / worklog / audit（4 槽） | 规划与流水：迭代（list/get/schedule/unschedule）+ 项目（list/get/create）+ 工时（list/log/estimate）+ 审计时间线（`GET /issues/{id}/changes` 归一）。能力闸门 403≠404≠406 |
 | onedev_meta | context / schema（2 槽） | 会话与环境（whoami / health / config）+ 契约自省（字段池 / 链接名 / 查询 DSL / 提交规范 / 管理员视图）。独立成叶的举证见 `pi-onedev#210`：失败面是鉴权/配置/版本，不是资源 404/分页 |
-| onedev_attach | attachment（无 action 开关，1 槽） | `octet-stream` 原始字节上传（≤64MB，不做远程抓取），回下载 URL + markdown 片段；出站路径白名单与文件名校验在零请求处拦截 |
+| onedev_attach | attachment（无 action 开关，1 槽） | 取值子形状：`{ref}` 清单 / `{ref, attachmentPath}` 上传（`octet-stream`，≤64MB）/ `{attachmentUrl, outputPath}` 下载落盘（64MiB 限流 + sha256 + 同源白名单）；upload/download 键混用零请求 VALIDATION |
+| onedev_migrate | migrate（无 action 开关，1 槽） | 工单/评论迁移：`dryRun:true`（默认）只读计划（零写）；`dryRun:false` + `confirm` 与 `targetProject`/`targetRef` 精确匹配后 apply（marker 幂等、引用重写绝不留裸 `#N`）；comment scope `deleteSource` / `tombstone`（默认 false；`tombstone:true` 需 `deleteSource:true`） |
 
 ### 次级动作的已实测细节（五面拆出后仍逐条保留）
 

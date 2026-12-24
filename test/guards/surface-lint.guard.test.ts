@@ -124,11 +124,11 @@ function writeRows(root: string, next: Array<Record<string, unknown>>) {
 }
 
 describe("真实仓：三谓词恒绿（既不是恒红，也不是空跑）", () => {
-	it("P1/P2/P3 全绿，且槽数 / 举证行数都是 24（空集恒真会在这一步现形）", () => {
+	it("P1/P2/P3 全绿，且槽数 / 举证行数都是 25（空集恒真会在这一步现形）", () => {
 		const verdict = runLint();
 		expect(verdict.ok, JSON.stringify(verdict.groups.map((g) => g.problems))).toBe(true);
 		expect(verdict.groups.map((g) => g.id)).toEqual(["P1", "P2", "P3"]);
-		expect(verdict.counts).toEqual({ slots: 24, rows: 24 });
+		expect(verdict.counts).toEqual({ slots: 25, rows: 25 });
 		expect(verdict.groups.every((g) => g.problems.length === 0)).toBe(true);
 	});
 
@@ -251,7 +251,7 @@ describe("P3 词面谓词（⊇ 自己 / ⊅ 别人 的仓内可判面）", () =
 		actionTerms: slots.map((s) => splitSlot(s)[1]).filter((a) => a !== null),
 	});
 
-	it("真实仓：每个 keyword 都有仓内锚点、id 词在词面内、8 叶名 = onedev_<叶>", () => {
+	it("真实仓：每个 keyword 都有仓内锚点、id 词在词面内、9 叶名 = onedev_<叶>", () => {
 		expect(drawer.appId).toBe("onedev");
 		expect(drawer.keywords.length).toBeGreaterThan(0);
 		expect(lexiconVerdict(realInput())).toEqual([]);

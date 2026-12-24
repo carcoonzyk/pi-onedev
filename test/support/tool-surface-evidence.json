@@ -218,6 +218,15 @@
 			"sameRunContext": "同上；64MB 结构约束 + octet-stream 上传（json 会被 415 拒）",
 			"sameFailureSemantics": "VALIDATION（超限 / 类型）+ NOT_FOUND + WIRE_HYGIENE + UPSTREAM",
 			"lexicalClosure": "附件 / 上传 / 下载链接（结构约束独占，故独立成叶）"
+		},
+		{
+			"slot": "onedev_migrate",
+			"leaf": "migrate",
+			"tool": "onedev_migrate",
+			"action": null,
+			"sameRunContext": "同上；跨工单/跨项目批量迁移（dry-run 只读计划；apply 需 confirm 精确门，读快照→写目标→幂等 marker 复用）",
+			"sameFailureSemantics": "VALIDATION（形状 / confirm / 互斥）+ AUTH + NOT_FOUND + UPSTREAM；附件失败记 attachmentFailures 不中断",
+			"lexicalClosure": "迁移 / 搬工单 / 复制工单 / 迁移计划"
 		}
 	]
 }

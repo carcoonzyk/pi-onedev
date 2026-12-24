@@ -188,14 +188,14 @@ describe("成员资格：技能面里每个 onedev_* 都在注册面内（债务
 	});
 });
 
-describe("速查表：首列实名 == 注册面 8 叶（多列=幻影、少列=缺项）", () => {
+describe("速查表：首列实名 == 注册面 9 叶（多列=幻影、少列=缺项）", () => {
 	it("SKILL.md 表的工具名集合逐位等于 EXPECTED_ONEDEV_TOOLS", () => {
 		expect(tableToolNames(docOf("skills/pi-onedev/SKILL.md").text)).toEqual([
 			...EXPECTED_ONEDEV_TOOLS,
 		]);
 	});
 
-	it("SKILL.md 覆盖轴：8 个叶名全部出现在正文（防悄悄删行只剩表头）", () => {
+	it("SKILL.md 覆盖轴：9 个叶名全部出现在正文（防悄悄删行只剩表头）", () => {
 		const seen = new Set(scanToolNames(docOf("skills/pi-onedev/SKILL.md").text).map((h) => h.name));
 		expect([...EXPECTED_ONEDEV_TOOLS].filter((n) => !seen.has(n))).toEqual([]);
 	});

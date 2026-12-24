@@ -101,9 +101,9 @@ describe("guard: outputSchema 声明（决策 3A 的两档粒度）", () => {
 		}
 	});
 
-	it("其余 7 叶用**同一份**基础信封（逐字段全等 ⇒ 不是各写一套）", () => {
+	it("其余 8 叶用**同一份**基础信封（逐字段全等 ⇒ 不是各写一套）", () => {
 		const others = surface.tools.filter((t) => t.name !== "onedev_frontier").map((t) => t.name);
-		expect(others.length, "除 onedev_frontier 之外必须还有工具（否则本条退化成空集恒真）").toBe(7);
+		expect(others.length, "除 onedev_frontier 之外必须还有工具（否则本条退化成空集恒真）").toBe(8);
 		const base = JSON.stringify(schemaOf(others[0] ?? ""));
 		for (const name of others) {
 			expect(propertyKeys(schemaOf(name)), `${name} 的基础信封键集`).toEqual(ENVELOPE_KEYS);

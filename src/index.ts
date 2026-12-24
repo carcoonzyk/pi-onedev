@@ -2,7 +2,7 @@
  * pi-onedev — OneDev integration for the Pi coding agent (v2 现代化分层架构).
  *
  * Tool surface (真相源 = `./tool-surface.ts`；传输默认 = UDS/daemon，pi-onedev#175):
- *   8 叶（`#204` resolution 13558 §3 的 24 槽 × 8 叶终态；`onedev_act` 已按 #214 五面拆出）:
+ *   9 叶（`#204` resolution 13558 §3 的 24 槽 × 8 叶终态 + 第 9 叶 migrate（#195/#196 移植）；`onedev_act` 已按 #214 五面拆出）:
  *     - onedev_issue    : 工单生命周期与子母工单（Sub-issues）树状全景中枢
  *     - onedev_comment  : 工程留痕与施工事实唯一锚点
  *     - onedev_frontier : Wayfinder 就绪前沿探针（无阻塞待认领叶子工单；原名 ready 硬改名）
@@ -11,6 +11,7 @@
  *     - onedev_plan     : 迭代 / 项目 / 工时 / 审计
  *     - onedev_meta     : 环境自检（context）与契约自省（schema）
  *     - onedev_attach   : 工单附件（上传 / 清单 / 下载落盘；octet-stream，64MB）
+ *     - onedev_migrate  : 工单/评论迁移（dry-run 计划 + confirm 闸门 apply）
  *   内部模块 `./codemode.ts`（批量编排；**不进任何声明面**；pi-onedev#218 / 决策 #13558 §6）:
  *     - decompose / getTree / closeBatch 是 `onedev_issue` 三条批量路径（create.subIssues /
  *       get(method:"get_sub_issues") / close.refs）的**内部实现**：不注册工具、不进 golden、
@@ -30,6 +31,7 @@ import { registerBuildTool } from "./tools/build.js";
 import { registerCommentTool } from "./tools/comment.js";
 import { registerIssueTool } from "./tools/issue.js";
 import { registerMetaTool } from "./tools/meta.js";
+import { registerMigrateTool } from "./tools/migrate.js";
 import { registerPlanTool } from "./tools/plan.js";
 import { registerPullTool } from "./tools/pull.js";
 import { registerFrontierTool } from "./tools/ready.js";
@@ -98,6 +100,7 @@ export default function register(api: ExtensionAPI): void {
 	registerPlanTool(api);
 	registerMetaTool(api);
 	registerAttachTool(api);
+	registerMigrateTool(api);
 
 	// 用户命令（**不是** Agent 工具）：只读全链体检；文本进 ui.notify，--json 走
 	// stdout/文件机器出口（pi-onedev#176 / #182）。

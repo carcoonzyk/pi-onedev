@@ -8,7 +8,7 @@
 
 OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `https://www.onedev.test`.
 
-## Tool surface — 8 叶 / 24 能力槽（唯一注册面）
+## Tool surface — 9 叶 / 25 能力槽（唯一注册面）
 
 `pi-onedev#214` 按 `#204` 的 24×8 表完成五面拆出：聚合工具 act 退场，工具面是 **8 叶**。本文档里出现的每一个 `onedev_*` 名字都必须落在这 8 个之内：守卫 `test/guards/docs-tool-names.guard.test.ts` 会全量抽取本文档的工具名并与 `EXPECTED_ONEDEV_TOOLS`（`src/tool-surface.ts`，由 `src/tool-surface-map.ts` 的 `LEAF_TOOL_NAMES` 派生）求成员资格，写错名字当场点名 `docs/agents/issue-tracker.md:<行>`。
 
@@ -22,6 +22,7 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 | `onedev_plan` | 4 | 迭代 / 项目 / 工时 / 审计 | `iterations` `projects` `worklog` `audit` |
 | `onedev_meta` | 2 | 环境自检与契约自省 | `context` `schema` |
 | `onedev_attach` | 1 | 附件上传 / 回取清单 / 下载落盘 | —（`ref` / `attachmentPath` / `attachmentUrl`+`outputPath`） |
+| `onedev_migrate` | 1 | 工单/评论迁移（dry-run 计划 + confirm 闸门 apply） | —（`scope` / `mode` / `refs` / `targetProject` / `targetRef` / `commentIds` / `deleteSource` / `tombstone` / `dryRun` / `includeAttachments` / `confirm`） |
 
 ## Hard facts — 踩过就会再踩
 
@@ -184,6 +185,22 @@ await onedev_issue({action:"create", project:"<归属项目>", title:"Map 2", fi
 - **审计流的 `data` 是多态载荷**：每条 change 形如 `{id, date, data:{"@type":"Issue<X>ChangeData",...}, issueId, userId}`（`@ManyToOne` 被改名成 `issueId`/`userId`，**没有** user 对象）。`IssueDescriptionChangeData` 带**整篇正文** ⇒ 插件只回字符数；未知 `@type` 标 `unknown:true` 并列出字段名。
 - **工时面是订阅特性（406 ≠ 失败）**：`POST /issues/{id}/own-estimated-time`（体是**裸 JSON 整数**）与 `POST /issue-works`（体是**扁平 FK** `{issueId,userId,minutes,note}`，嵌套 `{issue:{id}}` 会 400 `Unrecognized field`）都要「订阅 + 项目时间跟踪」；`GET /issues/{id}/works` 反而**不查订阅**（读得到、写不了是常态）。406 由 `capability.ts` 翻译成能力缺口；403 走错误信封 `code:"AUTH"`。
 - **自省分权限层**（`#73` 一手实测）：`/tod/get-valid-issue-fields` / `get-valid-issue-links` / `get-issue-query-description` 只要求登录；`/tod/get-commit-message-requirement` 还要 `canWriteCode`；`/settings/issue` **要管理员**（非管理员 403）。`/tod` 的字段枚举只以散文形式躺在 `description`（`Expects one of: A, B`），结构化值与色值只在 `/settings/issue.fieldSpecs[].choiceProvider.choices[]` ⇒ 插件分层自省并标明 `choicesSource: "issue-setting" | "description"`。`/tod/get-issue-query-description` 实测 10.9KB ⇒ 默认只回 4000 字符（`maxChars` 可调，上限 20000）。
+
+### `onedev_migrate` — 迁移（194a dry-run + 194b apply）
+
+`onedev_migrate(scope:"issue"|"comment", mode:"copy"|"relocate", refs, targetProject | targetRef, ...)`。决议 #189 的契约：**不改服务端 ⇒ 只有「复制 + 退役」，没有 move**（无 `movedTo` stub、无编号延续）；`relocate` = 复制成功后关源单 + 源单留指针评论，**永不删除源单**。
+
+- **保真度（写死在工具 description）**：零损失 = 标题/正文/confidential/字段/评论正文/原作者（admin token）/链接/附件字节/父子树/迭代/预估工时/状态；降级 = 编号（重新发号）/提交时间/提交人/评论时间/变更历史/工作日志（一律文本化）；不可得 = `movedTo` stub、评论 `date` 原值、原子性、附件物理搬移。
+- **dry-run 报告分节**（一次只读计划，**零 POST/PUT/DELETE**）：`fields / states / links / comments / attachments / refs / scheduling / degradations / blockers`，另有 `idempotency`（marker + 只读预检结果）与 `writes:{performed:0, planned}`。`comments` 复用 #191 的 `(date,id)` 升序；`attachments` 复用 #192 的 markdown 引用清单；`scheduling` 给源迭代（按服务端 `isSelfOrAncestorOf` 判据标 `targetCompatible`）与 `ownEstimatedTime`（`visible:false` ⇒ 降级项）。
+- **引用（#189 Q2=A）**：集合内 `#N` 改写为新号（dry-run 目标号未知 ⇒ 记 `unresolved` 并限定为源项目）；集合外一律限定为 `{project}#{N}`。**绝不允许裸 `#N` 落到目标项目**——裸号不会悬空，它会静默错指到目标项目里真实存在的另一个工单。报告 `refs:{rewritten,qualified,unresolved,ambiguous,typedQualified}` + 明细前 50 条（`details[].ambiguous` / `details[].typed`）。
+- **什么算裸号：以 OneDev 渲染权威为准，不自己发明判据**（server-core `entityreference/ReferenceUtils.java:28` 的 PATTERN，实现在 `src/migrate/ref-context.ts`）。三条推论：① 前缀是 `^|\W+`，且 Java 默认 `\W` 是 **ASCII** ⇒ 只有 ASCII 词字符前缀（`a#1` / `other/x#1`）算已限定；`问题-#7`、`(#7)`、`:#7`、`"#7"` **都会被渲染成当前项目引用**，必须限定（把它们当"不是裸号"跳过 = 静默错指）。② `build #3` / `workspace #4` / `pr #5` / `pull request #6` 是 build/workspace/PR 引用，**不是 issue 号** ⇒ 只做**带映射限定** `build {project}#3`（权威 PATTERN 允许 type 组与 projectPath 组并存），并计入 `typedQualified`；**绝不**按 issue 映射改号（build 3 → issue 500 是把事实写错），也**绝不**跳过（跳过会让它落进目标项目后指向目标项目的 build #3，与裸号同构的静默错指，评审 P2-1）；`issue #42` 仍是 issue 号。③ `IGNORED_TAGS={code,a}` ⇒ 围栏/行内代码里的 `#N` 不改；链接目标 `[x](#7)`、链接定义与裸 URL 的 `#7` 是 href 不是正文，改了会写坏 URL。④ 全十进制 `#123` / `#123456` 形似 CSS 颜色 ⇒ **照旧安全限定**（方向安全：只过度限定、不错指），但单独记 `ambiguous: "hex-color-like"`，不静默改写。**标记口径与实现严格对齐**：6 位无条件标；3 位**只在紧邻冒号（`color: #123` 这种 CSS 声明分隔符）时**标——否则任何三位工单号（`#196`）都会被刷成噪声。
+- **规格缺失**（目标没有该字段 / 枚举值 / 状态 / 链接规格）⇒ 只进报告项，**不抛错、不自动创建**。链接的 specId↔name 无 REST 读口（`/~api/link-specs` 404，`/tod/get-valid-issue-links` 只给名字）⇒ `links.verified:false` + degradation，apply 前人工核对。
+- **幂等**：目标正文写 `<!-- pi-onedev:migrated-from:{project}#{number}:{sha8} -->`（sha8 = 源快照稳定摘要）；重跑按 marker 只读预检命中即 `action:"reuse"`，源已变（同号不同 sha8）⇒ `action:"conflict"` + blocker，绝不静默覆盖。
+- **安全默认**：`dryRun` 默认 **true**；写入需 `dryRun:false` + `confirm` **与解析出的目标精确相等**（issue = 解析后的 targetProject 路径，comment = 解析后的 `{project}#{number}`）；缺/错 confirm ⇒ `VALIDATION` 且**零写入**。
+- **apply 写入顺序**（issue）：读快照（评论按 `(date,id)` 升序）→ 幂等预检（marker 命中复用，sha8 不同 ⇒ `CONFLICT` 拒绝覆盖）→ 建单（先写全限定正文 + marker，零裸号；**同一步内** 按同 fork root 排期 `POST /issues/{id}/iterations` + 预估工时 `POST /issues/{id}/own-estimated-time`）→ 附件复制（下载 → `POST /issues/{id}/attachments/{name}` 重上传到**目标** issue group）→ 引用改写 → 评论逐条 POST（管理员 token ⇒ `userId` = 原作者；否则本人 + 首行 `> 原作者 user#id · 时间`）→ 链接 POST（未迁移对端保持跨项目原生链接，方向/specId 不变；**同 `(source,target,specId)` 的已有边跳过**并计入 `links.existingSkipped`，幂等重跑不重复建边）→ 状态**一次** `/state-transitions`（无同名状态/规格不可读 ⇒ 跳过并报告）→ provenance 写回正文尾部 → `relocate` 关闭源单 + 指针评论（**永不删除源单**）。单个附件失败记 `attachmentFailures` 并保留源 URL，迁移继续（`status:"partial"`）；迭代跨 fork root / `ownEstimatedTime` 不可见 ⇒ 不写、只报告（同样计入 `warnings`）。
+  - 与 #194 §3 的一处**有据**调整：附件复制排在评论**之前**——URL 映射必须先于评论正文成形，否则只能事后编辑已发布的评论（管理员 token 下那些评论的作者是原作者，策略层不允许改他人的文）。
+- **comment scope**：附件先复制进**目标 issue** 的 group 再改 URL → 目标单逐条 POST（marker `<!-- pi-onedev:migrated-comment-from:{ref}:{id} -->` 命中即跳过）→ `deleteSource:true` 即复制后**直接硬删**源条（pi-onedev#243 已去掉环境门；已搬过但源条还在的，续跑时补删）；墓碑**默认不写**（`tombstone` 默认 `false`），仅 `tombstone:true`（必须配 `deleteSource:true`，否则 VALIDATION）时**先写墓碑再硬删**。
+- **半迁移信封**：中途失败时错误信封的 `details.partial` 点名 `failedStep / completedSteps / pendingSteps / resume{marker,targetRef}`（续跑按 marker；目标正文任何时刻都没有裸 `#N`）。
 
 ## Wayfinding operations
 

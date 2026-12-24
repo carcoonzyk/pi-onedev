@@ -13,7 +13,8 @@
 | `onedev_build` | 构建状态与日志（无 action 开关） | 同上 |
 | `onedev_plan` | iterations / projects / worklog / audit | 同上 |
 | `onedev_meta` | 环境自检（`context`: whoami/health/config）/ 契约自省（`schema`） | 同上 |
-| `onedev_attach` | 二进制附件上传（无 action 开关） | 同上 |
+| `onedev_attach` | 工单附件（上传 / 清单 / 下载落盘，无 action 开关） | 同上 |
+| `onedev_migrate` | 工单/评论迁移（dry-run 计划 + confirm 闸门 apply，无 action 开关） | 同上 |
 
 ## 操作指引
 
@@ -266,3 +267,14 @@ npm run gen:golden   # scripts/gen-tool-surface-golden.mjs
 | --- | --- |
 | 加载后工具不出现 | 检查 `package.json` 的 `pi.extensions` 与 `exports` 是否一致；`npm run build` 是否产出了 dist |
 | gate 红 | 先看 vitest 输出里 toolkit-guard 三断言哪条失败，按断言语义定位 |
+
+### 工单/评论迁移 onedev_migrate（#195/#196/#243 移植）
+
+`onedev_migrate({scope, refs, ...})` 是第 9 叶，**无 action 开关**：
+
+- **`dryRun:true`（默认）**：只读计划（`plan`/`refs`/`provenance` 模块**零 POST/PUT/DELETE**，守卫 `test/guards/migrate-dry-run.guard.test.ts` 以 AST 扫描钉死）；报告分节 `fields/states/links/comments/attachments/refs/scheduling/degradations/blockers/idempotency/writes{performed:0,planned}`。
+- **`dryRun:false`**：必须 `confirm` 与解析出的目标**精确相等**（issue = `targetProject`，comment = `targetRef`）；缺/错 ⇒ `VALIDATION` 且零写入。
+- **issue scope**：`mode: "copy"`（默认）| `"relocate"`（复制后关源单 + 指针评论，**永不删除源单**）；`includeAttachments` 默认 true；引用改写：集合内 `#N` 改写为新号，集合外/类型化引用限定为 `{project}#{N}`，代码围栏/链接目标不改，绝不留裸 `#N`；marker `<!-- pi-onedev:migrated-from:{project}#{number}:{sha8} -->` 幂等（同号不同 sha8 ⇒ `CONFLICT` 拒绝覆盖）；写入顺序：读快照 → 幂等预检 → 建单（含迭代排期/预估工时）→ 附件 → 引用改写 → 评论（`(date,id)` 升序）→ 链接（同 `(source,target,specId)` 已有边跳过）→ 状态一次 → provenance → relocate；单个附件失败记 `attachmentFailures` 不中断（`status:"partial"`）。
+- **comment scope**：`refs` 恰一条源工单，`commentIds` 必填；marker `<!-- pi-onedev:migrated-comment-from:{ref}:{id} -->` 命中即跳过；`deleteSource:true` 即复制后硬删源评论（无环境门）；`tombstone` 默认 `false`，仅 `tombstone:true`（必须配 `deleteSource:true`，否则 VALIDATION）时先写墓碑评论（含被删 id/作者/时间，不含原文）再硬删。
+- 半迁移信封：`details.partial` 点名 `failedStep / completedSteps / pendingSteps / resume{marker,targetRef}`。
+- 守卫：`test/guards/migrate-dry-run.guard.test.ts`（读写域 AST 闭包）+ `test/migrate-{plan,apply-issue,comment-move,provenance,refs,tool-contract}.test.ts`。

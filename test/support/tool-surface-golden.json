@@ -1206,6 +1206,133 @@
 				"additionalProperties": true,
 				"description": "基础输出信封：成功时是载荷对象；裸文本/数组载荷装进 text；失败时是 {status,code,message,hint?} 错误信封"
 			}
+		},
+		{
+			"name": "onedev_migrate",
+			"label": "OneDev Migrate",
+			"description": "onedev_migrate(...) — 工单/评论迁移：dry-run 计划与确认写入。scope issue|comment，mode copy|relocate（仅 issue）；dryRun 默认 true（零写入计划），写入需 dryRun:false + confirm 与 targetProject|targetRef 精确相等。保真度：零损失=标题/正文/confidential/字段/评论正文/原作者/链接/附件字节/父子树/迭代排期(同 fork root)/预估工时/状态；降级=编号/提交时间/提交人/评论时间/评论编辑历史/变更历史/工作日志；不可得=movedTo stub/原子性。引用改写：集合内 #N → 新号，集合外与类型化引用限定为 {project}#{N}。写入顺序：读快照→幂等预检(marker 复用)→建单→附件→引用改写→评论((date,id) 升序)→链接(同 (source,target,specId) 已存在则跳过)→状态→provenance→relocate(关源单+指针评论，永不删源单)。comment scope 的 deleteSource:true 即复制后硬删源评论；墓碑默认不写，仅 tombstone:true（必须配 deleteSource:true）先写墓碑评论（含被删 id/作者/时间，不含原文）再硬删。失败面：VALIDATION / AUTH / NOT_FOUND / UPSTREAM。",
+			"promptSnippet": "OneDev migrate: dry-run plan, apply on confirm",
+			"parameters": {
+				"type": "object",
+				"properties": {
+					"scope": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "issue"
+							},
+							{
+								"type": "string",
+								"const": "comment"
+							}
+						],
+						"description": "迁移对象；默认 issue"
+					},
+					"mode": {
+						"anyOf": [
+							{
+								"type": "string",
+								"const": "copy"
+							},
+							{
+								"type": "string",
+								"const": "relocate"
+							}
+						],
+						"description": "issue scope：copy(默认) | relocate(复制后退役源单，永不删源单)"
+					},
+					"refs": {
+						"anyOf": [
+							{
+								"type": "string"
+							},
+							{
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							}
+						],
+						"description": "源引用：issue scope 为一张或多张；comment scope 恰为一条源工单引用"
+					},
+					"targetProject": {
+						"type": "string",
+						"description": "issue scope：目标项目完整扁平路径"
+					},
+					"project": {
+						"type": "string",
+						"description": "裸引用（#12/12）的项目作用域；完整 projectPath#N 可省"
+					},
+					"commentIds": {
+						"type": "array",
+						"items": {
+							"type": "number"
+						},
+						"description": "comment scope：要迁移的评论 id 列表"
+					},
+					"targetRef": {
+						"type": "string",
+						"description": "comment scope：目标工单引用"
+					},
+					"deleteSource": {
+						"type": "boolean",
+						"description": "comment scope：复制后直接硬删源评论（不再需要环境门）"
+					},
+					"tombstone": {
+						"type": "boolean",
+						"description": "comment scope：仅 deleteSource:true 时可传；默认 false 不写墓碑，true 时先写墓碑评论再硬删",
+						"default": false
+					},
+					"dryRun": {
+						"type": "boolean",
+						"description": "默认 true（零写入计划）；false 需 confirm 精确匹配",
+						"default": true
+					},
+					"includeAttachments": {
+						"type": "boolean",
+						"description": "默认 true：正文/评论附件一并列入迁移计划",
+						"default": true
+					},
+					"confirm": {
+						"type": "string",
+						"description": "写入确认串：issue=targetProject 原值，comment=targetRef 原值"
+					},
+					"account": {
+						"type": "string",
+						"description": "Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+					}
+				}
+			},
+			"executeArity": 3,
+			"executeDigest": "e7680633f2040c10db67fe012ea2725b537f93c797158060398bb16d7b681fab",
+			"exposure": "deferred",
+			"outputSchema": {
+				"type": "object",
+				"properties": {
+					"text": {
+						"type": "string",
+						"description": "非 JSON 载荷的原文（裸错误字符串 / 数组载荷一律装进这个键，避免输出不是对象）"
+					},
+					"status": {
+						"type": "string",
+						"description": "错误信封：恒为 \"error\"（成功载荷不带该键）"
+					},
+					"code": {
+						"type": "string",
+						"description": "错误信封：机器可分支的错误码"
+					},
+					"message": {
+						"type": "string",
+						"description": "错误信封：面向人的成品文案"
+					},
+					"hint": {
+						"type": "string",
+						"description": "错误信封：可选的行动指引"
+					}
+				},
+				"additionalProperties": true,
+				"description": "基础输出信封：成功时是载荷对象；裸文本/数组载荷装进 text；失败时是 {status,code,message,hint?} 错误信封"
+			}
 		}
 	]
 }

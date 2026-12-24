@@ -256,7 +256,7 @@ describe("轴3 · 旧名硬切：注册面 / 真相源 / 抽屉清单三处一�
 		const surface = await import("../../dist/tool-surface.js");
 		expect([...surface.EXPECTED_ONEDEV_TOOLS]).not.toContain("onedev_act");
 		expect([...surface.EXPECTED_ONEDEV_TOOLS]).not.toContain("onedev_ready");
-		expect([...surface.EXPECTED_ONEDEV_TOOLS]).toHaveLength(8);
+		expect([...surface.EXPECTED_ONEDEV_TOOLS]).toHaveLength(9);
 	});
 
 	it("抽屉清单（AppManifest.tools）也不含旧名（模型在抽屉里看不到它）", () => {
@@ -281,11 +281,11 @@ describe("轴3 · 旧名硬切：注册面 / 真相源 / 抽屉清单三处一�
 		} finally {
 			delete (globalThis as unknown as Record<symbol, unknown>)[Symbol.for("pi-app-drawer.v1")];
 		}
-		expect(registered.length).toBe(8);
+		expect(registered.length).toBe(9);
 		const tools = manifests[0]?.tools ?? [];
 		expect(tools).not.toContain("onedev_act");
 		expect(tools).not.toContain("onedev_ready");
-		expect(tools).toHaveLength(8);
+		expect(tools).toHaveLength(9);
 	});
 });
 

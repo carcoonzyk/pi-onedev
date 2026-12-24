@@ -121,6 +121,7 @@ const LEAF_KEYWORDS: Readonly<Record<ToolSurfaceLeaf, readonly string[]>> = Obje
 	plan: Object.freeze(["迭代", "排期", "项目", "工时", "审计流水", "iteration", "worklog"]),
 	meta: Object.freeze(["字段池", "查询语法", "自检", "link spec", "schema"]),
 	attach: Object.freeze(["附件", "上传", "下载链接", "attachment", "upload"]),
+	migrate: Object.freeze(["迁移", "搬工单", "复制工单", "迁移计划", "migrate"]),
 });
 
 /**

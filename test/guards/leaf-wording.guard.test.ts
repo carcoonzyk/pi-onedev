@@ -148,14 +148,14 @@ beforeAll(async () => {
 	input = await captureWording();
 });
 
-describe("真实仓：8 叶词面 P0 口径全绿（App + 8 叶 R1–R4）", () => {
-	it("judgeWording 零 problem，且 8 叶槽与注册面同域", () => {
+describe("真实仓：9 叶词面 P0 口径全绿（App + 9 叶 R1–R4）", () => {
+	it("judgeWording 零 problem，且 9 叶槽与注册面同域", () => {
 		const problems = judgeWording({ ...input, scent });
 		expect(problems, problems.join("\n")).toEqual([]);
 		expect(Object.keys(input.manifest.leafKeywords ?? {}).sort()).toEqual(
 			[...input.toolNames].sort()
 		);
-		expect(input.toolNames).toHaveLength(8);
+		expect(input.toolNames).toHaveLength(9);
 		// 判据来自抽屉现役词表（不写死数字：词表扩展不该让本守卫红）。
 		expect(scent.SCENT_VERBS.length).toBeGreaterThan(0);
 	});
