@@ -135,7 +135,7 @@ await onedev_issue({action:"create", project:"<归属项目>", title:"Map 2", fi
 
 - `add`: `ref` + `content`（markdown）
 - `list`: `ref` + `limit`（窗口大小，默认 50，**客户端上限 200**；超上限或非法值 ⇒ VALIDATION 响亮报错，绝不静默钳制）+ 可选 `order:"asc"`(默认，最早在前) | `"desc"`（最新在前，直接读长命工单/地图的尾部裁决）+ 可选 `offset`（0-based 窗口起点，作用在 `order` 排序**之后**；超出总数返空集而非从头重来）
-  - 返回 `{order, offset, limit, totalCount, returned, truncated, nextOffset, comments, hint?}`（不再是裸数组）；窗口未覆盖全部评论时 `truncated:true` + `hint` 指路。服务端 `GET /issues/{id}/comments` **不接受 offset/count**（#88 实测），窗口只能在客户端做——**不承诺带宽优化**，省的是上下文
+  - 返回 `{order, sort:"created", offset, limit, totalCount, returned, truncated, nextOffset, comments, hint?}`（不再是裸数组；客户端 `(date,id)` 全序排序，`desc` 为精确逆序；评论项含 `revisionCount`/`edited`，#191）；窗口未覆盖全部评论时 `truncated:true` + `hint` 指路。服务端 `GET /issues/{id}/comments` **不接受 offset/count**（#88 实测），窗口只能在客户端做——**不承诺带宽优化**，省的是上下文
 
 ### `onedev_frontier` — 就绪前沿
 

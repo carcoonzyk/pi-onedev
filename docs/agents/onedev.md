@@ -33,10 +33,10 @@
 
 - `onedev_issue action=list` 单批 count 与调用方期望条数 `limit` 解耦（#39 / #40）：未传 `offset` 时客户端自动翻页拉满 `limit`（单批请求 count 限制在服务端上限 100，跨页无缝拼接）；
 - **评论 list 的客户端窗口化（#83）**：服务端 `GET /issues/{id}/comments` **不接受** `offset`/`count`（IssueResource 无分页参数，#88 实测），返回**全量数组** ⇒ 窗口化只能在客户端做，**省的是上下文而不是带宽**（服务端仍回全量）。
-  - `order`: `"asc"`（默认，最早在前，与旧行为逐条 id 相等）| `"desc"`（最新在前，直接读长命工单/地图的**尾部裁决**）；
+  - `order`: `"asc"`（默认，最早在前，与旧行为逐条 id 相等）| `"desc"`（最新在前，直接读长命工单/地图的**尾部裁决**）；排序键是客户端建立的 `(date, id)` 升序全序（`date` 缺失/非法 ⇒ 排最前，`id` 兜底），`desc` 是它的**精确逆序**（#191）；
   - `offset`: 0-based 窗口起点，作用在 `order` 排序**之后**；超出总数 ⇒ 返回空集（**不**退化成从头重来）；
   - `limit`: 窗口大小，默认 50，客户端上限 `MAX_COMMENT_WINDOW=200`；超上限或非正整数 ⇒ `code: VALIDATION` **响亮报错**（绝不静默钳制）；
-  - 返回形状：`{order, offset, limit, totalCount, returned, truncated, nextOffset, comments, hint?}`。`truncated` 是**单一真相**：`truncated ⇔ returned < totalCount`（窗口没覆盖全部评论），此时 `hint` 给出续读 offset 与 `order:"desc"` 提示；`nextOffset` 为当前顺序下的下一窗口起点（`null`=该方向已无更多）。
+  - 返回形状：`{order, sort:"created", offset, limit, totalCount, returned, truncated, nextOffset, comments, hint?}`；评论项含 `revisionCount` / `edited`（`revisionCount > 0`，缺失按 0）。`truncated` 是**单一真相**：`truncated ⇔ returned < totalCount`（窗口没覆盖全部评论），此时 `hint` 给出续读 offset 与 `order:"desc"` 提示；`nextOffset` 为当前顺序下的下一窗口起点（`null`=该方向已无更多）。
 - `onedev_issue` 的 `list` 参数显式暴露可选的 `offset` 参数（0-based）；传入 `offset` 时为**单页窗口**语义：只发一次 GET（offset+count），单页 count 依然安全钳制在 <= 100，超限时在响应 `hint` 字段说明；不做续页循环。
 - **列表完整性契约（#112）**：所有列表类响应统一带 `{returned, truncated, nextOffset}`，判据的单一真相在 `src/list-envelope.ts`。
   - `onedev_issue list` 返回 `{returned, truncated, nextOffset, issues, hint?}`；**旧字段 `total` 已删**（它的值只是返回条数，冒充「一共有几条」）。

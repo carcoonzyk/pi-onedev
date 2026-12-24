@@ -24,7 +24,7 @@
  *   3. 窗口在排序**之后**切：`desc offset:0 limit:N` = 最新 N 条且 newest-first
  *   4. `CommentBrief.revisionCount/edited`（= `revisionCount > 0`；缺失按 0）+ 顶层 `sort:"created"`
  *   5. 上游物理顺序无关（两种洗牌 ⇒ 逐条 id 相等）
- *   6. 不新增 `sort` 参数（schema 无此键；伪造 `sort:"server"` 不改变结果）
+ *   6. 不新增 `sort` 参数（schema 无此键；伪造 `sort:"server"` ⇒ `VALIDATION` 点名 `sort`，按 #216 参数面硬拒）
  */
 import http from "node:http";
 import { describe, expect, it } from "vitest";
