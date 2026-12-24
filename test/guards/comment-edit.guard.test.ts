@@ -603,7 +603,7 @@ describe("guard: onedev_comment action=edit 锚点编辑（pi-onedev#193）", ()
 		);
 	});
 
-	it("轴E10 · 互斥与形状：同传 / 空数组 / 空锚点 / oldText===newText / 空正文 ⇒ **零 HTTP**", async () => {
+	it("轴E9 · 互斥与形状：同传 / 空数组 / 空锚点 / oldText===newText / 空正文 ⇒ **零 HTTP**", async () => {
 		const cases: { label: string; params: Record<string, unknown>; needle: string }[] = [
 			{
 				label: "content + edits 同传",
@@ -640,7 +640,7 @@ describe("guard: onedev_comment action=edit 锚点编辑（pi-onedev#193）", ()
 		}
 	});
 
-	it("轴E10b · 长度预检：最终正文 > 100,000 字符 ⇒ 拒绝且零写入（服务端会静默 abbreviate）", async () => {
+	it("轴E9b · 长度预检：最终正文 > 100,000 字符 ⇒ 拒绝且零写入（服务端会静默 abbreviate）", async () => {
 		// (a) content 整篇：零 HTTP
 		await withMock(seedOne("旧文\n"), async (tool, mock) => {
 			const payload = parseText(
@@ -671,7 +671,7 @@ describe("guard: onedev_comment action=edit 锚点编辑（pi-onedev#193）", ()
 		});
 	});
 
-	it("轴E11 · 参数宽容：JSON 字符串形态与单个对象形态都能编辑", async () => {
+	it("轴E10 · 参数宽容：JSON 字符串形态与单个对象形态都能编辑", async () => {
 		await withMock(seedOne("alpha\nbeta\n"), async (tool, mock) => {
 			const payload = await editWithEdits(tool, '{"oldText":"beta","newText":"BETA"}');
 			expect(payload.status, JSON.stringify(payload)).toBeUndefined();
@@ -685,7 +685,7 @@ describe("guard: onedev_comment action=edit 锚点编辑（pi-onedev#193）", ()
 		});
 	});
 
-	it("轴E12 · 成功路径：applied yes + deltas + sha256 + 更正评论含 `### 变更`", async () => {
+	it("轴E11 · 成功路径：applied yes + deltas + sha256 + 更正评论含 `### 变更`", async () => {
 		const SNAPSHOT = "## 结论\n旧结论。\n第二行。\n";
 		await withMock(seedOne(SNAPSHOT), async (tool, mock) => {
 			const payload = await editWithEdits(tool, [{ oldText: "旧结论。", newText: "新结论。" }], {

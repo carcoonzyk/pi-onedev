@@ -71,6 +71,10 @@ export interface AnchorEditPlan {
 export interface AnchorEditSite {
 	label: string;
 	param: string;
+	/** 整篇改写用的参数名（comment 面是 `content`，issue 面是 `description`）。 */
+	rewrite: string;
+	/** 只读查面提示（必须点名真实现场的工具与 action，如 `onedev_comment action=get`）。 */
+	inspectHint: string;
 }
 
 /** 1-based 行号（`offset` 处字符所在行）。 */
@@ -173,12 +177,12 @@ export function assertAnchorEditsShape(
 	if (!Array.isArray(edits))
 		throw validation(
 			`${site.param} 必须是数组（实际 ${typeof edits}）${at}`,
-			`形如 [{"oldText":"原文片段","newText":"替换文本"}]；整篇改写请用 content`
+			`形如 [{"oldText":"原文片段","newText":"替换文本"}]；整篇改写请用 ${site.rewrite}`
 		);
 	if (edits.length === 0)
 		throw validation(
 			`${site.param} 为空数组：没有任何锚点可编辑，是「静默无操作」形态（未发出任何写请求）${at}`,
-			"要么给出至少一条 {oldText,newText}，要么改用 content 整篇写入"
+			`要么给出至少一条 {oldText,newText}，要么改用 ${site.rewrite} 整篇写入`
 		);
 	edits.forEach((raw, i) => {
 		if (raw === null || typeof raw !== "object" || Array.isArray(raw))
@@ -200,7 +204,7 @@ export function assertAnchorEditsShape(
 		if (e.oldText === e.newText)
 			throw validation(
 				`${site.param}[${i}] 的 oldText 与 newText 完全相同：该 edit 写入必然「成功」但正文零变化${at}`,
-				"若只是想确认片段存在，请用 action=get；编辑请给出真正不同的 newText"
+				`${site.inspectHint}；编辑请给出真正不同的 newText`
 			);
 	});
 }
@@ -246,7 +250,7 @@ export function planAnchorEdits(
 				`${site.param}[${index}].oldText 命中 ${hits.length} 次（要求恰好 1 次）：${why}。锚点 «${preview(edit.oldText)}»。${
 					hits.length === 0 ? "最近锚点候选" : "命中位置"
 				}：${formatCandidates(named)}。全或无：正文逐字未变（未发出任何写请求）${at}`,
-				"锚点请带上足够上下文（整行 / 相邻行）以保唯一；要整篇改写请用 content"
+				`锚点请带上足够上下文（整行 / 相邻行）以保唯一；要整篇改写请用 ${site.rewrite}`
 			);
 		}
 		const hit = hits[0] as { start: number; end: number };
@@ -277,7 +281,7 @@ export function planAnchorEdits(
 	if (out === original)
 		throw validation(
 			`${site.param} 全部应用后正文与原文字节完全相同：这是一次「以为改了」的写入（服务端会 200 但 revisionCount 不动）${at}`,
-			"确认锚点与替换文本确实改变了正文；只想确认片段存在请用 action=get"
+			`确认锚点与替换文本确实改变了正文；${site.inspectHint}`
 		);
 
 	const deltas: AnchorEditDelta[] = ranges.map((r) => ({

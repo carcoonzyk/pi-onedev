@@ -76,7 +76,7 @@
 - **`revisionCount` 三用**：初读基线 / POST 前重读守卫（并发变更 ⇒ `VALIDATION`、`applied:"no"`、零写入）/ 写后 +1 效果证明；写后未 +1 ⇒ `applied:"unknown"` 且**不写更正评论**。
 - 失败信封带机器可读 `details.applied` ∈ `no | compensated | uncompensated | unknown`（`uncompensated` / `unknown` ⇒ 禁止重放）；更正评论失败时回滚补偿，`applied:"compensated"`。
 - 更正评论含 `## 【更正】` + 逐条 `### 变更` + 新文 sha256；`edits` 接受数组 / 单对象 / JSON 字符串形态。
-- 守卫：`test/anchor-edits.test.ts`（判据算法 10 例）+ `test/guards/comment-edit.guard.test.ts`（E1–E12 锚点轴）+ `test/guards/comments-lifecycle-compensation.guard.test.ts`（补偿）+ `test/guards/description-edits.guard.test.ts`（共享判据回归 15 例）。
+- 守卫：`test/anchor-edits.test.ts`（判据算法 10 例）+ `test/guards/comment-edit.guard.test.ts`（E1–E11；含 E9b 长度预检）+ `test/guards/comments-lifecycle-compensation.guard.test.ts`（补偿）+ `test/guards/description-edits.guard.test.ts`（共享判据回归 15 例）。
 
 ### 工单模板 template（#81）
 

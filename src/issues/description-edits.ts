@@ -11,12 +11,14 @@
  *   - `matchOffsets` / `anchorCandidates` 再导出（引擎算法面的断言入口）。
  *
  * ---------------------------------------------------------------------------
- * 相对 #42 的**有意变更**（差值只有一条）
+ * 相对 #42 的**有意变更**（两处收紧 + 一处匹配宽容；均不放宽任何冻结不变量）
  * ---------------------------------------------------------------------------
- * 匹配从 `exact-only` 变成 `exact-first + 仅每行行尾空白宽容`（等价 pi 的 `trimEnd`，
- * 不做 NFKC / 引号 / 破折号 / 空格映射）。三条冻结不变量原样保留：**重叠拒绝**、
- * **0 命中的候选行 + 1-based 行号**、**写入通道 `application/json`**（后者在
- * `src/issues/update.ts` 的唯一写入通道里，守卫轴 7 钉住）。
+ * 1. 匹配从 `exact-only` 变成 `exact-first + 仅每行行尾空白宽容`（等价 pi 的 `trimEnd`，
+ *    不做 NFKC / 引号 / 破折号 / 空格映射）；
+ * 2. 新增「全部应用后正文与原文字节相同」⇒ `VALIDATION`（净无变化批是「以为改了」的写入，
+ *    服务端会 200 但 revisionCount 不动；守卫轴 7）。
+ * 三条冻结不变量原样保留：**重叠拒绝**、**0 命中的候选行 + 1-based 行号**、
+ * **写入通道 `application/json`**（后者在 `src/issues/update.ts` 的唯一写入通道里，守卫轴 7 钉住）。
  */
 
 import {
@@ -47,7 +49,12 @@ export interface DescriptionEditPlan {
 
 /** issue 侧的现场标签（没有工单号时退化为 `issue`；错误文案仍点名 `descriptionEdits`）。 */
 function issueSite(at?: string): AnchorEditSite {
-	return { label: at ?? "issue", param: "descriptionEdits" };
+	return {
+		label: at ?? "issue",
+		param: "descriptionEdits",
+		rewrite: "description",
+		inspectHint: "只想确认片段存在请用 onedev_issue action=get",
+	};
 }
 
 /**

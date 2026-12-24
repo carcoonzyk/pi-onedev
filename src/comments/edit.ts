@@ -109,10 +109,8 @@ function markNoWrite<T>(fn: () => T): T {
 	}
 }
 
-/** 100,000 字符预检：服务端 `setContent` 是**静默 abbreviate**，不能等回读才发现。 */ function assertContentLength(
-	content: string,
-	commentId: number
-): void {
+/** 100,000 字符预检：服务端 `setContent` 是**静默 abbreviate**，不能等回读才发现。 */
+function assertContentLength(content: string, commentId: number): void {
 	if (content.length <= MAX_COMMENT_CONTENT_LEN) return;
 	throw validationError(
 		`评论 #${commentId} 的最终正文 ${content.length} 字符，超过服务端上限 ${MAX_COMMENT_CONTENT_LEN}（EntityComment.MAX_CONTENT_LEN）：服务端会**静默截断**，拒绝写入`,
@@ -153,7 +151,12 @@ export async function editComment(
 		);
 
 	// ---- 零 HTTP 前置（整篇路径的卫生/空正文/长度；锚点路径的解析与形状）----------
-	const site: AnchorEditSite = { label: `comment#${commentId}`, param: "edits" };
+	const site: AnchorEditSite = {
+		label: `comment#${commentId}`,
+		param: "edits",
+		rewrite: "content",
+		inspectHint: "只想确认片段存在请用 onedev_comment action=get",
+	};
 	let hygieneNotices: string[] = [];
 	let wholeContent: string | undefined;
 	if (hasContent) {
