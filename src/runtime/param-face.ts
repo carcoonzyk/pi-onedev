@@ -119,6 +119,7 @@ export const PARAM_FACE: Readonly<Record<string, ToolParamFace>> = {
 			project: [ANY],
 			ref: ["add", "list", "edit", "delete"],
 			content: ["add", "edit"],
+			edits: ["edit"],
 			commentId: ["edit", "delete"],
 			note: ["edit"],
 			reason: ["delete"],

@@ -23,7 +23,7 @@ export function registerCommentTool(api: ExtensionAPI): void {
 		name: "onedev_comment",
 		label: "OneDev Comment",
 		description:
-			"onedev_comment(action[, ...]) — 沉淀 OneDev 工单留痕中枢。action: add | list | edit | delete。触发场景：动手前立项、重大架构决策（ADR）、排障反转铁证与测试门禁证据沉淀。未沉淀至工单评论的技术推演生命周期为 0。edit 就地改正并**自动追加一条更正评论**（服务端编辑零审计，痕迹只能由本工具补）；delete **默认关闭**且删除后必留不含原文的墓碑。",
+			"onedev_comment(action[, ...]) — 沉淀 OneDev 工单留痕中枢。action: add | list | edit | delete。触发场景：动手前立项、重大架构决策（ADR）、排障反转铁证与测试门禁证据沉淀。未沉淀至工单评论的技术推演生命周期为 0。edit 就地改正并**自动追加一条更正评论**（服务端编辑零审计，痕迹只能由本工具补）；局部改请用 edits 锚点批（对原正文匹配、不增量、不重叠、行尾空白是唯一宽容项，且 revisionCount 作效果证明）；delete **默认关闭**且删除后必留不含原文的墓碑。",
 		promptSnippet: "OneDev issue comment & evidence anchor",
 		// pi-onedev#200：经应用抽屉按需露出（不常驻系统提示词）。
 		exposure: "deferred",
@@ -35,7 +35,13 @@ export function registerCommentTool(api: ExtensionAPI): void {
 			content: Type.Optional(
 				Type.String({
 					description:
-						"add/edit: 评论正文 (markdown 格式)。edit 时为**新正文**（裸字符串上线，不会被再包一层引号）",
+						"add/edit: 评论正文 (markdown 格式)。edit 时为**新正文**（裸字符串上线，不会被再包一层引号）；与 edits 互斥",
+				})
+			),
+			edits: Type.Optional(
+				Type.Unknown({
+					description:
+						"edit: 锚点外科编辑（与 content 互斥）。数组 [{oldText,newText}] / 单个 {oldText,newText} 对象 / JSON 字符串形态都接受。所有 edits 对**原评论正文**匹配（不增量）；`oldText` 必须恰好命中一次，重叠出现或命中区间重叠 ⇒ 拒绝；行尾空白是**唯一**宽容项（不做 NFKC / 引号 / 破折号映射），命中方式在 deltas[].matchedBy 里；原子：一次读 → 全或无 splice → 一次 POST",
 				})
 			),
 			commentId: Type.Optional(
@@ -91,12 +97,14 @@ export function registerCommentTool(api: ExtensionAPI): void {
 					return JSON.stringify(r, null, 2);
 				}
 				if (params.action === "edit") {
-					// 缺 content / 缺 reason 的结构化报错（VALIDATION 信封 + 点名哪个参数）由 ops 层统一发，
+					// 缺 content / edits 的结构化报错（+ 互斥、形状、长度前置）由 ops 层统一发，
 					// 工具层不另发裸字符串 —— 否则调用方要 parse prose 才能分支。
+					// `edits` 原样透传：ops 层负责参数宽容（数组 / 单对象 / JSON 字符串）。
 					const r = await lifecycleOps.editComment(cli, {
 						ref: params.ref,
 						commentId: params.commentId as number,
-						content: params.content ?? "",
+						content: params.content,
+						edits: params.edits,
 						note: params.note,
 						defaultProject: params.project,
 					});

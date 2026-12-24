@@ -23,6 +23,14 @@ export interface OneDevErrorOptions {
 	 * 只挂在错误对象上，不进 `errorEnvelope()`——信封形状是对外契约，cause 是诊断面。
 	 */
 	cause?: FailureCause;
+	/**
+	 * 调用方的**机器可读分支面**（pi-onedev#193）：例如评论两阶段写的 `applied` 三态。
+	 *
+	 * 🔴 不进 wire 四键信封：`serializeError` 的 `{code,message,status?,hint?}` 是协议契约
+	 * （`test/protocol-codec.test.ts` 钉死键集合）。故 `details` 只在**进程内**的工具结果上
+	 * 出现（`run()` 把它拼进 `details` 字段）：业务操作跑在工具进程里，不跨 UDS。
+	 */
+	details?: Record<string, unknown>;
 }
 
 /**
@@ -44,6 +52,11 @@ export class OneDevError extends Error {
 	hint?: string;
 	/** pi-onedev#171: 结构化病因（可观测；不参与信封）。 */
 	readonly cause?: FailureCause;
+	/**
+	 * 调用方的机器可读分支面（`applied` 三态等）。**可变**——与 `message` / `hint` 同族：
+	 * 补偿站点要在**同一个错误对象**上原地标注三态（重建对象会把 `cause`/`code` 写丢）。
+	 */
+	details?: Record<string, unknown>;
 
 	constructor(message: string, status?: number, translated = false, opts?: OneDevErrorOptions) {
 		super(message);
@@ -53,5 +66,6 @@ export class OneDevError extends Error {
 		this.code = opts?.code;
 		this.hint = opts?.hint;
 		if (opts?.cause) this.cause = opts.cause;
+		if (opts?.details) this.details = opts.details;
 	}
 }

@@ -66,6 +66,18 @@
 - 返回：常规 brief + `descriptionDeltas`（逐条 `anchor` / `matches` / `startLine` / `endLine` / `oldLength` / `newLength` / `deltaLength`）。
 - 守卫：`test/guards/description-edits.guard.test.ts`（轴 1/1b/2/3 负控/4/5/5b/6/7/7b + 引擎算法面）。
 
+### 评论锚点编辑 edits（#193）
+
+`onedev_comment({action:"edit", ref, commentId, edits:[{oldText,newText}]})`——把 descriptionEdits 的判据搬进评论正文，并由 `src/anchor-edits.ts` 与工单正文**共用唯一实现**（`src/comments/edit.ts` 适配器；`src/anchor-candidates.ts` 打分，Dice 相似度给 top-3 候选行）。
+
+- **与 `content` 互斥**（同传 / 空数组 / 空锚点 / `oldText===newText` / 空正文 / 最终正文 > 100,000 字符 ⇒ 预检 `VALIDATION`，零写入——服务端 `EntityComment.setContent` 超限会静默 abbreviate）。
+- **每个 `oldText` 恰好命中一次**：0 次 / ≥2 次（重叠出现也算）⇒ `VALIDATION`，报命中次数 + 行号候选；所有 edits 对**原评论正文**匹配（非增量），命中区间重叠 ⇒ 拒绝并点名区间；**原子**：一次 GET → 全或无 splice → 一次 POST。
+- **行尾空白是唯一宽容项**（不做 NFKC / 引号 / 破折号映射），命中方式在 `deltas[].matchedBy` 里可见，锚点外字节逐字不变。
+- **`revisionCount` 三用**：初读基线 / POST 前重读守卫（并发变更 ⇒ `VALIDATION`、`applied:"no"`、零写入）/ 写后 +1 效果证明；写后未 +1 ⇒ `applied:"unknown"` 且**不写更正评论**。
+- 失败信封带机器可读 `details.applied` ∈ `no | compensated | uncompensated | unknown`（`uncompensated` / `unknown` ⇒ 禁止重放）；更正评论失败时回滚补偿，`applied:"compensated"`。
+- 更正评论含 `## 【更正】` + 逐条 `### 变更` + 新文 sha256；`edits` 接受数组 / 单对象 / JSON 字符串形态。
+- 守卫：`test/anchor-edits.test.ts`（判据算法 10 例）+ `test/guards/comment-edit.guard.test.ts`（E1–E12 锚点轴）+ `test/guards/comments-lifecycle-compensation.guard.test.ts`（补偿）+ `test/guards/description-edits.guard.test.ts`（共享判据回归 15 例）。
+
 ### 工单模板 template（#81）
 
 `onedev_issue({action:"template", templateKind, templateVars})`——**纯插件侧**渲染，**零 HTTP / 零凭据**。

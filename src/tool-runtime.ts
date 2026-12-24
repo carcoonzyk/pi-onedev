@@ -24,6 +24,7 @@ import type { OneDevClient } from "./client.js";
 import { type StateConfig, loadConfig, readStateConfig } from "./config.js";
 import { errorEnvelope } from "./errors.js";
 import { withCallSignal } from "./runtime/call-scope.js";
+import { OneDevError } from "./runtime/error.js";
 
 /**
  * JSON 值（自持定义，不引 `pi-ai` 的 `JsonValue`）：只需与宿主的结构**逐层兼容**，
@@ -119,7 +120,16 @@ export async function run(fn: () => Promise<string>): Promise<TextResult> {
 	} catch (err) {
 		// F (vNext): unified structured exit — {status:"error", code, message, hint?}
 		// instead of a bare string, so callers branch on code without parsing prose.
-		return toolResult(JSON.stringify(errorEnvelope(err), null, 2));
+		//
+		// pi-onedev#193：错误对象可携带**机器可读 details**（如评论两阶段写的 `applied` 三态）。
+		// 它只拼在工具结果这一面——wire 四键信封 `{code,message,status?,hint?}` 是协议契约
+		// （`test/protocol-codec.test.ts` 钉死键集合），不因某个业务站点而变宽。
+		const envelope = errorEnvelope(err);
+		const details = err instanceof OneDevError ? err.details : undefined;
+		return toolResult(
+			JSON.stringify(details === undefined ? envelope : { ...envelope, details }, null, 2),
+			details
+		);
 	}
 }
 

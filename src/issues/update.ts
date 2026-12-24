@@ -230,11 +230,13 @@ export interface UpdateIssueOptions {
 async function applyDescriptionEdits(
 	cli: OneDevClient,
 	internalId: number,
-	edits: DescriptionEdit[]
+	edits: DescriptionEdit[],
+	/** 现场标签（`issue#175`）：错误文案据此点名是哪本账，而不是让调用方猜。 */
+	issueNumber: number
 ): Promise<{ hygiene: string[]; deltas: EditDelta[] }> {
 	const fresh = await cli.get<Issue>(`/issues/${internalId}`);
 	const original = typeof fresh?.description === "string" ? fresh.description : "";
-	const plan = planDescriptionEdits(original, edits);
+	const plan = planDescriptionEdits(original, edits, `issue#${issueNumber}`);
 	const hygiene = await updateIssueDescription(cli, internalId, plan.description);
 	return { hygiene, deltas: plan.deltas };
 }
@@ -281,7 +283,12 @@ export async function updateIssue(
 		}
 		let descriptionDeltas: EditDelta[] | undefined;
 		if (input.descriptionEdits !== undefined) {
-			const applied = await applyDescriptionEdits(cli, wire.id, input.descriptionEdits);
+			const applied = await applyDescriptionEdits(
+				cli,
+				wire.id,
+				input.descriptionEdits,
+				wire.number
+			);
 			hygieneLists.push(applied.hygiene);
 			descriptionDeltas = applied.deltas;
 			changed.push("description");

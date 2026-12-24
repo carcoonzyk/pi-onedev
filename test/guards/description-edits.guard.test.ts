@@ -506,6 +506,56 @@ describe("guard: onedev_issue update descriptionEdits 外科编辑（pi-onedev#4
 });
 
 // ---------------------------------------------------------------------------
+// pi-onedev#193：语义**有意变更**（exact-only → exact-first + 仅行尾空白宽容）
+//
+// 差值只有一条：匹配前不再要求逐字（含行尾空白）相等，未命中时允许每行行尾空白差异。
+// 三条冻结不变量（重叠拒绝 / 候选行 + 1-based 行号 / 写入通道 content-type）在轴 3、4、7
+// 里原样保留，本条不放松任何一条。
+// ---------------------------------------------------------------------------
+
+describe("guard: descriptionEdits 的行尾空白宽容与「别的都不放宽」（pi-onedev#193）", () => {
+	it("轴8 · 行尾空白宽容：锚点少/多行尾空格都命中，且锚点外字节逐字不变、matchedBy 可见", async () => {
+		const ORIGINAL = "## Destination\n\n旧目标：把正文改对   \n\n## Notes\n";
+		await withMock(ORIGINAL, async (tool, mock) => {
+			const res = parseText(
+				await tool.execute("e11", {
+					action: "update",
+					ref: "demo/proj#12",
+					// 锚点没有行尾空格，正文有 3 个 ⇒ 只允许这一项宽容
+					descriptionEdits: [{ oldText: "旧目标：把正文改对\n", newText: "新目标：已改对\n" }],
+				})
+			);
+			expect(res.ok, JSON.stringify(res)).toBe(true);
+			expect(mock.stored()).toBe("## Destination\n\n新目标：已改对\n\n## Notes\n");
+			const deltas = res.descriptionDeltas as Record<string, unknown>[];
+			expect(deltas[0]?.matchedBy).toBe("trailing-whitespace");
+			// 锚点外（标题行 / 空行 / Notes）逐字不变
+			expect(mock.stored().startsWith("## Destination\n\n")).toBe(true);
+			expect(mock.stored().endsWith("\n\n## Notes\n")).toBe(true);
+		});
+	});
+
+	it("轴9 · 不做别的改写：弯引号 / 全角标点不一致 ⇒ **明确不命中**（不得静默 ASCII 化）", async () => {
+		const ORIGINAL = "结论：“对”\n尾行\n";
+		await withMock(ORIGINAL, async (tool, mock) => {
+			mock.reset();
+			const payload = parseText(
+				await tool.execute("e12", {
+					action: "update",
+					ref: "demo/proj#12",
+					descriptionEdits: [{ oldText: '结论："对"', newText: "结论：错" }],
+				})
+			);
+			expect(payload.status).toBe("error");
+			expect(String(payload.code)).toBe("VALIDATION");
+			expect(String(payload.message)).toContain("命中 0 次");
+			expect(mock.stored()).toBe(ORIGINAL);
+			expect(descriptionPosts(mock)).toHaveLength(0);
+		});
+	});
+});
+
+// ---------------------------------------------------------------------------
 // 引擎算法面：重叠出现计数 / 候选排序（轴 2、3 的判据基座）
 // ---------------------------------------------------------------------------
 

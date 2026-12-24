@@ -1,5 +1,6 @@
 /**
- * 守卫：评论 edit / delete 的**补偿写失败**（pi-onedev#181 轮 4 / review r3 的 P1-2 + P2-1）。
+ * 守卫：评论 edit / delete 的**补偿写失败**（pi-onedev#181 轮 4 / review r3 的 P1-2 + P2-1；
+ * #193 起覆盖 `applied` 三态）。
  *
  * ---------------------------------------------------------------------------
  * 病史
@@ -13,13 +14,20 @@
  * 必须是夹具扔出来的**那个实例**（`toBe`）。重建 ⇒ 身份断言当场红，cause/code 再也
  * 不可能在重建点上被下一代写丢。
  *
- * 判据（两条站点 × 两种失败原因，逐条钉死，不是只跑一条代表路径）：
+ * 🔴 #193 追加：失败状态必须机器可读（`applied`），因为服务端的编辑是**两阶段写**
+ * （edit POST + 更正评论 POST），补偿有三种结局 —— `compensated`（可重放）、
+ * `uncompensated`（禁止重放）、`unknown`（写后回读与期望不一致，禁止重放）。
+ * 夹具因此必须复刻 `IssueCommentResource.updateComment` 的 `revisionCount + 1` 语义，
+ * 否则「效果证明」这条轴在夹具里永远成立（假绿）。
+ *
+ * 判据（两条站点 × 四种失败原因，逐条钉死，不是只跑一条代表路径）：
  *   1. **补偿写失败必须带着病因出信封**：`cause.code` 原样保留（取消就是 CANCELLED、上游 5xx
  *      就是 HTTP_STATUS），信封文案点名"编辑已生效 / 已硬删除 + 补偿没落地"的唯一事实；
  *   2. **三面同源（P2-1）**：同一失败在进程内信封、wire（`serializeError`）与客户端重建
- *      （`errorFromWire` → `errorEnvelope`）上必须是**同一个答案**。曾经进程内是 UPSTREAM
- *      而 wire 是 CANCELLED —— 生产只走 UDS，所以调用方拿到的是后一个，前一个纯属自欺；
- *   3. **回滚真的发生了**：编辑的补偿失败 ⇒ 旧文被写回（回读确认），不留"无痕篡改"。
+ *      （`errorFromWire` → `errorEnvelope`）上必须是**同一个答案**；
+ *   3. **回滚真的发生了**：编辑的补偿失败 ⇒ 旧文被写回（回读确认），不留"无痕篡改"；
+ *   4. **`applied` 三态可分支**：compensated / uncompensated / unknown 各自名字符串，
+ *      且 `uncompensated` / `unknown` 的文案必须点名「禁止重放」。
  */
 import { describe, expect, it } from "vitest";
 
@@ -48,7 +56,20 @@ interface Wire {
 	/** 逐条调用痕迹（`<member> <第一实参>`），用来证明"回滚被调用过"这类**顺序事实**。 */
 	calls: string[];
 	content: string;
+	/** 服务端语义：内容不同才 `+1`（`IssueCommentResource.updateComment`）。 */
+	revisionCount: number;
 	deleted: boolean;
+	/** 新建评论（更正 / 墓碑）的请求体，逐条留档。 */
+	created: { issueId: number; content: string }[];
+}
+
+interface ScriptOptions {
+	/** 新建评论（更正 / 墓碑）失败：这里就是被测站点要拦的那一次失败。 */
+	failCreateWith?: () => unknown;
+	/** 第 n 次**编辑** POST 失败（n>=1；2 = 回滚那一次）。 */
+	failEditOnCall?: number;
+	/** 编辑成功后 revisionCount 的增量（默认 1；0 = 服务端「200 但没变」）。 */
+	revisionDelta?: number;
 }
 
 /**
@@ -57,11 +78,15 @@ interface Wire {
  * 用 Proxy 而不是手写对象：业务层新增一次上游调用时，夹具当场炸在"未预期成员"上，
  * 而不是让用例因为拿不到数据而"恰好变绿"（SITES 夹具同一套纪律）。
  */
-function scriptedClient(opts: { failCreateWith?: () => unknown } = {}): {
-	cli: OneDevClient;
-	wire: Wire;
-} {
-	const wire: Wire = { calls: [], content: OLD_CONTENT, deleted: false };
+function scriptedClient(opts: ScriptOptions = {}): { cli: OneDevClient; wire: Wire } {
+	const wire: Wire = {
+		calls: [],
+		content: OLD_CONTENT,
+		revisionCount: 3,
+		deleted: false,
+		created: [],
+	};
+	let editPosts = 0;
 	const handlers: Record<string, (...args: unknown[]) => unknown> = {
 		me: () => ({ id: ME, name: "me" }),
 		// resolveIssue → listIssues → getPagedResult（issue 命中，无需 id 空间回退）
@@ -78,19 +103,26 @@ function scriptedClient(opts: { failCreateWith?: () => unknown } = {}): {
 					userId: ME,
 					issueId: ISSUE_ID,
 					content: wire.content,
-					revisionCount: 1,
+					revisionCount: wire.revisionCount,
 				};
 			throw new Error(`未预期的 GET ${String(path)}`);
 		},
 		post: (path, body) => {
 			wire.calls.push(`post ${String(path)}`);
 			if (path === `/issue-comments/${String(COMMENT_ID)}`) {
-				wire.content = String(body);
+				editPosts += 1;
+				if (opts.failEditOnCall === editPosts) throw new Error("回滚写入失败（夹具注入）");
+				if (wire.content !== String(body)) {
+					wire.content = String(body);
+					wire.revisionCount += opts.revisionDelta ?? 1;
+				}
 				return {};
 			}
 			if (path === "/issue-comments") {
 				// 补偿写（更正评论 / 墓碑）：这里就是被测站点要拦的那一次失败。
 				if (opts.failCreateWith !== undefined) throw opts.failCreateWith();
+				const parsed = body as { issueId: number; content: string };
+				wire.created.push({ issueId: parsed.issueId, content: parsed.content });
 				return 9001;
 			}
 			throw new Error(`未预期的 POST ${String(path)}`);
@@ -138,6 +170,11 @@ function expectOneAnswer(err: OneDevError): ReturnType<typeof errorEnvelope> {
 	return inProcess;
 }
 
+/** `applied` 是**调用方**的机器可读分支面（不进 wire 四键信封，见 comments/edit.ts 头注）。 */
+function appliedOf(err: OneDevError): unknown {
+	return (err.details as Record<string, unknown> | undefined)?.applied;
+}
+
 describe("guard: 评论补偿写失败（edit 更正 / delete 墓碑）一个答案 + 病因不丢（pi-onedev#181）", () => {
 	it("edit：更正评论被取消 ⇒ 回滚旧文且信封 CANCELLED（三面同源）", async () => {
 		const failure = cancelledError();
@@ -151,6 +188,8 @@ describe("guard: 评论补偿写失败（edit 更正 / delete 墓碑）一个答
 		expect(envelope.message).toContain("回滚旧文成功");
 		expect(envelope.hint).toBe("编辑必须与更正评论成对落地；单边成功即破坏可追溯性");
 		expect(err.cause?.code, "诊断面的病因也被丢了").toBe("CANCELLED");
+		// #193：回滚成功 ⇒ 可安全重放，但必须先读新 revision
+		expect(appliedOf(err)).toBe("compensated");
 		// 回滚真的发生了：编辑那一次 POST 之后又写回旧文，最终账本内容 == 旧文。
 		expect(
 			wire.calls.filter((c) => c === `post /issue-comments/${String(COMMENT_ID)}`)
@@ -170,8 +209,45 @@ describe("guard: 评论补偿写失败（edit 更正 / delete 墓碑）一个答
 		expect(envelope.code).toBe("UPSTREAM");
 		expect(envelope.message).toContain("更正评论写入失败");
 		expect(err.cause?.code).toBe("HTTP_STATUS");
+		expect(appliedOf(err)).toBe("compensated");
 		expect(wire.content).toBe(OLD_CONTENT);
 		expect(err, "翻译层重建了错误对象（重建点上 cause/code 就可能被写丢）").toBe(failure);
+	});
+
+	it("edit：更正失败 + **回滚也失败** ⇒ applied uncompensated 且文案点名禁止重放", async () => {
+		const failure = protocolError("HTTP_STATUS", "upstream 503", { status: 503 });
+		const { cli, wire } = scriptedClient({ failCreateWith: () => failure, failEditOnCall: 2 });
+		const err = await capture(() =>
+			editComment(cli, { ref: "demo/proj#2", commentId: COMMENT_ID, content: NEW_CONTENT })
+		);
+		const envelope = expectOneAnswer(err);
+		expect(envelope.code).toBe("UPSTREAM");
+		expect(envelope.message).toContain("回滚旧文失败");
+		expect(envelope.message).toContain("禁止重放");
+		expect(envelope.hint).toContain("禁止重放");
+		expect(appliedOf(err)).toBe("uncompensated");
+		// 回滚尝试过（第二次编辑 POST 被夹具拒）⇒ 账本仍是新文：这正是"无痕态"的事实
+		expect(
+			wire.calls.filter((c) => c === `post /issue-comments/${String(COMMENT_ID)}`)
+		).toHaveLength(2);
+		expect(wire.content).toBe(NEW_CONTENT);
+		expect(err, "翻译层重建了错误对象（重建点上 cause/code 就可能被写丢）").toBe(failure);
+	});
+
+	it("edit：写后 revisionCount 不是 +1 ⇒ applied unknown，且**不写更正评论**", async () => {
+		const { cli, wire } = scriptedClient({ revisionDelta: 0 });
+		const err = await capture(() =>
+			editComment(cli, { ref: "demo/proj#2", commentId: COMMENT_ID, content: NEW_CONTENT })
+		);
+		// 这个错误是**本进程内**构造的（不是翻译上游失败）：信封面按业务语义给 CONFLICT，
+		// 权威可分支字段是 `details.applied`。
+		const envelope = errorEnvelope(err);
+		expect(envelope.code).toBe("CONFLICT");
+		expect(envelope.message).toContain("revisionCount");
+		expect(envelope.hint).toContain("禁止重放");
+		expect(appliedOf(err)).toBe("unknown");
+		expect(wire.content).toBe(NEW_CONTENT);
+		expect(wire.created, "未知态不得追加一条指向未确认状态的更正评论").toHaveLength(0);
 	});
 
 	it("delete：墓碑写入被取消 ⇒ 删除已落地且信封 CANCELLED（三面同源）", async () => {
