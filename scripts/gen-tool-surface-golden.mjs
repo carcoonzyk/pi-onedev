@@ -305,7 +305,7 @@ async function main(argv) {
 	if (previous === text) {
 		console.log(`GOLDEN: UNCHANGED ${rel}（${count} 个工具，逐字节相同）`);
 	} else {
-		console.log(`GOLDEN: WROTE ${rel}（${count} 个工具，${text.length} 字节）`);
+		console.log(`GOLDEN: WROTE ${rel}（${count} 个工具，${Buffer.byteLength(text, "utf8")} 字节）`);
 	}
 	console.log("GOLDEN: OK");
 	return 0;

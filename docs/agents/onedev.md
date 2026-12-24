@@ -214,7 +214,7 @@ dist 可加载、pi.extensions 目标存在、exports 与 extensions 一致。
 
 ### 工具面 golden 的重锚（#111）
 
-`test/support/tool-surface-golden.json` 是逐字段全等快照（8 个 `onedev_*` 的
+`test/support/tool-surface-golden.json` 是逐字段全等快照（9 个 `onedev_*` 的
 name/label/description/promptSnippet/parameters/executeArity/executeDigest）。**改了注册面就必须重锚**，
 而重锚**只能**跑生成器：
 

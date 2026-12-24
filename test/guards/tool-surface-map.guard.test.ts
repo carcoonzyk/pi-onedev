@@ -1,5 +1,5 @@
 /**
- * 守卫：**24 槽 → 8 叶**判决面与 golden 的 action 枚举交叉校验（pi-onedev#211）。
+ * 守卫：**25 槽 → 9 叶**判决面与 golden 的 action 枚举交叉校验（pi-onedev#211）。
  *
  * 判据来源：`#209` resolution 13561 —— 事实（golden 的 action 枚举）与判决（`SLOT_TO_LEAF`）
  * 分居两处、**双向对账**。本文件守的正是这道对账的两个方向：

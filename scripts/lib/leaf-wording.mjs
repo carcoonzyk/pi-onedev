@@ -10,7 +10,7 @@
  * —— 连回显读数（`verbCount`）都是从抽屉模块现读的，不抄数字。
  *
  * 输入全是**生产字节**：
- *   - `manifest`：`dist/index.js` 的 `register(api)` 真跑一遍、经桥截获的清单（含 8 叶
+ *   - `manifest`：`dist/index.js` 的 `register(api)` 真跑一遍、经桥截获的清单（含 9 叶
  *     `leafKeywords`）——与运行时上架的是同一份对象，不是从源码文本猜的；
  *   - `toolNames` / `leafSummaries`：同一次 `register` 里 `api.registerTool` 收到的定义
  *     （R1/R2 的判定面就是**真实注册的工具描述首句**，缺席由本文件判红，不算过）。
