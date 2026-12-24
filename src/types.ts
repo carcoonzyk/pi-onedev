@@ -107,6 +107,8 @@ export interface IssueComment {
 	userId?: number;
 	content: string;
 	date?: string;
+	/** 被编辑过几次（服务端 `IssueComment.revisionCount`）。缺失 ⇒ 按 0 处理（pi-onedev#191）。 */
+	revisionCount?: number;
 }
 
 export interface IssueLink {

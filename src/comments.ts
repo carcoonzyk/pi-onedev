@@ -124,7 +124,10 @@ export async function listComments(
 	const totalCount = all.length;
 	// 服务端返回的是**全量数组**（无 offset/count 分页，见模块头），窗口化只能在客户端做。
 	// 省的是**上下文**，带宽一分不省。
-	const ordered = order === "desc" ? [...all].reverse() : all;
+	// 顺序也必须由客户端建立（#191 / 决议 #186）：`Issue.comments` 没有 `@OrderBy`，
+	// 服务端数组是**物理/未定义顺序**，且编辑走 `dao.persist` 会被 MVCC 重写行 ⇒ 位置漂移。
+	// 先在客户端排成全序 `(date, id)` 升序，再切 offset/limit；`desc` 只是这条全序**精确逆序**。
+	const ordered = orderComments(all, order);
 	const start = Math.min(offset, totalCount);
 	const window = ordered.slice(start, start + limit);
 	const returned = window.length;
@@ -133,6 +136,7 @@ export async function listComments(
 	const completeness = listCompleteness({ start, returned, totalCount });
 	return {
 		order,
+		sort: "created",
 		offset,
 		limit,
 		totalCount,
@@ -159,6 +163,8 @@ export interface ListCommentsParams {
 /** 窗口化后的响应：自带“一共有几条 / 还有没有更多”。 */
 export interface ListCommentsResult extends ListCompleteness {
 	order: "asc" | "desc";
+	/** 排序键的**唯一合法值**：`(date, id)` 升序（`desc` 是它的逆序）。不是服务端顺序（#191）。 */
+	sort: "created";
 	/** 调用方请求的 offset（即使超出 totalCount 也原样回显）。 */
 	offset: number;
 	limit: number;
@@ -232,4 +238,33 @@ interface IssueCommentRaw {
 	userId?: number;
 	content: string;
 	date?: string;
+	revisionCount?: number;
+}
+
+/**
+ * 评论的全序键：`(date, id)`。`date` 缺失/非法 ⇒ `-Infinity`（排最前，异常态要可见），
+ * `id` 唯一 ⇒ 兜底成全序。`-Infinity` 只是比较器哨兵，不会序列化（pi-onedev#191 / #186 Q1）。
+ */
+function commentSortTime(c: IssueCommentRaw): number {
+	// 缺失/null ⇒ `Date.parse("")` = NaN，与非法串同路（都在边界处一次性解码，不在调用点分支）。
+	const t = Date.parse(c.date ?? "");
+	return Number.isNaN(t) ? Number.NEGATIVE_INFINITY : t;
+}
+
+/** `(date, id)` 升序比较器：全序判据只此一处，`orderComments` 是唯一调用者。 */
+function compareComments(a: IssueCommentRaw, b: IssueCommentRaw): number {
+	const ta = commentSortTime(a);
+	const tb = commentSortTime(b);
+	if (ta < tb) return -1;
+	if (ta > tb) return 1;
+	return a.id - b.id;
+}
+
+/**
+ * 按 `(date, id)` 升序排全序；`desc` = **精确逆序**（`[...asc].reverse()`），
+ * 不是第二套比较器 —— 同日 / null date 的边界只有一处真相（#186 Q2）。
+ */
+function orderComments(all: IssueCommentRaw[], order: "asc" | "desc"): IssueCommentRaw[] {
+	const asc = [...all].sort(compareComments);
+	return order === "desc" ? asc.toReversed() : asc;
 }

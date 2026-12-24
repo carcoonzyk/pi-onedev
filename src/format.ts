@@ -178,14 +178,21 @@ export interface CommentBrief {
 	userId: number | null;
 	date: string | null;
 	content: string;
+	/** 被编辑过几次；缺失 ⇒ 0（pi-onedev#191 / 决议 #186 Q4）。 */
+	revisionCount: number;
+	/** `revisionCount > 0` 的派生布尔：账本读者一眼看出「被改过」，不用二次 GET。 */
+	edited: boolean;
 }
 
 export function briefComment(wire: IssueComment): CommentBrief {
+	const revisionCount = wire.revisionCount ?? 0;
 	return {
 		id: wire.id,
 		userId: wire.userId ?? null,
 		date: wire.date ?? null,
 		content: wire.content,
+		revisionCount,
+		edited: revisionCount > 0,
 	};
 }
 
