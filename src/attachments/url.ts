@@ -19,7 +19,7 @@ function validation(message: string, hint: string): OneDevError {
 export function resolveAttachmentUrl(raw: string, server: string): ResolvedAttachmentUrl {
 	const trimmed = raw.trim();
 	if (trimmed.length === 0)
-		throw validation("attachmentUrl 不能为空", '先用 attachmentAction="list" 取回可用的附件 URL');
+		throw validation("attachmentUrl 不能为空", "先用 onedev_attach({ref}) 取回可用的附件 URL");
 	let sitePath: string;
 	if (HAS_SCHEME_RE.test(trimmed) || trimmed.startsWith("//")) {
 		let parsed: URL;
@@ -58,7 +58,7 @@ export function resolveAttachmentUrl(raw: string, server: string): ResolvedAttac
 		if (!noQuery.startsWith("/"))
 			throw validation(
 				"attachmentUrl 必须是 /~downloads/ 开头的站点相对路径或同源绝对 URL",
-				'不要传裸文件名；请用 attachmentAction="list" 里的 url 字段'
+				"不要传裸文件名；请用 onedev_attach({ref}) 返回的 url 字段"
 			);
 		sitePath = noQuery;
 	}

@@ -270,14 +270,17 @@ describe("#192/#214 工具面分派：取值表达子形状（无 action 开关�
 				ref: REF,
 				attachmentPath: "/mnt/tmp/whatever.bin",
 				attachmentUrl: OK_URL,
+				outputPath: "/mnt/tmp/x.bin",
 			});
 			expect(a.code).toBe("VALIDATION");
+			expect(String(a.message)).toContain("混用");
 			const b = await callAttach({
 				attachmentPath: "/mnt/tmp/whatever.bin",
 				attachmentUrl: OK_URL,
 				outputPath: "/mnt/tmp/x.bin",
 			});
 			expect(b.code).toBe("VALIDATION");
+			expect(String(b.message)).toContain("混用");
 			expect(srv.requests).toHaveLength(0);
 		});
 	});
