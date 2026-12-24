@@ -10,7 +10,7 @@
  *     - onedev_build    : 构建状态与日志面
  *     - onedev_plan     : 迭代 / 项目 / 工时 / 审计
  *     - onedev_meta     : 环境自检（context）与契约自省（schema）
- *     - onedev_attach   : 二进制附件上传（octet-stream，64MB）
+ *     - onedev_attach   : 工单附件（上传 / 清单 / 下载落盘；octet-stream，64MB）
  *   内部模块 `./codemode.ts`（批量编排；**不进任何声明面**；pi-onedev#218 / 决策 #13558 §6）:
  *     - decompose / getTree / closeBatch 是 `onedev_issue` 三条批量路径（create.subIssues /
  *       get(method:"get_sub_issues") / close.refs）的**内部实现**：不注册工具、不进 golden、

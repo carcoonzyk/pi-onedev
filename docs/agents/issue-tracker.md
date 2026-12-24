@@ -21,7 +21,7 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 | `onedev_build` | 1 | 构建状态与日志 | —（`buildId` / `buildLogs`） |
 | `onedev_plan` | 4 | 迭代 / 项目 / 工时 / 审计 | `iterations` `projects` `worklog` `audit` |
 | `onedev_meta` | 2 | 环境自检与契约自省 | `context` `schema` |
-| `onedev_attach` | 1 | 二进制附件上传 | —（`ref` + `attachmentPath`） |
+| `onedev_attach` | 1 | 附件上传 / 回取清单 / 下载落盘 | —（`ref` / `attachmentPath` / `attachmentUrl`+`outputPath`） |
 
 ## Hard facts — 踩过就会再踩
 
@@ -172,7 +172,10 @@ await onedev_issue({action:"create", project:"<归属项目>", title:"Map 2", fi
 
 ### `onedev_attach` — 附件（1 槽）
 
-- `ref` + `attachmentPath`(+`attachmentName`) — 二进制证据上传（octet-stream 原始字节），回 `{url, absoluteUrl, markdown, bytes}`；`url` 直接写进 markdown
+- `{ref, attachmentPath, attachmentName?}` — 二进制证据上传（octet-stream 原始字节），回 `{url, absoluteUrl, markdown, bytes}`；`url` 直接写进 markdown
+- `{ref}` — 回取清单（`#192`）：只扫正文/评论里的 `/~downloads/` 引用，`coverage:"markdown-referenced"` + `maybeUnlisted:true`，含 `invalidRefs` 与 `scanned`；零下载请求
+- `{attachmentUrl, outputPath, overwrite?}` — 下载落盘（`#192`）：同源白名单 + 64MiB 限流 + sha256 + 默认不覆盖，临时文件必清理
+- 三者**无 `action` 开关**（`#214` 单动作叶）：键取值为空/合法组合决定子形状；upload 键与 download 键混用 ⇒ 零请求 `VALIDATION`
 
 ### 三条硬事实（踩过就会再踩）
 

@@ -107,6 +107,24 @@ export interface ReadOptions {
 	signal?: AbortSignal;
 }
 
+/**
+ * 一次**站点文件落盘下载**的结果（pi-onedev#192）。
+ *
+ * 🔴 只回**文件描述**，永不回字节：64 MiB 走 base64 帧会同时撞上 8 MiB 协议上限与内存膨胀。
+ * 落盘发生在 daemon 侧（凭证只在 daemon），业务层只负责把它搬到 outputPath 并清理临时文件。
+ */
+export interface SiteDownloadResult {
+	/** 临时文件的绝对路径（在 `root` 之下，客户/业务层必须先校验再使用）。 */
+	path: string;
+	/** 本次下载独占的临时根（业务层据此校验 path 归属 + 清理整个 uuid 目录）。 */
+	root: string;
+	bytes: number;
+	contentType: string | null;
+	/** 落盘内容的 sha256（流式计算，证据链字段）。 */
+	sha256: string;
+	fileName: string;
+}
+
 /** 一次分页拉取的结果 + 完整性事实（pi-onedev#112）。 */
 export interface PagedResult<T> {
 	items: T[];
@@ -232,6 +250,16 @@ export interface OneDevClientContract {
 	 * 交给下游 fetch。缓存命中不产生上游请求，因此不需要 signal 就已经返回。
 	 */
 	me(signal?: AbortSignal): Promise<User>;
+	/**
+	 * 把一个**站点路径**（`/~downloads/...`，不是 `/~api` 路径）下载到临时文件
+	 * （pi-onedev#192）。
+	 *
+	 * 🔴 为什么单独一个成员而不是复用 `request`：`request` 的路径面被 `assertSafeApiPath`
+	 * 钉在 `/~api` 下，二进制回传还有 8 MiB 的 base64 上限；落盘通道两者都不适用。
+	 * 判据仍共享：路径白名单是 `runtime/download-path.ts` 的同一份实现，daemon 入站校验
+	 * 也走它。
+	 */
+	downloadSitePath(sitePath: string, options?: ReadOptions): Promise<SiteDownloadResult>;
 	/** 本账号的计量快照（进程级事实的 per-account 视图）。 */
 	metricsSnapshot(): ClientMetricsSnapshot;
 }

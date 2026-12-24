@@ -31,6 +31,7 @@ const ACCOUNT = {
 /** 契约方法面（与 `OneDevClientContract` 逐项对应）。 */
 const CONTRACT_METHODS = [
 	"del",
+	"downloadSitePath",
 	"get",
 	"getPaged",
 	"getPagedResult",
@@ -108,6 +109,15 @@ function duckClient(rows: Issue[]): OneDevClientContract {
 		}),
 		getPaged: async <T>() => rows as unknown as T[],
 		me: async () => ({ id: 1, name: "duck" }),
+		// #192：落盘下载同样是契约成员（只回文件描述，字节不进本进程）。
+		downloadSitePath: async () => ({
+			path: "/mnt/tmp/duck-download/file.bin",
+			root: "/mnt/tmp/duck-download",
+			bytes: 0,
+			contentType: null,
+			sha256: "0".repeat(64),
+			fileName: "file.bin",
+		}),
 		metricsSnapshot: () => ({ ...ZERO_METRICS, account: "duck" }),
 		// 记录被消费的入口（证明鸭子对象真的被调用过，不是"能编译"而已）。
 		__seen: seen,

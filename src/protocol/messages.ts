@@ -16,6 +16,7 @@ export type Op =
 	| "session.describe"
 	| "me"
 	| "request"
+	| "download"
 	| "cancel"
 	| "session.invalidate"
 	| "runtime.status";
@@ -25,6 +26,7 @@ export const OPS: readonly Op[] = [
 	"session.describe",
 	"me",
 	"request",
+	"download",
 	"cancel",
 	"session.invalidate",
 	"runtime.status",
@@ -116,6 +118,14 @@ export interface SessionDescription {
 }
 
 /**
+ * 附件**落盘下载**能力名（pi-onedev#192 的唯一声明点）。
+ *
+ * 客户端只按能力名判断 daemon 是否支持 `download` op：老 daemon 没有这个名字（也就会把
+ * op 当 unknown op 拒掉），于是"该升级 daemon"这一条行动指引必须由客户端在**发帧前**给出。
+ */
+export const DOWNLOAD_CAPABILITY = "download.attachment";
+
+/**
  * 能力表（minor 兼容扩展的载体：客户端按能力名判断，不按版本号猜）。
  *
  * 住在 wire 类型旁边而不是 `uds/server.ts`：它是 `SessionDescription.capabilities` 的
@@ -125,6 +135,7 @@ export const SERVER_CAPABILITIES: readonly string[] = [
 	"cancel",
 	"account.descriptor",
 	"request.binary.base64",
+	DOWNLOAD_CAPABILITY,
 	"session.describe",
 	"session.invalidate",
 	"runtime.status",
@@ -136,6 +147,7 @@ export type ValidatedCall =
 	| { op: "session.describe"; id: string; account: AccountDescriptor }
 	| { op: "me"; id: string; account: AccountDescriptor }
 	| { op: "request"; id: string; account: AccountDescriptor; spec: RequestSpec }
+	| { op: "download"; id: string; account: AccountDescriptor; path: string }
 	| { op: "cancel"; id: string; requestId: string }
 	| { op: "session.invalidate"; id: string; account: AccountDescriptor }
 	| { op: "runtime.status"; id: string };

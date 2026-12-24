@@ -37,8 +37,10 @@ import type {
 	Query,
 	ReadOptions,
 	RequestOptions,
+	SiteDownloadResult,
 } from "./runtime/contract.js";
 import { noteDirectConstruction } from "./runtime/direct-construction-census.js";
+import { assertSafeDownloadPath } from "./runtime/download-path.js";
 import { OneDevError } from "./runtime/error.js";
 import { configInvalidCause, httpStatusCause } from "./runtime/failure.js";
 import { assertCleanStringBody } from "./runtime/http-wire.js";
@@ -48,6 +50,7 @@ import { sanitize, sanitizeCredential } from "./runtime/http-wire.js";
 import { type SingleFlight, createSingleFlight } from "./runtime/me-flight.js";
 import { type ClientMetrics, acquireClientMetrics } from "./runtime/metrics.js";
 import { PAGE_SIZE, pagedThrough } from "./runtime/paging.js";
+import { downloadSiteFile } from "./runtime/site-download.js";
 import { wrapTransportFailure } from "./runtime/transport-failure.js";
 import {
 	type HttpTransport,
@@ -215,6 +218,31 @@ export class DirectOneDevClient implements OneDevClientContract {
 		} catch {
 			// Some endpoints return a bare scalar (e.g. new entity id).
 			return text.trim();
+		}
+	}
+
+	/**
+	 * 站点文件落盘下载（pi-onedev#192）：Direct 路径自带 PAT，直接抓 `/~downloads/...`。
+	 *
+	 * 判据与 daemon 共用：路径白名单来自 runtime/download-path.ts，落盘/限额/sha256 来自
+	 * runtime/site-download.ts（daemon 侧 handler 调的是同一个函数）。
+	 */
+	async downloadSitePath(sitePath: string, options: ReadOptions = {}): Promise<SiteDownloadResult> {
+		// 早失败：路径白名单在**任何物理动作之前**（与 daemon 入站校验同一份实现）。
+		const safePath = assertSafeDownloadPath(sitePath);
+		const started = performance.now();
+		try {
+			return await downloadSiteFile({
+				server: this.server,
+				sitePath: safePath,
+				// 凭证仍在 Direct 客户端手里：站点路径下载与 /~api 请求同一把 Basic 头。
+				headers: this.headers(false),
+				...(this.transport === undefined ? {} : { transport: this.transport }),
+				...(options.signal === undefined ? {} : { signal: options.signal }),
+			});
+		} finally {
+			// 这是一次真实上游请求：计量必须入账（doctor 的 requests 面不因通道不同而漏计）。
+			this.metrics.recordRequest("GET", performance.now() - started);
 		}
 	}
 

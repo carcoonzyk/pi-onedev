@@ -125,7 +125,16 @@ const LEAVES: ReadonlyArray<{
 	{
 		tool: "onedev_attach",
 		baseline: { ref: REF },
-		mustBeListed: ["ref", "attachmentPath", "attachmentName", "project", "account"],
+		mustBeListed: [
+			"ref",
+			"attachmentPath",
+			"attachmentName",
+			"attachmentUrl",
+			"outputPath",
+			"overwrite",
+			"project",
+			"account",
+		],
 	},
 ];
 

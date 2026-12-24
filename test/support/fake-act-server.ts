@@ -51,6 +51,12 @@ interface FakeActIssue {
 
 export interface FakeActOptions {
 	issues: FakeActIssue[];
+	/** issue id → comments 数组（附件回取的 markdown 扫描面，pi-onedev#192）。 */
+	comments?: Record<number, unknown[]>;
+	/** 附件名 → 字节（`GET /~downloads/...` 的真实响应体，pi-onedev#192）。 */
+	files?: Record<string, Buffer>;
+	/** 只声明 content-length 却不发正文的附件名（64 MiB 预检判据，pi-onedev#192）。 */
+	oversize?: string[];
 	/** issue id → changes 数组（原样回吐，用于审计归一判据）。 */
 	changes?: Record<number, unknown[]>;
 	iterations?: { id: number; name: string; closed?: boolean }[];
@@ -97,6 +103,8 @@ export interface FakeActServer {
 	requests: FakeActRequest[];
 	/** 上传端点收到的请求（字节级判据）。 */
 	uploads: { issueId: number; name: string; contentType: string | null; bytes: Buffer }[];
+	/** `/~downloads/...` 收到的请求（附件回取判据：路径 + 走的哪把凭证）。 */
+	downloads: { path: string; authorization: string | null }[];
 	/** POST /issues/{id}/iterations 的解析体（原样：数组）。 */
 	iterationsPosts: { issueId: number; body: unknown }[];
 	/** POST /issues/{id}/own-estimated-time 的**原始**体（裸整数，不能是 JSON 对象）。 */
@@ -114,6 +122,9 @@ const PROJECT_ID = 11;
 
 export async function startFakeActServer(opts: FakeActOptions): Promise<FakeActServer> {
 	const issues: FakeActIssue[] = opts.issues.map((i) => ({ ...i }));
+	const comments = opts.comments ?? {};
+	const files = opts.files ?? {};
+	const oversize = new Set(opts.oversize ?? []);
 	const changes = opts.changes ?? {};
 	const iterations = opts.iterations ?? [];
 	const issueIterations: Record<number, number[]> = { ...(opts.issueIterations ?? {}) };
@@ -134,6 +145,7 @@ export async function startFakeActServer(opts: FakeActOptions): Promise<FakeActS
 
 	const requests: FakeActRequest[] = [];
 	const uploads: FakeActServer["uploads"] = [];
+	const downloads: FakeActServer["downloads"] = [];
 	const iterationsPosts: FakeActServer["iterationsPosts"] = [];
 	const estimatePosts: FakeActServer["estimatePosts"] = [];
 	const workPosts: Record<string, unknown>[] = [];
@@ -163,6 +175,8 @@ export async function startFakeActServer(opts: FakeActOptions): Promise<FakeActS
 		title: i.title,
 		state: i.state,
 		projectId: PROJECT_ID,
+		// 附件组 = issue UUID（服务端 Issue.getUUID，pi-onedev#192 的 attachmentGroup 来源）
+		uuid: `uuid-${i.id}`,
 		description: i.description ?? null,
 	});
 
@@ -218,6 +232,31 @@ export async function startFakeActServer(opts: FakeActOptions): Promise<FakeActS
 			const count = Number(url.searchParams.get("count") ?? "100") || 100;
 			return reply(res, 200, rows.slice(offset, offset + count).map(wireOf));
 		}
+
+		// 附件**下载**（站点路径，不在 /~api 下）：真实服务会给 content-length + octet-stream。
+		const download = /^\/~downloads\/projects\/(\d+)\/attachments\/([^/]+)\/(.+)$/.exec(path);
+		if (download && method === "GET") {
+			downloads.push({ path, authorization: req.headers.authorization ?? null });
+			const name = decodeURIComponent(download[3] as string);
+			if (oversize.has(name)) {
+				res.writeHead(200, {
+					"content-type": "application/octet-stream",
+					"content-length": String(64 * 1024 * 1024 + 1),
+				});
+				return res.end();
+			}
+			const bytes = files[name];
+			if (bytes === undefined) return reply(res, 404, { error: "Not Found" });
+			res.writeHead(200, {
+				"content-type": "application/octet-stream",
+				"content-length": String(bytes.length),
+			});
+			return res.end(bytes);
+		}
+
+		const commentsOf = /^\/~api\/issues\/(\d+)\/comments$/.exec(path);
+		if (commentsOf && method === "GET")
+			return reply(res, 200, comments[Number(commentsOf[1])] ?? []);
 
 		const attachment = /^\/~api\/issues\/(\d+)\/attachments\/(.+)$/.exec(path);
 		if (attachment && method === "POST") {
@@ -402,6 +441,7 @@ export async function startFakeActServer(opts: FakeActOptions): Promise<FakeActS
 		cli,
 		requests,
 		uploads,
+		downloads,
 		iterationsPosts,
 		estimatePosts,
 		workPosts,
@@ -412,6 +452,7 @@ export async function startFakeActServer(opts: FakeActOptions): Promise<FakeActS
 		reset() {
 			requests.length = 0;
 			uploads.length = 0;
+			downloads.length = 0;
 			iterationsPosts.length = 0;
 			estimatePosts.length = 0;
 			workPosts.length = 0;

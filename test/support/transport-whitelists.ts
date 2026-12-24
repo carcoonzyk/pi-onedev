@@ -59,6 +59,7 @@ export const BUSINESS_UDS_FILES: readonly string[] = [
 	"test/frontier-depth.test.ts",
 	"test/global-urlhint.test.ts",
 	"test/guards/anchor-clause-single-source.guard.test.ts",
+	"test/guards/attach-recall.guard.test.ts",
 	"test/guards/business-uds-transport.guard.test.ts",
 	"test/guards/capability-diagnosis.guard.test.ts",
 	"test/guards/comment-delete.guard.test.ts",

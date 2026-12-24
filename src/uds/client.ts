@@ -19,6 +19,7 @@ import { cancelledError, disconnectedError, protocolError } from "../protocol/er
 import { errorFromWire } from "../protocol/errors.js";
 import { type ProtocolLimits, defaultLimits } from "../protocol/limits.js";
 import { type MeCallFacts, readMeEnvelope } from "../protocol/me-result.js";
+import { DOWNLOAD_CAPABILITY } from "../protocol/messages.js";
 import type { AccountDescriptor, RequestResult, SessionDescription } from "../protocol/messages.js";
 import type {
 	ClientMetricsSnapshot,
@@ -28,7 +29,9 @@ import type {
 	Query,
 	ReadOptions,
 	RequestOptions,
+	SiteDownloadResult,
 } from "../runtime/contract.js";
+import { assertSafeDownloadPath } from "../runtime/download-path.js";
 import {
 	assertCleanStringBody,
 	assertSafeApiPath,
@@ -36,6 +39,7 @@ import {
 } from "../runtime/http-wire.js";
 import { type ClientMetrics, acquireClientMetrics, normalizeServer } from "../runtime/metrics.js";
 import { PAGE_SIZE, pagedThrough } from "../runtime/paging.js";
+import { assertDownloadResult } from "../runtime/site-download.js";
 import type { User } from "../types.js";
 import { type ConnectFn, ProtocolConnection, type ProtocolViolation } from "./connection.js";
 import { releaseLiveClient } from "./live-clients.js";
@@ -93,6 +97,11 @@ export class UdsOneDevClient implements OneDevClientContract {
 	 */
 	private attemptAbort: AbortController | null = null;
 	private violations = 0;
+	/**
+	 * 下载能力探测的**单次**事实（pi-onedev#192）：成功缓存、失败清空。
+	 * 旧 daemon（无 download.attachment）在这里被点名拒绝，而不是收到一个 unknown op。
+	 */
+	private downloadCapability: Promise<void> | null = null;
 	/**
 	 * 关闭代数（pi-onedev#180）：`close()` 自增。一次建连若跨越了一次关闭，就**不许**把结果
 	 * 装回 `this.conn`（否则"关闭"之后 socket 被复活，fd 与连接双泄漏）。
@@ -284,6 +293,60 @@ export class UdsOneDevClient implements OneDevClientContract {
 
 	metricsSnapshot(): ClientMetricsSnapshot {
 		return this.metrics.snapshot();
+	}
+
+	/**
+	 * 站点文件落盘下载（pi-onedev#192）：把 `/~downloads/...` 交给 daemon 的 `download` op。
+	 *
+	 * 客户端**不持有凭证**，也不把字节拉回本进程：daemon 落盘后只回一个短描述。
+	 * 入站/出站两侧都跑同一份路径白名单（runtime/download-path.ts）。
+	 */
+	async downloadSitePath(sitePath: string, options: ReadOptions = {}): Promise<SiteDownloadResult> {
+		// 早失败：与 daemon 入站校验同一份白名单（本进程也能给出 VALIDATION，而不必等一个坏帧）。
+		const safePath = assertSafeDownloadPath(sitePath);
+		await this.requireDownloadCapability();
+		const started = performance.now();
+		try {
+			const conn = await this.connection(options.signal);
+			const result = await conn.call(
+				"download",
+				{ account: this.options.account, path: safePath },
+				options.signal === undefined ? {} : { signal: options.signal }
+			);
+			// 回来的 JSON 是**未知输入**：字段类型与「path 真在 root 下」都在这里再判一次。
+			return assertDownloadResult(result);
+		} finally {
+			this.metrics.recordRequest("GET", performance.now() - started);
+		}
+	}
+
+	/**
+	 * 旧 daemon 必须在**发帧前**被点名拒绝。
+	 *
+	 * 判据是**能力名**（决议：客户端按 capabilities 判断，不按版本号猜）。没有这道闸，
+	 * 老 daemon 会把 download 当成 unknown op 回 PROTOCOL_VIOLATION —— 一个协议违规病因
+	 * 而非"你该升级 daemon"，调用方拿到的行动指引是错的。
+	 *
+	 * 缓存：成功的会话描述只取一次（每次下载都多一轮 describeSession 是白花的往返）；
+	 * 失败不缓存（下一次调用重新探测，daemon 升级后无需重建客户端）。
+	 */
+	private async requireDownloadCapability(): Promise<void> {
+		this.downloadCapability ??= (async (): Promise<void> => {
+			const desc = await this.describeSession();
+			const capabilities = Array.isArray(desc.capabilities) ? desc.capabilities : [];
+			if (!capabilities.includes(DOWNLOAD_CAPABILITY)) {
+				throw protocolError(
+					"DAEMON_INCOMPATIBLE",
+					`daemon does not advertise ${DOWNLOAD_CAPABILITY}: it predates the download op (restart/upgrade the daemon and retry)`
+				);
+			}
+		})();
+		try {
+			await this.downloadCapability;
+		} catch (err) {
+			this.downloadCapability = null;
+			throw err;
+		}
 	}
 
 	async describeSession(): Promise<SessionDescription> {

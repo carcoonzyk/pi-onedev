@@ -13,6 +13,7 @@
  */
 import * as path from "node:path";
 import type { Query } from "../runtime/contract.js";
+import { parseDownloadPath } from "../runtime/download-path.js";
 import type { OneDevError } from "../runtime/error.js";
 import { assertSafeApiPath } from "../runtime/http-wire.js";
 import { decodeBase64Binary } from "./binary.js";
@@ -42,6 +43,8 @@ const PAYLOAD_KEYS: Record<Op, readonly string[]> = {
 	"session.describe": ["account"],
 	me: ["account"],
 	request: ["account", "method", "path", "query", "body", "bodyBase64", "contentType", "binary"],
+	// 站点路径落盘下载：**只**允许 account + path（url/headers 之类一律白名单拒绝）。
+	download: ["account", "path"],
 	cancel: ["requestId"],
 	"session.invalidate": ["account"],
 	"runtime.status": [],
@@ -228,6 +231,20 @@ export function validateRequestFrame(
 				account: validateAccount(payload.account),
 				spec: validateRequestSpec(payload, limits),
 			};
+		case "download": {
+			const rawPath = requireString(payload.path, "download.path");
+			let safePath: string;
+			try {
+				// 🔴 与客户端/Direct/业务层**同一份**白名单（runtime/download-path.ts）。
+				safePath = parseDownloadPath(rawPath).path;
+			} catch {
+				// 不回显原路径：它可能带着调用方硬塞的凭证片段。
+				throw violation(
+					"download.path failed the shared download-path guard (unsafe characters, traversal, or a non-~downloads route)"
+				);
+			}
+			return { op: "download", id, account: validateAccount(payload.account), path: safePath };
+		}
 	}
 }
 

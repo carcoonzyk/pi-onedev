@@ -11,6 +11,11 @@
 import { writeFileSync } from "node:fs";
 import { PROTOCOL_MAJOR, PROTOCOL_MINOR } from "../protocol/limits.js";
 import { sanitizeCredential } from "../runtime/http-wire.js";
+import {
+	DOWNLOAD_TTL_MS,
+	resolveDownloadRoot,
+	sweepDownloadRoot,
+} from "../runtime/site-download.js";
 import { createSessionHandlers } from "../sessions/handlers.js";
 import { SessionStore } from "../sessions/store.js";
 import { type ProtocolServer, createProtocolServer } from "../uds/server.js";
@@ -85,6 +90,18 @@ export async function startDaemon(opts: StartDaemonOptions): Promise<RunningDaem
 		// 时 census 与行为用例同时全绿（reviewer 实测 18/18），缺陷可原样回归。
 		onDiagnostic: sessionDiagnostic(log),
 	});
+	// pi-onedev#192：临时下载根的 TTL 清扫（启动一次；每次下载前 site-download 自己再扫一次）。
+	// 失败不拖垮启动：清扫是卫生，不是数据路径 —— 但必须留痕（诊断日志里看得见）。
+	const downloadRoot = resolveDownloadRoot(env);
+	try {
+		const swept = await sweepDownloadRoot(downloadRoot, { ttlMs: DOWNLOAD_TTL_MS });
+		log("daemon-download-sweep", { root: downloadRoot, ...swept });
+	} catch (err) {
+		log("daemon-download-sweep-failed", {
+			root: downloadRoot,
+			message: err instanceof Error ? err.message : String(err),
+		});
+	}
 	const lease = new IdleLease(opts.idleMs);
 	const startedAt = new Date().toISOString();
 	const protocolMajor = opts.protocolMajor ?? PROTOCOL_MAJOR;

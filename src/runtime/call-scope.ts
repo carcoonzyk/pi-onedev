@@ -93,6 +93,14 @@ export function withCallSignal(
 						});
 				case "me":
 					return (inner?: AbortSignal): Promise<User> => target.me(mergeSignals(inner, signal));
+				case "downloadSitePath":
+					// 落盘下载同样是一条长命请求（64 MiB 传输）：作用域取消必须能打断它，
+					// 否则工具调用被取消后，下载还在后台把文件写完（取消黑洞的另一种形态）。
+					return (sitePath: string, options: ReadOptions = {}) =>
+						target.downloadSitePath(sitePath, {
+							...options,
+							signal: mergeSignals(options.signal, signal),
+						});
 				default:
 					// 未拦截的成员（close / dispose / runtimeStatus / mask / 计量…）绑到真实实现，
 					// `this` 不是 Proxy —— 私有字段与箭头字段都按原样工作。

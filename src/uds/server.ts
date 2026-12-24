@@ -35,6 +35,7 @@ import type {
 } from "../protocol/messages.js";
 import { SERVER_CAPABILITIES } from "../protocol/messages.js";
 import { validateRequestFrame } from "../protocol/validate.js";
+import type { SiteDownloadResult } from "../runtime/contract.js";
 import { OneDevError } from "../runtime/error.js";
 import { type ConnectionState, createWire } from "./wire.js";
 
@@ -56,6 +57,15 @@ export interface ProtocolHandlers {
 		spec: RequestSpec,
 		signal: AbortSignal
 	): Promise<HandlerResult>;
+	/**
+	 * 站点文件落盘下载（pi-onedev#192）：handler 只回**文件描述**，字节不进帧。
+	 * 结果是 JSON（path/root/bytes/contentType/sha256/fileName），由客户端结构校验。
+	 */
+	download(
+		account: AccountDescriptor,
+		sitePath: string,
+		signal: AbortSignal
+	): Promise<SiteDownloadResult>;
 	invalidate(account: AccountDescriptor): Promise<unknown>;
 	status(facts: ServerFacts): Promise<RuntimeStatus>;
 }
@@ -68,6 +78,8 @@ export interface ProtocolServerOptions {
 	limits?: Partial<ProtocolLimits>;
 	/** 覆盖协议 major（只用于不兼容性测试；生产恒为 PROTOCOL_MAJOR）。 */
 	protocolMajor?: number;
+	/** 覆盖能力表（只用于能力协商测试：模拟一个还没有 download.attachment 的旧 daemon）。 */
+	capabilities?: readonly string[];
 	/** 错误消息脱敏（daemon 必须注入真实 mask；缺省不脱敏，仅测试用）。 */
 	redact?: (text: string) => string;
 	/**
@@ -98,6 +110,8 @@ type OpResult = Record<string, unknown> | RequestResult | RuntimeStatus;
 interface ServerContext {
 	options: ProtocolServerOptions;
 	limits: ProtocolLimits;
+	/** 本实例宣告的能力表（options.capabilities 只是测试覆盖点，生产恒为 SERVER_CAPABILITIES）。 */
+	capabilities: readonly string[];
 	facts(): ServerFacts;
 }
 
@@ -123,7 +137,7 @@ async function runCall(
 				account: call.account,
 				protocolMajor: PROTOCOL_MAJOR,
 				protocolMinor: PROTOCOL_MINOR,
-				capabilities: [...SERVER_CAPABILITIES],
+				capabilities: [...ctx.capabilities],
 			};
 		case "me":
 			return handlers.me(call.account, signal) as Promise<OpResult>;
@@ -133,6 +147,8 @@ async function runCall(
 			return handlers.status(ctx.facts());
 		case "request":
 			return toWireResult(await handlers.request(call.account, call.spec, signal), ctx.limits);
+		case "download":
+			return handlers.download(call.account, call.path, signal) as Promise<OpResult>;
 	}
 }
 
@@ -157,7 +173,9 @@ export async function createProtocolServer(
 		activeRequests: active,
 	});
 
-	const ctx: ServerContext = { options, limits, facts };
+	// 能力表的唯一读取口：hello / session.describe 与 runCall 都读这一份（不各拼一遍）。
+	const capabilities = options.capabilities ?? SERVER_CAPABILITIES;
+	const ctx: ServerContext = { options, limits, capabilities, facts };
 
 	function dropConnections(reason = "connection dropped"): void {
 		for (const state of connections) {

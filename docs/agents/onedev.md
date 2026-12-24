@@ -131,9 +131,18 @@
 3. 配置文件 `defaultAccount` 指向的账号（同第 1 条规则）。README 不作基准，以
    `src/config.ts` + `src/vault.ts` + `src/tool-runtime.ts makeClient()` 为准。
 
-### 证据链面：附件上传与审计追溯（#64）
+### 证据链面：附件上传/回取与审计追溯（#64 / #192 移植）
 
-- `onedev_attach({ref, attachmentPath, attachmentName?})`：走 `POST /issues/{id}/attachments/{name}`，
+`onedev_attach` 是**单动作叶（无 `action` 开关）**，子形状由取值表达（同 `onedev_build`）：
+`{ref}` ⇒ list、`{ref, attachmentPath, attachmentName?}` ⇒ upload、`{attachmentUrl, outputPath, overwrite?}` ⇒ download；
+upload 键与 download 键混用 ⇒ 零请求 `VALIDATION`。
+
+- `onedev_attach({ref})` ⇒ **回取清单**（#192）：只扫正文 + 评论里的 `/~downloads/` 引用（`coverage: "markdown-referenced"`、`maybeUnlisted: true`）；
+  回 `{ref, number, id, projectId, attachmentGroup, coverage, maybeUnlisted, attachments:[{name,url,absoluteUrl,referencedBy}], invalidRefs, total, scanned}`；不发下载请求。
+- `onedev_attach({attachmentUrl, outputPath, overwrite?})` ⇒ **下载落盘**（#192）：同源 + 路径白名单（`src/runtime/download-path.ts`）零请求拒非法 URL；
+  默认不覆盖（已存在 ⇒ VALIDATION 且零下载）；64 MiB 预检 + 写入中计数 + sha256；临时文件成功/失败都清理；
+  回 `{path, bytes, contentType, sha256, url, absoluteUrl, fileName, overwritten}`。
+- `onedev_attach({ref, attachmentPath, attachmentName?})` ⇒ **上传**（#64）：走 `POST /issues/{id}/attachments/{name}`，
   `content-type: application/octet-stream`，实体体是**文件原始字节**（不 base64、不 JSON 包装）；响应是**裸文本 URL**
   `/~downloads/projects/{projectId}/attachments/{uuid}/{name}`。返回 `{url, absoluteUrl, markdown, bytes, attachmentName}`：
   - `url` 是站点相对路径，可直接写进 markdown/评论：`![gate](返回的 url)`；

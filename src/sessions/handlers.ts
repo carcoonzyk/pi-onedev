@@ -19,6 +19,7 @@ import type {
 	RuntimeStatus,
 	ServerFacts,
 } from "../protocol/messages.js";
+import type { SiteDownloadResult } from "../runtime/contract.js";
 import { OneDevError } from "../runtime/error.js";
 import type { FailureCause } from "../runtime/failure.js";
 import { sanitizeCredential } from "../runtime/http-wire.js";
@@ -155,6 +156,40 @@ export function createSessionHandlers(
 					return { binary: new Uint8Array(result), ...(spec.binary === true ? {} : {}) };
 				return { body: result };
 			};
+			try {
+				try {
+					const out = await run(admission.client);
+					store.noteAuth(admission, true);
+					return out;
+				} catch (err) {
+					if (!isUnauthorized(err)) {
+						store.noteAuth(admission, false, causeOf(err));
+						throw err;
+					}
+					const out = await store.refresh(admission, run);
+					store.noteAuth(admission, true);
+					return out;
+				}
+			} finally {
+				admission.release();
+			}
+		},
+
+		/**
+		 * 站点文件落盘下载（pi-onedev#192）：与 request 同一条准入 + 401 单刷路径。
+		 *
+		 * 为什么不复用 request handler：request 的路径被 /~api 白名单钉住，二进制回传还有
+		 * 8 MiB base64 上限；落盘通道两者都不适用。凭证解析、会话代际、401 刷新仍然共用
+		 * 同一个 admission —— 否则下载会用另一代的 token（配置换代时的经典错态）。
+		 */
+		async download(
+			account: AccountDescriptor,
+			sitePath: string,
+			signal: AbortSignal
+		): Promise<SiteDownloadResult> {
+			const admission = await store.admit(account);
+			const run = (client: DirectOneDevClient): Promise<SiteDownloadResult> =>
+				client.downloadSitePath(sitePath, { signal });
 			try {
 				try {
 					const out = await run(admission.client);
