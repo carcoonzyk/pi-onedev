@@ -4,7 +4,7 @@
  * Runs against built dist/ (`npm run build` first).
  */
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -159,7 +159,7 @@ describe("resolveAccount", () => {
 		expect(() => loadConfig({ configPath: "/nonexistent/pi-onedev/config.json", env: {} })).toThrow(
 			/no config file .*PI_ONEDEV_TOKEN/
 		);
-		expect(DEFAULT_CONFIG_PATH.includes(join(".config", "pi-onedev", "config.json"))).toBe(true);
+		expect(DEFAULT_CONFIG_PATH).toBe(join(homedir(), ".pi", "agent", "pi-onedev.json"));
 	});
 
 	it("defaultAccount fallback when no param/env", () => {

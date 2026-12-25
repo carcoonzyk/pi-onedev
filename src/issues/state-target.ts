@@ -167,7 +167,7 @@ export function resolveStartState(cfg: StateConfig): string {
 			true,
 			{
 				code: "VALIDATION",
-				hint: `在 ~/.config/pi-onedev/config.json 里配置 states，如 {"states": {"${START_ALIAS_KEY}": "In Progress"}}；不配则不要传 start:true`,
+				hint: `在 ~/.pi/agent/pi-onedev.json 里配置 states，如 {"states": {"${START_ALIAS_KEY}": "In Progress"}}；不配则不要传 start:true`,
 			}
 		);
 	assertNotClosedTarget(hit, cfg.closedStates);

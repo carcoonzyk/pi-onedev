@@ -18,7 +18,7 @@
  *   T4/T5 删零 HTTP 校验 ⇒ `requests` 不再为空；T6 候选掺回 stock ⇒ 列表不再精确相等。
  *
  * 配置面用**临时配置文件**（`PI_ONEDEV_CONFIG_FILE`）注入，绝不吃宿主
- * `~/.config/pi-onedev/config.json`：否则"别名解析"这条轴在本机可能只因真配置里恰好写了
+ * `~/.pi/agent/pi-onedev.json`：否则"别名解析"这条轴在本机可能只因真配置里恰好写了
  * `inProgress` 而假绿，在 CI 上却红——那是环境依赖，不是判据。
  */
 

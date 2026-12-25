@@ -105,7 +105,7 @@ const testFiles = (): Array<{ rel: string; text: string }> => {
  *
  * 🔴 reviewer R4 / P2-1：旧版判的是模块说明符存在性，于是"保留 import、删掉
  * `installBusinessEnv({server})`"可以静默通过 —— 而该文件随后会 loadConfig() 读宿主机
- * `~/.config/pi-onedev/config.json` 并拉起真 daemon 打真 OneDev。判据现在是 AST 的
+ * `~/.pi/agent/pi-onedev.json` 并拉起真 daemon 打真 OneDev。判据现在是 AST 的
  * CallExpression（注释/字符串里的同名文本不算调用）。
  */
 function hasEnvInstallerCall(file: SourceFileLike): boolean {

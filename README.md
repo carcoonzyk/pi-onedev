@@ -34,10 +34,10 @@ OneDev 集成扩展 for [Pi](https://pi.dev/) —— **9 个工具叶**（`onede
 
 ```bash
 # 方式一：配置文件（权限必须 0600）
-mkdir -p ~/.config/pi-onedev && cat > ~/.config/pi-onedev/config.json <<'EOF'
+mkdir -p ~/.pi/agent && cat > ~/.pi/agent/pi-onedev.json <<'EOF'
 { "defaultAccount": "carcoonzyk", "accounts": { "carcoonzyk": { "server": "https://www.onedev.test", "token": "…" } } }
 EOF
-chmod 600 ~/.config/pi-onedev/config.json
+chmod 600 ~/.pi/agent/pi-onedev.json
 
 # 方式二：环境变量（合成临时账号）
 export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
@@ -103,7 +103,7 @@ export PI_ONEDEV_TOKEN=…        # 可选 PI_ONEDEV_SERVER
 
 ## 配置
 
-配置文件 `~/.config/pi-onedev/config.json`（权限必须 0600，多账号 + defaultAccount）。
+配置文件 `~/.pi/agent/pi-onedev.json`（权限必须 0600，多账号 + defaultAccount）。
 凭据解析链（按优先级，基准 = `src/config.ts` + `src/vault.ts` + `src/tool-runtime.ts makeClient()`）：
 
 | 凭据来源 | 触发条件 | 说明 |

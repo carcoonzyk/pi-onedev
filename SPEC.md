@@ -12,7 +12,7 @@ pi 编码代理的 OneDev 集成扩展（TypeScript）。工具面对标 `pi-git
 
 ## 认证（v1）
 
-配置文件 `~/.config/pi-onedev/config.json`（权限必须 0600，加载时校验并警告）:
+配置文件 `~/.pi/agent/pi-onedev.json`（权限必须 0600，加载时校验并警告）:
 
 ```json
 {

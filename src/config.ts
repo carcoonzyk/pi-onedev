@@ -2,7 +2,7 @@
  * Config loading + account resolution (SPEC "认证 v1").
  *
  * Contract:
- * - Config file: `~/.config/pi-onedev/config.json`, permission must be 0600
+ * - Config file: `~/.pi/agent/pi-onedev.json`, permission must be 0600
  *   (checked on load; a warning is emitted when it is more permissive).
  * - Env override: `PI_ONEDEV_TOKEN` (+ optional `PI_ONEDEV_SERVER`) synthesizes
  *   a temporary account named `env`; it wins over the config default when set.
@@ -22,7 +22,7 @@ import { OneDevError } from "./runtime/error.js";
 import { configInvalidCause } from "./runtime/failure.js";
 import type { AccountCfg, ConfigSummary, RawConfig, ResolvedAccount } from "./types.js";
 
-export const DEFAULT_CONFIG_PATH = join(homedir(), ".config", "pi-onedev", "config.json");
+export const DEFAULT_CONFIG_PATH = join(homedir(), ".pi", "agent", "pi-onedev.json");
 export const ENV_ACCOUNT_NAME = "env";
 
 /**
@@ -116,7 +116,7 @@ function readStateAliases(raw: unknown): Record<string, string> {
 }
 
 export interface LoadOptions {
-	/** Override config file location (tests). Defaults to env PI_ONEDEV_CONFIG_FILE or ~/.config/pi-onedev/config.json */
+	/** Override config file location (tests). Defaults to env PI_ONEDEV_CONFIG_FILE or ~/.pi/agent/pi-onedev.json */
 	configPath?: string;
 	/** Environment source (tests). Defaults to process.env. */
 	env?: NodeJS.ProcessEnv;

@@ -43,7 +43,7 @@ const cleanups: Array<() => Promise<void> | void> = [];
  * 🔴 顶层 afterEach **不做** `vi.unstubAllEnvs()`（r1 P1-3）。
  *
  * 病史：env stub 写在某个 describe 的 `beforeAll` 里、由这里统一 unstub，于是同一个
- * describe 的**第二个**用例跑在真实环境上（读 `~/.config/pi-onedev`）—— 门禁绿只是
+ * describe 的**第二个**用例跑在真实环境上（读 `~/.pi/agent/pi-onedev.json`）—— 门禁绿只是
  * "作者机器恰好有配置"的偶然，净环境/CI 必红，断言对象也不是夹具。现在 env 的
  * stub/unstub 成对收在需要它的 describe 内。
  */
@@ -409,7 +409,7 @@ describe("宿主钩子：agent_settled / session_shutdown 必须真的关掉本�
 	 * 🔴 env 的 stub/unstub **成对收在本 describe 内**（r1 P1-3）。
 	 *
 	 * 病史：五个 stub 写在 `beforeAll` 里、由顶层 `afterEach` 的 `unstubAllEnvs()` 清掉 ——
-	 * 于是本 describe 的第二个用例读到**真实** `~/.config/pi-onedev/config.json` 与真实
+	 * 于是本 describe 的第二个用例读到**真实** `~/.pi/agent/pi-onedev.json` 与真实
 	 * `XDG_RUNTIME_DIR`（复现：`PI_ONEDEV_CONFIG_FILE=<不存在>` ⇒ 1 failed，净环境/CI 必红）。
 	 * 现在每个用例开始前重新 stub，结束后只清本 describe 的 stub。
 	 */

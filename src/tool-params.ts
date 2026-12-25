@@ -23,7 +23,7 @@ export const accountParam = () =>
 	Type.Optional(
 		Type.String({
 			description:
-				"Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both).",
+				"Account name from ~/.pi/agent/pi-onedev.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both).",
 		})
 	);
 

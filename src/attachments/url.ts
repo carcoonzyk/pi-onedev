@@ -42,7 +42,7 @@ export function resolveAttachmentUrl(raw: string, server: string): ResolvedAttac
 		} catch {
 			throw validation(
 				"账号 server 不是合法 URL",
-				"检查 ~/.config/pi-onedev/config.json 的 server 字段"
+				"检查 ~/.pi/agent/pi-onedev.json 的 server 字段"
 			);
 		}
 		if (parsed.origin !== base.origin)

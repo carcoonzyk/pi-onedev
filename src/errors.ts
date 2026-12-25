@@ -61,7 +61,7 @@ export function translateError(err: unknown): string {
 	}
 	// Auth
 	if (status === 401 || raw.includes("HTTP 401") || raw.includes("unauthorized")) {
-		return `认证失败：PAT 无效/过期或账号错误。请检查 ~/.config/pi-onedev/config.json 的 token（权限 0600）或 PI_ONEDEV_TOKEN / PI_ONEDEV_SERVER。原始错误: ${truncate(raw, 180)}`;
+		return `认证失败：PAT 无效/过期或账号错误。请检查 ~/.pi/agent/pi-onedev.json 的 token（权限 0600）或 PI_ONEDEV_TOKEN / PI_ONEDEV_SERVER。原始错误: ${truncate(raw, 180)}`;
 	}
 	// 404 project / issue
 	if (status === 404 || raw.includes("HTTP 404")) {
