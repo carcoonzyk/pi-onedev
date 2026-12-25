@@ -56,7 +56,7 @@
 					},
 					"account": {
 						"type": "string",
-						"description": "Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+						"description": "Account name from ~/.pi/agent/pi-onedev.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
 					},
 					"project": {
 						"type": "string",
@@ -447,7 +447,7 @@
 					},
 					"account": {
 						"type": "string",
-						"description": "Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+						"description": "Account name from ~/.pi/agent/pi-onedev.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
 					}
 				}
 			},
@@ -545,7 +545,7 @@
 					},
 					"account": {
 						"type": "string",
-						"description": "Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+						"description": "Account name from ~/.pi/agent/pi-onedev.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
 					}
 				}
 			},
@@ -756,7 +756,7 @@
 					},
 					"account": {
 						"type": "string",
-						"description": "Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+						"description": "Account name from ~/.pi/agent/pi-onedev.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
 					}
 				}
 			},
@@ -818,7 +818,7 @@
 					},
 					"account": {
 						"type": "string",
-						"description": "Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+						"description": "Account name from ~/.pi/agent/pi-onedev.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
 					}
 				}
 			},
@@ -885,7 +885,7 @@
 					},
 					"account": {
 						"type": "string",
-						"description": "Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+						"description": "Account name from ~/.pi/agent/pi-onedev.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
 					},
 					"project": {
 						"type": "string",
@@ -1040,7 +1040,7 @@
 					},
 					"account": {
 						"type": "string",
-						"description": "Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+						"description": "Account name from ~/.pi/agent/pi-onedev.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
 					},
 					"project": {
 						"type": "string",
@@ -1172,7 +1172,7 @@
 					},
 					"account": {
 						"type": "string",
-						"description": "Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+						"description": "Account name from ~/.pi/agent/pi-onedev.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
 					}
 				}
 			},
@@ -1299,7 +1299,7 @@
 					},
 					"account": {
 						"type": "string",
-						"description": "Account name from ~/.config/pi-onedev/config.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+						"description": "Account name from ~/.pi/agent/pi-onedev.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
 					}
 				}
 			},
