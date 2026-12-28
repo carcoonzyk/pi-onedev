@@ -87,5 +87,6 @@ await tools.onedev_issue({
 
 ```javascript
 await tools.onedev_build({ limit: 10 });            // 构建列表
+await tools.onedev_build({ jobs: { project: "demo/proj" } }); // 列 buildspec 里的 job 名
 await tools.onedev_plan({ action: "iterations" }); // 迭代（多动作叶才有 action）
 ```
