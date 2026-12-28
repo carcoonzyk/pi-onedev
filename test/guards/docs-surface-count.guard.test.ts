@@ -1,11 +1,14 @@
 /**
  * 守卫：**注册面文档声明的叶数与槽数必须等于唯一真相源**
- * （pi-onedev#267 第 10 叶 settings；reviewer FAIL `readme-leaf-count-unsynced`）。
+ * （pi-onedev#267 第 10 叶 settings；reviewer FAIL `readme-leaf-count-unsynced`，
+ * 第 3 轮补 `docs-count-guard-domain-omission` / `docs-count-guard-consumer-list-unpinned`）。
  *
  * 病史：`docs-tool-names` 只校验文档里出现的 `onedev_*` **工具名**属于注册面，
  * 因此 README.md / CONTEXT.md 仍写 "nine tool leaves" / "25 capability slots"
  * 时全门禁照样绿——而同一 diff 里 README.zh-CN.md 已写十个 / 26 槽、README.md 工具表
- * 已新增 `onedev_settings` 行，文档之间自相矛盾。
+ * 已新增 `onedev_settings` 行，文档之间自相矛盾。第 2 轮又漏掉同一 diff 同步过
+ * 当前总计数的 SPEC.md:31 与 docs/agents/issue-tracker.md:10（`10 叶 / 26 能力槽`
+ * 无「个」格式），且消费清单由被测清单自身生成，删一项仍全绿。
  *
  * 唯一真相源（不手写第二份数字）：
  *   - 叶数 = `EXPECTED_ONEDEV_TOOLS.length`（`dist/tool-surface.js`，由 `LEAF_TOOL_NAMES` 派生）；
@@ -13,8 +16,10 @@
  *
  * 判据纪律：
  *   - 全域扫描：每份文档整篇逐行匹配，无行区间 / 前 N 行 / `break` 哨兵；
+ *   - 消费面 census：扫描目标与独立固定路径字面量双向对账，删任一消费项立即红；
  *   - 抽取面非空：每份文档必须抽出 ≥1 个叶数声明与 ≥1 个槽数声明（防空集恒真）；
  *   - 每个声明都必须等于真相源（不接受 "九个" / "nine" 等旧词面）；
+ *   - 区分当前总计声明与单叶槽数（`（4 槽）`）及历史序数句（`8 叶` / `第 9 叶`）；
  *   - 负控可判别：往文档注入旧计数必须点名文件:行并报出 9 ≠ 10 / 25 ≠ 26。
  */
 import { readFileSync } from "node:fs";
@@ -28,9 +33,27 @@ interface ScannedDoc {
 	readonly text: string;
 }
 
-const SCANNED_DOCS: readonly ScannedDoc[] = ["README.md", "README.zh-CN.md", "CONTEXT.md"].map(
-	(rel) => ({ rel, text: readFileSync(new URL(`../../${rel}`, import.meta.url), "utf8") })
-);
+function loadDoc(rel: string): ScannedDoc {
+	return { rel, text: readFileSync(new URL(`../../${rel}`, import.meta.url), "utf8") };
+}
+
+/** 消费面：实际被扫描的文档清单（与下方独立 census 字面量双向对账）。 */
+const SCANNED_DOCS: readonly ScannedDoc[] = [
+	"README.md",
+	"README.zh-CN.md",
+	"CONTEXT.md",
+	"SPEC.md",
+	"docs/agents/issue-tracker.md",
+].map(loadDoc);
+
+/** 独立固定期望路径清单（不由 SCANNED_DOCS 派生）：删任一消费项即 census 红。 */
+const EXPECTED_SCANNED_DOC_RELS: readonly string[] = [
+	"README.md",
+	"README.zh-CN.md",
+	"CONTEXT.md",
+	"SPEC.md",
+	"docs/agents/issue-tracker.md",
+];
 
 const EXPECTED_LEAVES = EXPECTED_ONEDEV_TOOLS.length;
 const EXPECTED_SLOTS = Object.keys(SLOT_TO_LEAF).length;
@@ -94,7 +117,7 @@ function parseZhNumber(raw: string): number | null {
 }
 
 function parseNumber(raw: string): number | null {
-	const token = raw.trim().toLowerCase();
+	const token = raw.trim();
 	if (/^\d+$/.test(token)) return Number(token);
 	if (EN_NUMBER_WORDS[token] !== undefined) return EN_NUMBER_WORDS[token];
 	return parseZhNumber(token);
@@ -109,17 +132,26 @@ interface CountClaim {
 	readonly text: string;
 }
 
-/** 叶数声明：英文 `nine tool leaves` / `ten leaves`（可带 `onedev_*`），中文 `十个工具叶` / `十个叶`。 */
+/**
+ * 叶数声明：英文 `nine tool leaves` / `ten leaves`（可带 `onedev_*`），中文 `十个工具叶` / `十个叶`；
+ * 无「个」的总计配对 `10 叶 / 26 能力槽`（不匹配历史 `8 叶` / 序数 `第 9 叶` / 单叶槽数）。
+ */
 const LEAF_PATTERNS: readonly RegExp[] = [
 	/\b([a-z]+(?:-[a-z]+)?|\d+)\s+(?:`onedev_\*`\s+)?tool\s+leaves\b/gi,
 	/\b([a-z]+(?:-[a-z]+)?|\d+)\s+leaves\b/gi,
 	/([零一二三四五六七八九十百两\d]+)\s*个(?:工具)?叶/gu,
+	/([零一二三四五六七八九十百两\d]+)\s*叶\s*\/\s*[零一二三四五六七八九十百两\d]+\s*(?:个)?(?:能力)?槽/gu,
 ];
 
-/** 槽数声明：英文 `25 capability slots` / `26 slots`，中文 `26 个能力槽` / `25 个槽`。 */
+/**
+ * 槽数声明：英文 `25 capability slots` / `26 slots`，中文 `26 个能力槽` / `25 个槽`；
+ * 无「个」的配对总计 `10 叶 / 26 能力槽` 与序数叶后的当前总计 `第 10 叶（26 槽）`。
+ */
 const SLOT_PATTERNS: readonly RegExp[] = [
 	/\b([a-z]+(?:-[a-z]+)?|\d+)\s+(?:capability\s+)?slots\b/gi,
 	/([零一二三四五六七八九十百两\d]+)\s*个(?:能力)?槽/gu,
+	/[零一二三四五六七八九十百两\d]+\s*叶\s*\/\s*([零一二三四五六七八九十百两\d]+)\s*(?:个)?(?:能力)?槽/gu,
+	/第\s*[零一二三四五六七八九十百两\d]+\s*叶\s*[（(]\s*([零一二三四五六七八九十百两\d]+)\s*槽\s*[）)]/gu,
 ];
 
 function extractClaims(doc: ScannedDoc, kind: "leaf" | "slot"): CountClaim[] {
@@ -162,7 +194,15 @@ describe("guard: 文档声明的叶数/槽数 == 唯一真相源（pi-onedev#267
 		expect(EXPECTED_SLOTS).toBe(26);
 	});
 
-	it.each(SCANNED_DOCS.map((d) => d.rel))(
+	it("census：消费面 == 独立固定清单（删任一文档消费项立即红）", () => {
+		const actual = SCANNED_DOCS.map((d) => d.rel)
+			.slice()
+			.sort();
+		const expected = [...EXPECTED_SCANNED_DOC_RELS].sort();
+		expect(actual).toEqual(expected);
+	});
+
+	it.each(EXPECTED_SCANNED_DOC_RELS)(
 		"抽取面非空：%s 至少声明 1 次叶数与 1 次槽数（防空集恒真）",
 		(rel) => {
 			const doc = SCANNED_DOCS.find((d) => d.rel === rel);
@@ -172,7 +212,7 @@ describe("guard: 文档声明的叶数/槽数 == 唯一真相源（pi-onedev#267
 		}
 	);
 
-	it.each(SCANNED_DOCS.map((d) => d.rel))(
+	it.each(EXPECTED_SCANNED_DOC_RELS)(
 		"正向：%s 每个叶数/槽数声明都等于真相源（10 叶 / 26 槽）",
 		(rel) => {
 			const doc = SCANNED_DOCS.find((d) => d.rel === rel);
@@ -181,6 +221,22 @@ describe("guard: 文档声明的叶数/槽数 == 唯一真相源（pi-onedev#267
 			expect(v, v.join("\n")).toEqual([]);
 		}
 	);
+
+	it("历史序数句不误报：8 叶 / 第 9 叶不算当前总计，`第 10 叶（26 槽）` 的 26 槽计入", () => {
+		const tracker = loadDoc("docs/agents/issue-tracker.md");
+		expect(extractClaims(tracker, "leaf").filter((c) => c.line === 12)).toEqual([]);
+		const line12Slots = extractClaims(tracker, "slot")
+			.filter((c) => c.line === 12)
+			.map((c) => c.value);
+		expect(line12Slots).toEqual([26]);
+	});
+
+	it("单叶槽数不算总计：SPEC 表格 1/4/2 槽与 issue-tracker 节标题 4/2/1 槽不产生槽数声明", () => {
+		expect(extractClaims(loadDoc("SPEC.md"), "slot").map((c) => c.value)).toEqual([26]);
+		expect(
+			extractClaims(loadDoc("docs/agents/issue-tracker.md"), "slot").map((c) => c.value)
+		).toEqual([26, 26]);
+	});
 
 	it("🔴 反证：README 注入旧叶数 nine tool leaves 必须点名行并报 9 ≠ 10", () => {
 		const readme = SCANNED_DOCS.find((d) => d.rel === "README.md");
@@ -202,10 +258,30 @@ describe("guard: 文档声明的叶数/槽数 == 唯一真相源（pi-onedev#267
 		expect(v.some((x) => /CONTEXT\.md:\d+ leaf 计数 9/.test(x))).toBe(true);
 	});
 
+	it("🔴 反证：SPEC:31 注入旧总计 `9 叶 / 25 能力槽` 必须点名 SPEC.md:31 并报 9 ≠ 10、25 ≠ 26", () => {
+		const spec = loadDoc("SPEC.md");
+		const lines = spec.text.split("\n");
+		lines[30] = "## 工具清单（9 叶 / 25 能力槽）";
+		const v = findCountViolations({ rel: spec.rel, text: lines.join("\n") });
+		expect(v.some((x) => x.startsWith("SPEC.md:31 leaf 计数 9"))).toBe(true);
+		expect(v.some((x) => x.startsWith("SPEC.md:31 slot 计数 25"))).toBe(true);
+	});
+
+	it("🔴 反证：issue-tracker:10 注入旧总计 `9 叶 / 25 能力槽` 必须点名 docs/agents/issue-tracker.md:10", () => {
+		const tracker = loadDoc("docs/agents/issue-tracker.md");
+		const lines = tracker.text.split("\n");
+		lines[9] = "## Tool surface — 9 叶 / 25 能力槽（唯一注册面）";
+		const v = findCountViolations({ rel: tracker.rel, text: lines.join("\n") });
+		expect(v.some((x) => x.startsWith("docs/agents/issue-tracker.md:10 leaf 计数 9"))).toBe(true);
+		expect(v.some((x) => x.startsWith("docs/agents/issue-tracker.md:10 slot 计数 25"))).toBe(true);
+	});
+
 	it("算子精度：单数 leaf / 叶子 与错误码 nine codes 不算叶数声明（不误报）", () => {
 		const noise = [
 			"| `onedev_frontier` | 1 | open, unassigned, leaf, ... |",
 			"| `onedev_frontier` | 1 | 非终态、叶子、无未关闭阻塞依赖 |",
+			"| `onedev_plan` | 迭代 / 项目 / 工时 / 审计（4 槽） |",
+			"历史：工具面是 **8 叶**；成为第 9 叶",
 			"one of nine codes — AUTH, ...",
 		].join("\n");
 		expect(extractClaims({ rel: "noise.md", text: noise }, "leaf")).toEqual([]);
