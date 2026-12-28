@@ -1,5 +1,5 @@
 /**
- * 工具面**判决面**：25 个能力槽 → 9 叶（pi-onedev#211；#204 24 槽 × 8 叶终态 + #248 migrate 第 9 叶；判决来源 `#204` resolution 13558 §3、
+ * 工具面**判决面**：26 个能力槽 → 10 叶（pi-onedev#211；#204 24 槽 × 8 叶终态 + #248 migrate 第 9 叶 + #267 settings 第 10 叶；判决来源 `#204` resolution 13558 §3、
  * `#209` resolution 13561 §2）。
  *
  * ---------------------------------------------------------------------------
@@ -38,7 +38,7 @@
  */
 
 /**
- * 9 个叶（`#204` resolution 13558 §3 的 24×8 表 + #248 移植的 migrate 叶；总和 10+4+1+1+1+4+2+1+1 = 25）。
+ * 10 个叶（`#204` resolution 13558 §3 的 24×8 表 + #248 移植的 migrate 叶 + #267 settings 叶；总和 10+4+1+1+1+4+2+1+1+1 = 26）。
  *
  * 顺序 = 决议里的书写顺序（`issue`/`comment` 保留 → 前沿探针 → 平台运维 → 元 → 附件 → migrate）。
  * 这张表是**叶全集**：`slotCensus` 用它判"孤儿叶"（有叶无槽 ⇒ 红）。
@@ -53,6 +53,7 @@ export const TOOL_SURFACE_LEAVES = [
 	"meta",
 	"attach",
 	"migrate",
+	"settings",
 ] as const;
 
 export type ToolSurfaceLeaf = (typeof TOOL_SURFACE_LEAVES)[number];
@@ -74,10 +75,11 @@ export const LEAF_TOOL_NAMES = {
 	meta: "onedev_meta",
 	attach: "onedev_attach",
 	migrate: "onedev_migrate",
+	settings: "onedev_settings",
 } as const satisfies Record<ToolSurfaceLeaf, string>;
 
 /**
- * **25 槽 → 9 叶**（单一事实源；原 `#204` 24 槽 × 8 叶终态 + 第 9 叶 migrate）。左值必须是 golden 能机械枚举出的真实槽 ——
+ * **26 槽 → 10 叶**（单一事实源；原 `#204` 24 槽 × 8 叶终态 + 第 9 叶 migrate + 第 10 叶 settings）。左值必须是 golden 能机械枚举出的真实槽 ——
  * 幽灵槽（golden 里没有）与未归位槽（golden 有、这里没有）两个方向都由 `slotCensus` 判红。
  *
  * 对象字面量的键天然唯一 ⇒ "无重复"不需要运行时检查；"无孤儿"由 `TOOL_SURFACE_LEAVES`
@@ -115,6 +117,8 @@ export const SLOT_TO_LEAF = {
 	onedev_attach: "attach",
 	// migrate 叶（1）：`onedev_migrate` 无 action 开关（dryRun 是取值不是 action），第 9 叶（#195/#196 移植）。
 	onedev_migrate: "migrate",
+	// settings 叶（1）：`onedev_settings` 无 action 开关（dryRun 是取值不是 action），第 10 叶（#267）。
+	onedev_settings: "settings",
 	// 元/会话域（2）：`#210` 举证成立（不同信封 + 收益 > 代价），独立成 `onedev_meta` 叶。
 	"onedev_meta.context": "meta",
 	"onedev_meta.schema": "meta",
@@ -140,6 +144,7 @@ const LEAF_SLOT_QUOTA = {
 	meta: 2,
 	attach: 1,
 	migrate: 1,
+	settings: 1,
 } as const satisfies Record<ToolSurfaceLeaf, number>;
 
 /**

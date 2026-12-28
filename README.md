@@ -64,6 +64,7 @@ A `vaultKey` on an account entry resolves the token per call through the vault C
 | `onedev_meta` | 2 | `context` (whoami / health / config) · `schema` (fields, link specs, query DSL, commit convention) |
 | `onedev_attach` | 2 | `{ref}` list · `{ref, attachmentPath}` upload (`octet-stream`, ≤ 64 MB) · `{attachmentUrl, outputPath}` download (sha256, size limit, same-origin allow-list) |
 | `onedev_migrate` | 1 | Issue and comment migration: `dryRun:true` (default) reads a plan; `dryRun:false` with a matching `confirm` applies it |
+| `onedev_settings` | 1 | Branch protection read-modify-write: `GET` / `POST /projects/{projectId}/setting`, splicing only the target pattern's `jobNames` / `requireStrictBuilds`; `dryRun:true` default, exact `confirm` (`project:branch`), env gate `PI_ONEDEV_ALLOW_SETTINGS_WRITE=1`, snapshot concurrency guard and readback `CONFLICT` |
 
 Query language note: project paths must be full paths and quoted — `"Project" is "demo-org/demo-app"`.
 A bare project name matches nothing.

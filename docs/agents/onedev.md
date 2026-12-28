@@ -15,6 +15,7 @@
 | `onedev_meta` | 环境自检（`context`: whoami/health/config）/ 契约自省（`schema`） | 同上 |
 | `onedev_attach` | 工单附件（上传 / 清单 / 下载落盘，无 action 开关） | 同上 |
 | `onedev_migrate` | 工单/评论迁移（dry-run 计划 + confirm 闸门 apply，无 action 开关） | 同上 |
+| `onedev_settings` | 分支保护读-改-写（dry-run 默认 + confirm + 环境门控 + 快照/回读，无 action 开关） | 同上 |
 
 ## 操作指引
 
@@ -214,7 +215,7 @@ dist 可加载、pi.extensions 目标存在、exports 与 extensions 一致。
 
 ### 工具面 golden 的重锚（#111）
 
-`test/support/tool-surface-golden.json` 是逐字段全等快照（9 个 `onedev_*` 的
+`test/support/tool-surface-golden.json` 是逐字段全等快照（10 个 `onedev_*` 的
 name/label/description/promptSnippet/parameters/executeArity/executeDigest）。**改了注册面就必须重锚**，
 而重锚**只能**跑生成器：
 
@@ -267,6 +268,15 @@ npm run gen:golden   # scripts/gen-tool-surface-golden.mjs
 | --- | --- |
 | 加载后工具不出现 | 检查 `package.json` 的 `pi.extensions` 与 `exports` 是否一致；`npm run build` 是否产出了 dist |
 | gate 红 | 先看 vitest 输出里 toolkit-guard 三断言哪条失败，按断言语义定位 |
+
+### 分支保护读-改-写 onedev_settings（#267）
+
+`onedev_settings({project, branch, jobNames?, requireStrictBuilds?, dryRun?, confirm?, snapshot?})` 是第 10 叶，**无 action 开关**：
+
+- `GET /projects/{projectId}/setting` 读整包 setting；只 splice `branchProtections` 内 `branches` 含目标 pattern 条目的 `jobNames` 与 `requireStrictBuilds`（其余字段/其它保护原样回传），无匹配则新建 `enabled:true` 条目；`POST` 同路径整包覆盖。
+- 三层闸门：`dryRun:true` 默认只读并返回 `snapshot` 指纹 → `dryRun:false` 需 `confirm` 精确匹配 `project:branch` → 环境门控 `PI_ONEDEV_ALLOW_SETTINGS_WRITE=1`（默认关闭）；不匹配/关闭 ⇒ `VALIDATION` 零写入（在 `makeClient` 之前）。
+- apply 必须带 `snapshot`：重新 GET 的指纹与 dryRun 快照不同 ⇒ `CONFLICT` 零 POST；POST 后回读校验不一致 ⇒ `CONFLICT`。403→`AUTH`、400→`VALIDATION` 且透传 validator 属性路径、404→`NOT_FOUND`。
+- 守卫：`test/guards/settings-write.guard.test.ts`（mock server 的 GET→POST→回读序列）+ `test/settings-tool-contract.test.ts`（纯函数闸门/快照）。
 
 ### 工单/评论迁移 onedev_migrate（#195/#196/#243 移植）
 

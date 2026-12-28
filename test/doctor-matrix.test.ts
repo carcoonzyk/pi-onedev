@@ -41,6 +41,7 @@ const TOOLS = [
 	"onedev_meta",
 	"onedev_attach",
 	"onedev_migrate",
+	"onedev_settings",
 ];
 
 type RunDoctor = (opts?: {

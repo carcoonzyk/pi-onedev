@@ -7,9 +7,9 @@
 
 OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `https://www.onedev.test`.
 
-## Tool surface — 9 叶 / 25 能力槽（唯一注册面）
+## Tool surface — 10 叶 / 26 能力槽（唯一注册面）
 
-`pi-onedev#214` 按 `#204` 的 24×8 表完成五面拆出：聚合工具 act 退场，工具面是 **8 叶**；`pi-onedev#248` 移植 `onedev_migrate` 成为第 9 叶（25 槽）。本文档里出现的每一个 `onedev_*` 名字都必须落在这 9 个之内：守卫 `test/guards/docs-tool-names.guard.test.ts` 会全量抽取本文档的工具名并与 `EXPECTED_ONEDEV_TOOLS`（`src/tool-surface.ts`，由 `src/tool-surface-map.ts` 的 `LEAF_TOOL_NAMES` 派生）求成员资格，写错名字当场点名 `docs/agents/issue-tracker.md:<行>`。
+`pi-onedev#214` 按 `#204` 的 24×8 表完成五面拆出：聚合工具 act 退场，工具面是 **8 叶**；`pi-onedev#248` 移植 `onedev_migrate` 成为第 9 叶；`pi-onedev#267` 新增 `onedev_settings` 成为第 10 叶（26 槽）。本文档里出现的每一个 `onedev_*` 名字都必须落在这 10 个之内：守卫 `test/guards/docs-tool-names.guard.test.ts` 会全量抽取本文档的工具名并与 `EXPECTED_ONEDEV_TOOLS`（`src/tool-surface.ts`，由 `src/tool-surface-map.ts` 的 `LEAF_TOOL_NAMES` 派生）求成员资格，写错名字当场点名 `docs/agents/issue-tracker.md:<行>`。
 
 | 工具 | 槽 | 职责 | action |
 | ---- | ---- | ---- | ------ |
@@ -22,6 +22,7 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 | `onedev_meta` | 2 | 环境自检与契约自省 | `context` `schema` |
 | `onedev_attach` | 1 | 附件上传 / 回取清单 / 下载落盘 | —（`ref` / `attachmentPath` / `attachmentUrl`+`outputPath`） |
 | `onedev_migrate` | 1 | 工单/评论迁移（dry-run 计划 + confirm 闸门 apply） | —（`scope` / `mode` / `refs` / `targetProject` / `targetRef` / `commentIds` / `deleteSource` / `tombstone` / `dryRun` / `includeAttachments` / `confirm`） |
+| `onedev_settings` | 1 | 分支保护读-改-写（整包 setting 只 splice 目标 pattern 的 `jobNames` / `requireStrictBuilds`） | —（`project` / `branch` / `jobNames` / `requireStrictBuilds` / `dryRun` / `confirm` / `snapshot`） |
 
 ## Hard facts — 踩过就会再踩
 
@@ -184,6 +185,15 @@ await onedev_issue({action:"create", project:"<归属项目>", title:"Map 2", fi
 - **审计流的 `data` 是多态载荷**：每条 change 形如 `{id, date, data:{"@type":"Issue<X>ChangeData",...}, issueId, userId}`（`@ManyToOne` 被改名成 `issueId`/`userId`，**没有** user 对象）。`IssueDescriptionChangeData` 带**整篇正文** ⇒ 插件只回字符数；未知 `@type` 标 `unknown:true` 并列出字段名。
 - **工时面是订阅特性（406 ≠ 失败）**：`POST /issues/{id}/own-estimated-time`（体是**裸 JSON 整数**）与 `POST /issue-works`（体是**扁平 FK** `{issueId,userId,minutes,note}`，嵌套 `{issue:{id}}` 会 400 `Unrecognized field`）都要「订阅 + 项目时间跟踪」；`GET /issues/{id}/works` 反而**不查订阅**（读得到、写不了是常态）。406 由 `capability.ts` 翻译成能力缺口；403 走错误信封 `code:"AUTH"`。
 - **自省分权限层**（`#73` 一手实测）：`/tod/get-valid-issue-fields` / `get-valid-issue-links` / `get-issue-query-description` 只要求登录；`/tod/get-commit-message-requirement` 还要 `canWriteCode`；`/settings/issue` **要管理员**（非管理员 403）。`/tod` 的字段枚举只以散文形式躺在 `description`（`Expects one of: A, B`），结构化值与色值只在 `/settings/issue.fieldSpecs[].choiceProvider.choices[]` ⇒ 插件分层自省并标明 `choicesSource: "issue-setting" | "description"`。`/tod/get-issue-query-description` 实测 10.9KB ⇒ 默认只回 4000 字符（`maxChars` 可调，上限 20000）。
+
+### `onedev_settings` — 分支保护读-改-写（#267）
+
+`onedev_settings({project, branch, jobNames?, requireStrictBuilds?, ...})` 是第 10 叶，**无 action 开关**：
+
+- **读/写**：`GET /projects/{projectId}/setting` 取整包 → 只 splice `branchProtections` 里 `branches` 含目标 pattern 条目的 `jobNames` / `requireStrictBuilds`（无则新建 `enabled:true` 条目）→ `POST /projects/{projectId}/setting` 整包覆盖；其余字段与其它保护原样回传。
+- **三层闸门**：`dryRun:true`（默认，只读并返回 `snapshot` 指纹）→ `dryRun:false` 且 `confirm` 精确匹配 `project:branch` → 环境门控 `PI_ONEDEV_ALLOW_SETTINGS_WRITE=1`（默认关闭）。confirm/环境门不过 ⇒ `VALIDATION` 且零 HTTP。
+- **并发/回读**：apply 必须带 `snapshot`；apply 时重新 GET 的指纹不一致 ⇒ `CONFLICT` 且零 POST；写后回读不一致 ⇒ `CONFLICT`。失败面：403→`AUTH`、400→`VALIDATION`（透传 validator 属性路径）、404→`NOT_FOUND`。
+- 守卫：`test/guards/settings-write.guard.test.ts` + `test/settings-tool-contract.test.ts`。
 
 ### `onedev_migrate` — 迁移（194a dry-run + 194b apply）
 

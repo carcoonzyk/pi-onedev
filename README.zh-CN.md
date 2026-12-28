@@ -1,6 +1,6 @@
 # pi-onedev
 
-**面向 [Pi](https://pi.dev) 编码代理的 OneDev 集成 —— 九个工具叶覆盖工单、评论、wayfinder 就绪前沿、PR、构建、规划、环境自省、附件与迁移。**
+**面向 [Pi](https://pi.dev) 编码代理的 OneDev 集成 —— 十个工具叶覆盖工单、评论、wayfinder 就绪前沿、PR、构建、规划、环境自省、附件、迁移与分支保护设置。**
 
 [English](README.md) · **简体中文**
 
@@ -10,7 +10,7 @@
 
 ## 是什么
 
-pi-onedev 通过九个 `onedev_*` 工具叶把 Pi 接到 OneDev 服务端：工单生命周期、子母工单树、评论、wayfinder 就绪前沿、PR、构建与日志、迭代与工时、环境自省、附件与迁移。工具面的唯一真相源是 [src/tool-surface.ts](src/tool-surface.ts) 的 `EXPECTED_ONEDEV_TOOLS`，由 [src/tool-surface-map.ts](src/tool-surface-map.ts) 的 25 个能力槽映射到九个叶**派生**而来。请求经由本地 UDS daemon 与按作用域划分的连接池发出；每个错误都以结构化信封返回，调用方按 `code` 分支而不是读散文。
+pi-onedev 通过十个 `onedev_*` 工具叶把 Pi 接到 OneDev 服务端：工单生命周期、子母工单树、评论、wayfinder 就绪前沿、PR、构建与日志、迭代与工时、环境自省、附件、迁移与分支保护设置。工具面的唯一真相源是 [src/tool-surface.ts](src/tool-surface.ts) 的 `EXPECTED_ONEDEV_TOOLS`，由 [src/tool-surface-map.ts](src/tool-surface-map.ts) 的 26 个能力槽映射到十个叶**派生**而来。请求经由本地 UDS daemon 与按作用域划分的连接池发出；每个错误都以结构化信封返回，调用方按 `code` 分支而不是读散文。
 
 ## 快速开始
 
@@ -55,6 +55,7 @@ export PI_ONEDEV_TOKEN=****        # PI_ONEDEV_SERVER 可选
 | `onedev_meta` | 2 | `context`（whoami / health / config）· `schema`（字段池、link spec、查询 DSL、提交规范） |
 | `onedev_attach` | 2 | `{ref}` 清单 · `{ref, attachmentPath}` 上传（`octet-stream`，≤ 64 MB）· `{attachmentUrl, outputPath}` 下载（sha256、体积上限、同源白名单） |
 | `onedev_migrate` | 1 | 工单与评论迁移：`dryRun:true`（默认）只读计划；`dryRun:false` 且 `confirm` 精确匹配后 apply |
+| `onedev_settings` | 1 | 分支保护读-改-写：`GET` / `POST /projects/{projectId}/setting`，只 splice 目标 pattern 的 `jobNames` / `requireStrictBuilds`；`dryRun:true` 默认、`confirm`（`project:branch`）精确匹配、环境门控 `PI_ONEDEV_ALLOW_SETTINGS_WRITE=1`、快照防并发与回读 `CONFLICT` |
 
 查询语言注意：项目路径必须写全路径并加引号 —— `"Project" is "demo-org/demo-app"`；裸项目名匹配不到任何东西。
 

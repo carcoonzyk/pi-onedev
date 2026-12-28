@@ -137,6 +137,20 @@ const LEAVES: ReadonlyArray<{
 		],
 	},
 	{
+		tool: "onedev_settings",
+		baseline: { project: PROJECT, branch: "main", jobNames: ["build"] },
+		mustBeListed: [
+			"project",
+			"branch",
+			"jobNames",
+			"requireStrictBuilds",
+			"dryRun",
+			"confirm",
+			"snapshot",
+			"account",
+		],
+	},
+	{
 		tool: "onedev_migrate",
 		baseline: { refs: `${PROJECT}#1`, targetProject: PROJECT },
 		mustBeListed: [
@@ -159,7 +173,7 @@ const LEAVES: ReadonlyArray<{
 
 const UNKNOWN_KEY = "definitelyNotAParam";
 
-describe("轴1 · 未知键 ⇒ VALIDATION 点名 + 列合法键 + 零上游请求（9 叶全域）", () => {
+describe("轴1 · 未知键 ⇒ VALIDATION 点名 + 列合法键 + 零上游请求（10 叶全域）", () => {
 	for (const leaf of LEAVES) {
 		it(`${leaf.tool}：未知键 ${UNKNOWN_KEY} 被拒，报文点名它并列出合法键`, async () => {
 			await withServer(async (srv) => {

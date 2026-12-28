@@ -1,5 +1,5 @@
 /**
- * 守卫：**25 槽 → 9 叶**判决面与 golden 的 action 枚举交叉校验（pi-onedev#211）。
+ * 守卫：**26 槽 → 10 叶**判决面与 golden 的 action 枚举交叉校验（pi-onedev#211）。
  *
  * 判据来源：`#209` resolution 13561 —— 事实（golden 的 action 枚举）与判决（`SLOT_TO_LEAF`）
  * 分居两处、**双向对账**。本文件守的正是这道对账的两个方向：
@@ -86,8 +86,8 @@ function emptyCensus(count: number): SlotCensus {
 }
 
 describe("槽全集：从 golden 的 action 枚举派生（不手写第二份枚举）", () => {
-	it("派生出票面的 25 槽，且每个槽都是 `工具名` 或 `工具名.action` 形态", () => {
-		expect(derivedSlots.length, `派生结果：${JSON.stringify(derivedSlots)}`).toBe(25);
+	it("派生出票面的 26 槽，且每个槽都是 `工具名` 或 `工具名.action` 形态", () => {
+		expect(derivedSlots.length, `派生结果：${JSON.stringify(derivedSlots)}`).toBe(26);
 		for (const slot of derivedSlots) {
 			expect(slot).toMatch(/^onedev_[a-z]+(\.[a-z_]+)?$/);
 		}
@@ -106,7 +106,7 @@ describe("槽全集：从 golden 的 action 枚举派生（不手写第二份枚
 		expect(censusOk(census)).toBe(false);
 		expect(census.unmapped).toEqual(["onedev_plan.undeclaredAction"]);
 		expect(census.ghost).toEqual([]);
-		expect(census).toMatchObject({ derivedCount: 26, mappedCount: 25 });
+		expect(census).toMatchObject({ derivedCount: 27, mappedCount: 26 });
 	});
 
 	it("🔴 方向二：golden 少了一个真槽 ⇒ ghost 非空（map 里那条就成了幽灵槽）", () => {
@@ -116,7 +116,7 @@ describe("槽全集：从 golden 的 action 枚举派生（不手写第二份枚
 		expect(censusOk(census)).toBe(false);
 		expect(census.ghost).toEqual(["onedev_plan.audit"]);
 		expect(census.unmapped).toEqual([]);
-		expect(census).toMatchObject({ derivedCount: 24, mappedCount: 25 });
+		expect(census).toMatchObject({ derivedCount: 25, mappedCount: 26 });
 	});
 
 	it("🔴 golden 重复派生同一槽 ⇒ duplicated 非空（防'重复也全等'的假绿）", () => {
@@ -131,8 +131,8 @@ describe("槽全集：从 golden 的 action 枚举派生（不手写第二份枚
 });
 
 describe("叶全集：无孤儿、命名硬切无 alias", () => {
-	it("9 叶全集恰好被 SLOT_TO_LEAF 用满（有叶无槽即 orphan）", () => {
-		expect(TOOL_SURFACE_LEAVES.length).toBe(9);
+	it("10 叶全集恰好被 SLOT_TO_LEAF 用满（有叶无槽即 orphan）", () => {
+		expect(TOOL_SURFACE_LEAVES.length).toBe(10);
 		expect([...new Set(Object.values(SLOT_TO_LEAF))].sort()).toEqual(
 			[...TOOL_SURFACE_LEAVES].sort()
 		);
@@ -142,7 +142,7 @@ describe("叶全集：无孤儿、命名硬切无 alias", () => {
 	it("LEAF_TOOL_NAMES 与叶一一对应，且全是 onedev_<对象>；旧名 ready/act 不残留", () => {
 		expect(Object.keys(LEAF_TOOL_NAMES).sort()).toEqual([...TOOL_SURFACE_LEAVES].sort());
 		const names = Object.values(LEAF_TOOL_NAMES);
-		expect(new Set(names).size).toBe(9);
+		expect(new Set(names).size).toBe(10);
 		expect(names.filter((n) => !n.startsWith("onedev_"))).toEqual([]);
 		// 硬切、不留 alias（#204 §4）：旧名一个都不许出现在目标叶名里。
 		expect(names.filter((n) => n === "onedev_ready" || n === "onedev_act")).toEqual([]);
@@ -167,6 +167,7 @@ describe("分叶配额：决议算术 10/4/1/1/1/4/2/1 + migrate 1（跨叶搬�
 		meta: 2,
 		attach: 1,
 		migrate: 1,
+		settings: 1,
 	} as const;
 
 	it("每叶槽数 = 决议数，总和 25（并集覆盖判据之外的搬运可见性）", () => {
@@ -177,7 +178,7 @@ describe("分叶配额：决议算术 10/4/1/1/1/4/2/1 + migrate 1（跨叶搬�
 			TOOL_SURFACE_LEAVES.map((leaf) => [leaf, counts.get(leaf) ?? 0])
 		);
 		expect(actual).toEqual(RESOLVED_LEAF_COUNTS);
-		expect([...counts.values()].reduce((a, b) => a + b, 0)).toBe(25);
+		expect([...counts.values()].reduce((a, b) => a + b, 0)).toBe(26);
 	});
 
 	it("census 的配额维度为空且被 censusOk 纳入（不是只写在注释里）", () => {

@@ -47,19 +47,19 @@ function enumConsts(param: unknown): unknown[] {
 	return anyOf.map((o) => o.const);
 }
 
-describe("9 叶注册面：注册序 == 叶序 == 真相源（三处同源）", () => {
-	it("注册面 9 个工具，逐位等于 LEAF_TOOL_NAMES 的叶序（顺序即契约）", () => {
+describe("10 叶注册面：注册序 == 叶序 == 真相源（三处同源）", () => {
+	it("注册面 10 个工具，逐位等于 LEAF_TOOL_NAMES 的叶序（顺序即契约）", () => {
 		expect(registered).toEqual(leafNames);
-		expect(registered).toHaveLength(9);
-		expect(new Set(registered).size).toBe(9);
+		expect(registered).toHaveLength(10);
+		expect(new Set(registered).size).toBe(10);
 	});
 
 	it("EXPECTED_ONEDEV_TOOLS 由 map 派生：逐位等于叶序（不是手写第二份名单）", () => {
 		expect([...EXPECTED_ONEDEV_TOOLS]).toEqual(leafNames);
 	});
 
-	it("25 槽的叶归属覆盖 9 叶（无孤儿、无重复；配额见 tool-surface-map.guard）", () => {
-		expect(Object.keys(SLOT_TO_LEAF)).toHaveLength(25);
+	it("26 槽的叶归属覆盖 10 叶（无孤儿、无重复；配额见 tool-surface-map.guard）", () => {
+		expect(Object.keys(SLOT_TO_LEAF)).toHaveLength(26);
 		expect([...new Set(Object.values(SLOT_TO_LEAF))].sort()).toEqual(
 			[...TOOL_SURFACE_LEAVES].sort()
 		);
@@ -83,7 +83,7 @@ describe("旧名硬切：act / ready 三处一致地不存在（旧名调用 ⇒
 });
 
 describe("拆面形态：单动作叶不设 action 开关；plan / meta 的枚举恰是决议里的槽", () => {
-	it.each(["onedev_pull", "onedev_build", "onedev_attach", "onedev_frontier", "onedev_migrate"])(
+	it.each(["onedev_pull", "onedev_build", "onedev_attach", "onedev_frontier", "onedev_migrate", "onedev_settings"])(
 		"%s：无 action 开关（槽 id 就是工具名）",
 		(name) => {
 			expect(propsOf(name).action, `${name} 不该有 action 开关`).toBeUndefined();
@@ -104,7 +104,7 @@ describe("拆面形态：单动作叶不设 action 开关；plan / meta 的枚�
 	});
 });
 
-describe("露出面：9 叶全 deferred ⇒ 顶层（direct）工具数 = 0（与拆前一致）", () => {
+describe("露出面：10 叶全 deferred ⇒ 顶层（direct）工具数 = 0（与拆前一致）", () => {
 	it('每个注册工具都是 exposure:"deferred"，且 direct 计数恒为 0', () => {
 		const notDeferred = surface.tools
 			.filter((t) => t.exposure !== "deferred")

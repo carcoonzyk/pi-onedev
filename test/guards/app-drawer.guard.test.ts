@@ -311,6 +311,7 @@ const RESOLUTION_LEAF_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
 	onedev_meta: ["字段池", "查询语法", "自检", "link spec", "schema"],
 	onedev_attach: ["附件", "上传", "下载链接", "attachment", "upload"],
 	onedev_migrate: ["迁移", "搬工单", "复制工单", "迁移计划", "migrate"],
+	onedev_settings: ["分支保护", "保护分支", "分支设置", "必跑构建", "settings", "branch protection"],
 };
 
 describe("guard: 声明面（pi-onedev#215 逐字照抄 #205 resolution 13563）", () => {
