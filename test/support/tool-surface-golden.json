@@ -794,8 +794,8 @@
 		{
 			"name": "onedev_build",
 			"label": "OneDev Build",
-			"description": "onedev_build(...) — 读取 OneDev 构建：列表（query/limit）、单条状态（buildId）或构建日志（buildId + buildLogs:true → GET /builds/{id}/log）。日志是流式/二进制载荷，中断会以 UPSTREAM / CANCELLED 信封出现；只读面，触发 CI 不在此叶。失败按 code 分支（AUTH / NOT_FOUND / UPSTREAM / CANCELLED）。",
-			"promptSnippet": "OneDev builds: list/status/logs (read-only)",
+			"description": "onedev_build(...) — 构建面：列表（query/limit）、单条状态（buildId）、构建日志（buildId + buildLogs:true → GET /streaming/build-logs/{id}，二进制流式载荷）、列 job 名（jobs:{project, ref?} → 读 buildspec 扫 jobs[].name）或触发构建（trigger:{…} → POST /job-runs 两形态：带 pullRequestId 走 JobRunOnPullRequest；否则 JobRunOnCommit 以 project 路径换 projectId、ref 规范化 refs/heads/…、commit 可选缺省查 branch/tag head、reason 默认 agent trigger、params 只收 Record<string,string[]>，返回 {buildId}）。jobs/trigger 与 buildId/buildLogs/query/limit 同传互斥 ⇒ 零 HTTP VALIDATION；空调用仍=列表。失败按 code 分支（AUTH / NOT_FOUND / VALIDATION / UPSTREAM / CANCELLED）。",
+			"promptSnippet": "OneDev builds: list/status/logs/jobs/trigger",
 			"parameters": {
 				"type": "object",
 				"properties": {
@@ -822,6 +822,48 @@
 						},
 						"description": "jobs: 列出项目 buildspec 里的 job 名（只读）"
 					},
+					"trigger": {
+						"type": "object",
+						"properties": {
+							"project": {
+								"type": "string",
+								"description": "OnCommit: 项目 flat projectPath（消息体换 projectId）；OnCommit 必填"
+							},
+							"ref": {
+								"type": "string",
+								"description": "OnCommit: Git ref（必填；main 会规范化为 refs/heads/main，tag 传 refs/tags/<name>）"
+							},
+							"job": {
+								"type": "string",
+								"description": "触发: job 名（必填）"
+							},
+							"pullRequestId": {
+								"type": "number",
+								"description": "PR 形态: 传此键即走 JobRunOnPullRequest（PR merge preview 构建）"
+							},
+							"commit": {
+								"type": "string",
+								"description": "OnCommit: 提交哈希（可选；缺省按 branch/tag head 反查）"
+							},
+							"reason": {
+								"type": "string",
+								"description": "触发原因（可选；默认 \"agent trigger\"，服务端 @NotEmpty）"
+							},
+							"params": {
+								"type": "object",
+								"patternProperties": {
+									"^.*$": {
+										"type": "array",
+										"items": {
+											"type": "string"
+										}
+									}
+								},
+								"description": "触发参数表：Record<string,string[]>（如 {\"env\":[\"prod\"]}；裸字符串非法 ⇒ 零 HTTP VALIDATION）"
+							}
+						},
+						"description": "触发构建（POST /job-runs）：带 pullRequestId ⇒ JobRunOnPullRequest；否则 JobRunOnCommit（project+ref+job 必填）"
+					},
 					"query": {
 						"type": "string",
 						"description": "builds: 查询语法过滤字符串"
@@ -838,7 +880,7 @@
 				}
 			},
 			"executeArity": 3,
-			"executeDigest": "4354eb1f905a92b9db51eb32f62fe1f5f411846788c849084bcb9a066ebb573c",
+			"executeDigest": "9419b47a103e805fd7069638dd9d09fe4e031260b69ff57e6967818d042c4d22",
 			"exposure": "deferred",
 			"outputSchema": {
 				"type": "object",

@@ -90,6 +90,10 @@ async function withMock(fn: (world: MockWorld) => Promise<void>): Promise<void> 
 				json(res, 200, { id: 9, number: 1, status: "SUCCESSFUL", projectId: PROJECT_ID });
 				return;
 			}
+			if (method === "GET" && url.pathname === `/~api/projects/${PROJECT_ID}`) {
+				json(res, 200, { id: PROJECT_ID, name: "proj", path: "demo/proj" });
+				return;
+			}
 			json(res, 404, { error: "unmocked", path: url.pathname });
 		});
 	});
@@ -299,8 +303,13 @@ describe("onedev_build 既有形状负控", () => {
 			expect(list.returned).toBe(0);
 
 			const one = await call({ buildId: 9 });
-			expect(world.requests.at(-1)?.path).toBe("/~api/builds/9");
+			expect(world.requests.map((r) => r.path)).toEqual([
+				"/~api/builds",
+				"/~api/builds/9",
+				"/~api/projects/7",
+			]);
 			expect(one.id).toBe(9);
+			expect(one.projectPath).toBe("demo/proj");
 		});
 	});
 });
