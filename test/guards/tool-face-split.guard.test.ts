@@ -83,12 +83,16 @@ describe("旧名硬切：act / ready 三处一致地不存在（旧名调用 ⇒
 });
 
 describe("拆面形态：单动作叶不设 action 开关；plan / meta 的枚举恰是决议里的槽", () => {
-	it.each(["onedev_pull", "onedev_build", "onedev_attach", "onedev_frontier", "onedev_migrate", "onedev_settings"])(
-		"%s：无 action 开关（槽 id 就是工具名）",
-		(name) => {
-			expect(propsOf(name).action, `${name} 不该有 action 开关`).toBeUndefined();
-		}
-	);
+	it.each([
+		"onedev_pull",
+		"onedev_build",
+		"onedev_attach",
+		"onedev_frontier",
+		"onedev_migrate",
+		"onedev_settings",
+	])("%s：无 action 开关（槽 id 就是工具名）", (name) => {
+		expect(propsOf(name).action, `${name} 不该有 action 开关`).toBeUndefined();
+	});
 
 	it("onedev_plan：action 枚举 = iterations | projects | worklog | audit（顺序即文案顺序）", () => {
 		expect(enumConsts(propsOf("onedev_plan").action)).toEqual([

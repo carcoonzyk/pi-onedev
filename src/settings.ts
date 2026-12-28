@@ -99,14 +99,13 @@ export function normalizeSettingsParams(raw: unknown): SettingsRequest {
 	if (p.snapshot !== undefined && typeof p.snapshot !== "string") {
 		throw validation("snapshot 必须是字符串", "来自 dryRun:true 报告的 snapshot 指纹");
 	}
-	const jobNames = p.jobNames === undefined ? undefined : (p.jobNames as string[]).map((v) => v.trim());
+	const jobNames =
+		p.jobNames === undefined ? undefined : (p.jobNames as string[]).map((v) => v.trim());
 	return {
 		project: p.project.trim(),
 		branch: p.branch.trim(),
 		...(jobNames === undefined ? {} : { jobNames }),
-		...(p.requireStrictBuilds === undefined
-			? {}
-			: { requireStrictBuilds: p.requireStrictBuilds }),
+		...(p.requireStrictBuilds === undefined ? {} : { requireStrictBuilds: p.requireStrictBuilds }),
 		dryRun: p.dryRun === undefined ? true : p.dryRun,
 		...(typeof p.confirm === "string" ? { confirm: p.confirm } : {}),
 		...(typeof p.snapshot === "string" ? { snapshot: p.snapshot } : {}),
@@ -136,7 +135,7 @@ export function resolveSettingsGate(
 	if (enabled !== "1" && enabled !== "true") {
 		throw validation(
 			`分支保护写入默认关闭（环境门控）：要开启请显式设 ${SETTINGS_WRITE_ENABLE_ENV}=1（当前 ${JSON.stringify(enabled)}）`,
-			`写入会整包覆盖项目 setting；开启前先跑 dryRun:true 核对计划与快照`
+			"写入会整包覆盖项目 setting；开启前先跑 dryRun:true 核对计划与快照"
 		);
 	}
 	if (request.snapshot === undefined || request.snapshot.trim().length === 0) {
@@ -172,10 +171,15 @@ function locateIndex(protections: JsonObject[], branch: string): number {
 
 function asSettingObject(raw: unknown): JsonObject {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-		throw new OneDevError("GET /projects/{id}/setting 返回的不是对象，无法安全读-改-写", undefined, true, {
-			code: "UPSTREAM",
-			hint: "服务端 setting 形状异常；拒绝在不可信形状上整包 POST",
-		});
+		throw new OneDevError(
+			"GET /projects/{id}/setting 返回的不是对象，无法安全读-改-写",
+			undefined,
+			true,
+			{
+				code: "UPSTREAM",
+				hint: "服务端 setting 形状异常；拒绝在不可信形状上整包 POST",
+			}
+		);
 	}
 	const doc = structuredClone(raw) as JsonObject;
 	if (doc.branchProtections === undefined) doc.branchProtections = [];
@@ -268,9 +272,7 @@ async function resolveTarget(
 
 function assertReadback(raw: unknown, plan: ProtectionPlan, request: SettingsRequest): void {
 	const doc =
-		raw !== null && typeof raw === "object" && !Array.isArray(raw)
-			? (raw as JsonObject)
-			: {};
+		raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as JsonObject) : {};
 	const protections = Array.isArray(doc.branchProtections)
 		? (doc.branchProtections as JsonObject[])
 		: [];
@@ -302,7 +304,10 @@ export async function settingsDryRun(
 	request: SettingsRequest
 ): Promise<Record<string, unknown>> {
 	if (!request.dryRun) {
-		throw validation("settingsDryRun 只处理 dryRun:true", "写入走 dryRun:false + confirm + snapshot");
+		throw validation(
+			"settingsDryRun 只处理 dryRun:true",
+			"写入走 dryRun:false + confirm + snapshot"
+		);
 	}
 	const { projectId, projectPath } = await resolveTarget(cli, request);
 	const raw = await cli.get<unknown>(`/projects/${projectId}/setting`);

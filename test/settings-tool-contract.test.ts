@@ -54,9 +54,9 @@ describe("settings 参数归一（零 HTTP）", () => {
 	});
 
 	it("project / branch 必填非空；jobNames 与 requireStrictBuilds 至少给一个", () => {
-		expect(validationMessage(() => normalizeSettingsParams({ branch: "main", jobNames: [] }))).toContain(
-			"project"
-		);
+		expect(
+			validationMessage(() => normalizeSettingsParams({ branch: "main", jobNames: [] }))
+		).toContain("project");
 		expect(
 			validationMessage(() => normalizeSettingsParams({ project: "demo/proj", jobNames: [] }))
 		).toContain("branch");
@@ -94,9 +94,7 @@ describe("settings 参数归一（零 HTTP）", () => {
 			"dryRun"
 		);
 		expect(
-			validationMessage(() =>
-				normalizeSettingsParams({ ...base, requireStrictBuilds: "true" })
-			)
+			validationMessage(() => normalizeSettingsParams({ ...base, requireStrictBuilds: "true" }))
 		).toContain("requireStrictBuilds");
 		expect(validationMessage(() => normalizeSettingsParams({ ...base, confirm: true }))).toContain(
 			"confirm"
@@ -138,7 +136,11 @@ describe("settings 三层闸门（纯函数，零 HTTP）", () => {
 	});
 
 	it("第三层：环境门控默认关闭（只认 1 / true），关闭时 VALIDATION 且点名环境变量", () => {
-		for (const env of [{}, { [SETTINGS_WRITE_ENABLE_ENV]: "0" }, { [SETTINGS_WRITE_ENABLE_ENV]: "yes" }]) {
+		for (const env of [
+			{},
+			{ [SETTINGS_WRITE_ENABLE_ENV]: "0" },
+			{ [SETTINGS_WRITE_ENABLE_ENV]: "yes" },
+		]) {
 			const msg = validationMessage(() =>
 				resolveSettingsGate(
 					normalizeSettingsParams({

@@ -96,7 +96,7 @@ describe("槽全集：从 golden 的 action 枚举派生（不手写第二份枚
 	});
 
 	it("map 与 golden 双向一致：四个缺口清单全空，两侧计数都是 25", () => {
-		expect(slotCensus(derivedSlots)).toEqual(emptyCensus(25));
+		expect(slotCensus(derivedSlots)).toEqual(emptyCensus(26));
 		expect(censusOk(slotCensus(derivedSlots))).toBe(true);
 	});
 
@@ -170,7 +170,7 @@ describe("分叶配额：决议算术 10/4/1/1/1/4/2/1 + migrate 1（跨叶搬�
 		settings: 1,
 	} as const;
 
-	it("每叶槽数 = 决议数，总和 25（并集覆盖判据之外的搬运可见性）", () => {
+	it("每叶槽数 = 决议数，总和 26（并集覆盖判据之外的搬运可见性）", () => {
 		expect(Object.keys(RESOLVED_LEAF_COUNTS).sort()).toEqual([...TOOL_SURFACE_LEAVES].sort());
 		const counts = new Map<string, number>();
 		for (const leaf of Object.values(SLOT_TO_LEAF)) counts.set(leaf, (counts.get(leaf) ?? 0) + 1);

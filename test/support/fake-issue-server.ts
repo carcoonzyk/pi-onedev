@@ -294,7 +294,9 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 
 		const setting = /^\/~api\/projects\/(\d+)\/setting$/.exec(path);
 		if (setting && req.method === "GET") {
-			return reply(res, 200, { branchProtections: [{ enabled: true, branches: "main", jobNames: [] }] });
+			return reply(res, 200, {
+				branchProtections: [{ enabled: true, branches: "main", jobNames: [] }],
+			});
 		}
 
 		const project = /^\/~api\/projects\/(\d+)$/.exec(path);

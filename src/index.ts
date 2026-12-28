@@ -35,8 +35,8 @@ import { registerMetaTool } from "./tools/meta.js";
 import { registerMigrateTool } from "./tools/migrate.js";
 import { registerPlanTool } from "./tools/plan.js";
 import { registerPullTool } from "./tools/pull.js";
-import { registerSettingsTool } from "./tools/settings.js";
 import { registerFrontierTool } from "./tools/ready.js";
+import { registerSettingsTool } from "./tools/settings.js";
 import { closeAllLiveClients } from "./uds/live-clients.js";
 
 /**
