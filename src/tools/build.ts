@@ -33,8 +33,8 @@ export function registerBuildTool(api: ExtensionAPI): void {
 		name: "onedev_build",
 		label: "OneDev Build",
 		description:
-				"onedev_build(...) — 构建面（单动作叶，取值子形状）：列表（query/limit）、单条状态（buildId）、构建日志（buildId + buildLogs:true → GET /streaming/build-logs/{id}，二进制流式载荷）、列 job 名（jobs:{project, ref?} → 读 buildspec 扫 jobs[].name）、触发构建（trigger:{…} → POST /job-runs 两形态：带 pullRequestId 走 JobRunOnPullRequest；否则 JobRunOnCommit 以 project 路径换 projectId、ref 规范化 refs/heads/…、commit 可选缺省查 branch/tag head、reason 默认 agent trigger、params 只收 Record<string,string[]>，返回 {buildId}）、等待（buildId+wait:true(+waitTimeoutSec 默认 300 / 上限 1800) 阻塞到终态 status 帧，回 {status,timedOut,waitedSec}）、取消（buildId+cancel:true 先 GET /builds/{id}：已结束回 {canceled:false,status}，未结束 DELETE /job-runs/{id} 回 {canceled:true}）、重建（buildId+rebuild:true(+reason 默认 agent rebuild) → POST /job-runs/rebuild，回 {buildId}）。jobs/trigger/wait/cancel/rebuild 与 buildId/buildLogs/query/limit 同传互斥，越界超时、缺 buildId 均零 HTTP VALIDATION；空调用仍=列表。失败按 code 分支（AUTH / NOT_FOUND / VALIDATION / UPSTREAM / CANCELLED）。",
-			promptSnippet: "OneDev builds: list/status/logs/jobs/trigger/wait/cancel/rebuild",
+			"onedev_build(...) — 构建面（单动作叶，取值子形状）：列表（query/limit）、单条状态（buildId）、构建日志（buildId + buildLogs:true → GET /streaming/build-logs/{id}，二进制流式载荷）、列 job 名（jobs:{project, ref?} → 读 buildspec 扫 jobs[].name）、触发构建（trigger:{…} → POST /job-runs 两形态：带 pullRequestId 走 JobRunOnPullRequest；否则 JobRunOnCommit 以 project 路径换 projectId、ref 规范化 refs/heads/…、commit 可选缺省查 branch/tag head、reason 默认 agent trigger、params 只收 Record<string,string[]>，返回 {buildId}）、等待（buildId+wait:true(+waitTimeoutSec 默认 300 / 上限 1800) 阻塞到终态 status 帧，回 {status,timedOut,waitedSec}）、取消（buildId+cancel:true 先 GET /builds/{id}：已结束回 {canceled:false,status}，未结束 DELETE /job-runs/{id} 回 {canceled:true}）、重建（buildId+rebuild:true(+reason 默认 agent rebuild) → POST /job-runs/rebuild，回 {buildId}）。jobs/trigger/wait/cancel/rebuild 与 buildId/buildLogs/query/limit 同传互斥，越界超时、缺 buildId 均零 HTTP VALIDATION；空调用仍=列表。失败按 code 分支（AUTH / NOT_FOUND / VALIDATION / UPSTREAM / CANCELLED）。",
+		promptSnippet: "OneDev builds: list/status/logs/jobs/trigger/wait/cancel/rebuild",
 		// pi-onedev#200：经应用抽屉按需露出（不常驻系统提示词）。
 		exposure: "deferred",
 		parameters: Type.Object({
@@ -93,7 +93,7 @@ export function registerBuildTool(api: ExtensionAPI): void {
 							"触发构建（POST /job-runs）：带 pullRequestId ⇒ JobRunOnPullRequest；否则 JobRunOnCommit（project+ref+job 必填）",
 					}
 				)
-				),
+			),
 			wait: Type.Optional(
 				Type.Boolean({ description: "builds: 阻塞等待到构建终态 status 帧 (默认 false)" })
 			),
