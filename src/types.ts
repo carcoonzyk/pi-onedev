@@ -165,6 +165,7 @@ export interface Build {
 	number: number;
 	status?: string;
 	projectId?: number;
+	projectPath?: string;
 	jobName?: string;
 	refName?: string;
 	submitDate?: string;

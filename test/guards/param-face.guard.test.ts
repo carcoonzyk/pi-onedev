@@ -123,6 +123,8 @@ const LEAVES: ReadonlyArray<{
 		mustBeListed: [
 			"buildId",
 			"buildLogs",
+			"problems",
+			"tests",
 			"jobs",
 			"trigger",
 			"wait",

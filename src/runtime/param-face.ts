@@ -185,6 +185,9 @@ export const PARAM_FACE: Readonly<Record<string, ToolParamFace>> = {
 		accepted: {
 			buildId: [ANY],
 			buildLogs: [ANY],
+			// pi-onedev#266：质量报告读面子形状（嵌套对象；内部字段由 tools/build 零 HTTP 校验）。
+			problems: [ANY],
+			tests: [ANY],
 			jobs: [ANY],
 			// pi-onedev#264：触发子形状（嵌套对象；内部字段由 builds.parseTrigger 零 HTTP 校验）。
 			trigger: [ANY],
