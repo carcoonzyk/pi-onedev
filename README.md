@@ -1,6 +1,6 @@
 # pi-onedev
 
-**OneDev integration for the [Pi](https://pi.dev) coding agent — nine tool leaves across issues, comments, wayfinder frontiers, pull requests, builds, planning, introspection, attachments and migration.**
+**OneDev integration for the [Pi](https://pi.dev) coding agent — ten tool leaves across issues, comments, wayfinder frontiers, pull requests, builds, planning, introspection, attachments, migration and branch protection settings.**
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -10,12 +10,12 @@
 
 ## What it is
 
-pi-onedev connects Pi to a OneDev server through nine `onedev_*` tool leaves that cover the
+pi-onedev connects Pi to a OneDev server through ten `onedev_*` tool leaves that cover the
 issue lifecycle, sub-issue trees, comments, the wayfinder ready frontier, pull requests,
-builds and logs, iterations and worklogs, environment introspection, attachments and
-migration. The tool surface has a single source of truth: `EXPECTED_ONEDEV_TOOLS` in
-[src/tool-surface.ts](src/tool-surface.ts), derived from 25 capability slots mapped to the
-nine leaves in [src/tool-surface-map.ts](src/tool-surface-map.ts). Requests go through a
+builds and logs, iterations and worklogs, environment introspection, attachments,
+migration and branch protection settings. The tool surface has a single source of truth:
+`EXPECTED_ONEDEV_TOOLS` in [src/tool-surface.ts](src/tool-surface.ts), derived from 26 capability slots mapped to the
+ten leaves in [src/tool-surface-map.ts](src/tool-surface-map.ts). Requests go through a
 local UDS daemon with a scoped connection pool; every error comes back as a structured
 envelope so callers branch on `code` rather than prose.
 
@@ -64,6 +64,7 @@ A `vaultKey` on an account entry resolves the token per call through the vault C
 | `onedev_meta` | 2 | `context` (whoami / health / config) · `schema` (fields, link specs, query DSL, commit convention) |
 | `onedev_attach` | 2 | `{ref}` list · `{ref, attachmentPath}` upload (`octet-stream`, ≤ 64 MB) · `{attachmentUrl, outputPath}` download (sha256, size limit, same-origin allow-list) |
 | `onedev_migrate` | 1 | Issue and comment migration: `dryRun:true` (default) reads a plan; `dryRun:false` with a matching `confirm` applies it |
+| `onedev_settings` | 1 | Branch protection read-modify-write: `GET` / `POST /projects/{projectId}/setting`, splicing only the target pattern's `jobNames` / `requireStrictBuilds`; `dryRun:true` default, exact `confirm` (`project:branch`), env gate `PI_ONEDEV_ALLOW_SETTINGS_WRITE=1`, snapshot concurrency guard and readback `CONFLICT` |
 
 Query language note: project paths must be full paths and quoted — `"Project" is "demo-org/demo-app"`.
 A bare project name matches nothing.

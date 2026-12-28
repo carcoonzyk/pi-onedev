@@ -292,6 +292,13 @@ export async function startFakeIssueServer(opts: FakeIssueServerOptions): Promis
 			return;
 		}
 
+		const setting = /^\/~api\/projects\/(\d+)\/setting$/.exec(path);
+		if (setting && req.method === "GET") {
+			return reply(res, 200, {
+				branchProtections: [{ enabled: true, branches: "main", jobNames: [] }],
+			});
+		}
+
 		const project = /^\/~api\/projects\/(\d+)$/.exec(path);
 		if (project && req.method === "GET") {
 			const id = Number(project[1]);

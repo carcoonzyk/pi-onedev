@@ -90,7 +90,7 @@ const SUMMARY =
 	"治理 OneDev 工单、评论与平台资源。工单生命周期、子母工单拓扑、Wayfinder 前沿探针、运维与工时。";
 
 /**
- * 9 叶 `leafKeywords` 定稿表（pi-onedev#220 = `#215` 原表 + 逐叶补纯 ASCII 英文写法；#248 增 migrate 一叶）。
+ * 10 叶 `leafKeywords` 定稿表（pi-onedev#220 = `#215` 原表 + 逐叶补纯 ASCII 英文写法；#248 增 migrate 一叶；#267 增 settings 一叶）。
  *
  * 键是**叶名**而不是工具名：叶名 → 工具真名的唯一映射住在 `tool-surface-map.ts`
  * （`LEAF_TOOL_NAMES`/`TOOL_SURFACE_LEAVES`）。本表因此只需与叶全集同域，
@@ -136,6 +136,14 @@ const LEAF_KEYWORDS: Readonly<Record<ToolSurfaceLeaf, readonly string[]>> = Obje
 	meta: Object.freeze(["字段池", "查询语法", "自检", "link spec", "schema"]),
 	attach: Object.freeze(["附件", "上传", "下载链接", "attachment", "upload"]),
 	migrate: Object.freeze(["迁移", "搬工单", "复制工单", "迁移计划", "migrate"]),
+	settings: Object.freeze([
+		"分支保护",
+		"保护分支",
+		"分支设置",
+		"必跑构建",
+		"settings",
+		"branch protection",
+	]),
 });
 
 /**
@@ -161,7 +169,7 @@ function buildOneDevManifest(): AppManifestInput {
 		// 入口词**六词**定稿（顺序即定稿；`onedev` 同时是「⊇自己」的 id 词）。
 		// 刻意写成字面量数组：`lint:surface` 的词面闭合腿只从清单里读字面量（spread 取不出词）。
 		keywords: ["onedev", "工单", "子母工单", "wayfinder", "施工闭环", "工程留痕"],
-		// 叶级词表：9 叶各一条（键 = 工具真名，取自 `tool-surface-map.ts` 的叶 → 工具事实源）。
+		// 叶级词表：10 叶各一条（键 = 工具真名，取自 `tool-surface-map.ts` 的叶 → 工具事实源）。
 		leafKeywords: buildLeafKeywords(),
 		skills: [
 			{

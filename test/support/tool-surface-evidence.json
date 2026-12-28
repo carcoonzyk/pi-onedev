@@ -227,6 +227,15 @@
 			"sameRunContext": "同上；跨工单/跨项目批量迁移（dry-run 只读计划；apply 需 confirm 精确门，读快照→写目标→幂等 marker 复用）",
 			"sameFailureSemantics": "VALIDATION（形状 / confirm / 互斥）+ AUTH + NOT_FOUND + UPSTREAM；附件失败记 attachmentFailures 不中断",
 			"lexicalClosure": "迁移 / 搬工单 / 复制工单 / 迁移计划"
+		},
+		{
+			"slot": "onedev_settings",
+			"leaf": "settings",
+			"tool": "onedev_settings",
+			"action": null,
+			"sameRunContext": "同一 account 会话 + 同一 projectId；GET 整包 setting → 只 splice 目标分支保护的 jobNames/requireStrictBuilds → 同 client POST 整包 → 回读（apply 前后快照指纹比对）",
+			"sameFailureSemantics": "VALIDATION（形状 / confirm / 环境门控 / 400 validator 属性路径）+ AUTH（403）+ NOT_FOUND（404）+ CONFLICT（快照并发 / 写后回读不一致）+ UPSTREAM",
+			"lexicalClosure": "分支保护 / 保护分支 / 分支设置 / 必跑构建（读写同一 setting 整包，词面不借 migrate 或 plan）"
 		}
 	]
 }

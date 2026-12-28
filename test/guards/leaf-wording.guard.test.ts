@@ -116,14 +116,14 @@ beforeAll(async () => {
 	input = await captureWording();
 });
 
-describe("真实仓：9 叶词面全绿（App + 9 叶，判据仓内自持）", () => {
-	it("judgeWording 零 problem，且 9 叶槽与注册面同域", () => {
+describe("真实仓：10 叶词面全绿（App + 10 叶，判据仓内自持）", () => {
+	it("judgeWording 零 problem，且 10 叶槽与注册面同域", () => {
 		const problems = judgeWording(input);
 		expect(problems, problems.join("\n")).toEqual([]);
 		expect(Object.keys(input.manifest.leafKeywords ?? {}).sort()).toEqual(
 			[...input.toolNames].sort()
 		);
-		expect(input.toolNames).toHaveLength(9);
+		expect(input.toolNames).toHaveLength(10);
 	});
 
 	it("每叶 ≥1 条纯 ASCII 入口词 + ≥1 条中文入口词（全域扫描不抽样）", () => {

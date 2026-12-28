@@ -1442,6 +1442,84 @@
 				"additionalProperties": true,
 				"description": "基础输出信封：成功时是载荷对象；裸文本/数组载荷装进 text；失败时是 {status,code,message,hint?} 错误信封"
 			}
+		},
+		{
+			"name": "onedev_settings",
+			"label": "OneDev Settings",
+			"description": "onedev_settings(...) — 分支保护读-改-写：读取项目 setting 并只 splice 目标 pattern 的 jobNames 与 requireStrictBuilds，其余字段原样回传。三层闸门：dryRun:true（默认，只读计划并返回 snapshot 指纹）→ dryRun:false 且 confirm 精确匹配 project:branch → 环境门控 PI_ONEDEV_ALLOW_SETTINGS_WRITE=1（默认关闭）；apply 必须带 dryRun 快照，快照不一致或写后回读不一致 ⇒ CONFLICT 且零覆盖；400 透传 validator 属性路径，403 ⇒ AUTH，404 ⇒ NOT_FOUND。",
+			"promptSnippet": "OneDev branch protection settings: dry-run plan, confirmed write",
+			"parameters": {
+				"type": "object",
+				"required": ["project", "branch"],
+				"properties": {
+					"project": {
+						"type": "string",
+						"description": "项目完整扁平路径或数字 projectId"
+					},
+					"branch": {
+						"type": "string",
+						"description": "目标分支保护 pattern（与 branchProtections[].branches 内的精确 token 匹配）"
+					},
+					"jobNames": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "必跑构建 job 名列表（空数组表示清空）；与 requireStrictBuilds 至少给一个"
+					},
+					"requireStrictBuilds": {
+						"type": "boolean",
+						"description": "是否要求严格 PR 构建（requireStrictBuilds）"
+					},
+					"dryRun": {
+						"type": "boolean",
+						"description": "默认 true（只读计划，零写入）；false 需 confirm + snapshot + 环境门控",
+						"default": true
+					},
+					"confirm": {
+						"type": "string",
+						"description": "写入确认串：精确匹配 project:branch（如 demo/proj:main）"
+					},
+					"snapshot": {
+						"type": "string",
+						"description": "dryRun:true 返回的 setting 快照指纹（apply 防并发必填）"
+					},
+					"account": {
+						"type": "string",
+						"description": "Account name from ~/.pi/agent/pi-onedev.json. Omit to use defaultAccount (PI_ONEDEV_TOKEN env overrides both)."
+					}
+				}
+			},
+			"executeArity": 3,
+			"executeDigest": "6188aae497c85960762057666c76bf2f28e55082016f61dcfb76a020e6cc0c5e",
+			"exposure": "deferred",
+			"outputSchema": {
+				"type": "object",
+				"properties": {
+					"text": {
+						"type": "string",
+						"description": "非 JSON 载荷的原文（裸错误字符串 / 数组载荷一律装进这个键，避免输出不是对象）"
+					},
+					"status": {
+						"type": "string",
+						"description": "错误信封：恒为 \"error\"（成功载荷不带该键）"
+					},
+					"code": {
+						"type": "string",
+						"description": "错误信封：机器可分支的错误码"
+					},
+					"message": {
+						"type": "string",
+						"description": "错误信封：面向人的成品文案"
+					},
+					"hint": {
+						"type": "string",
+						"description": "错误信封：可选的行动指引"
+					}
+				},
+				"additionalProperties": true,
+				"description": "基础输出信封：成功时是载荷对象；裸文本/数组载荷装进 text；失败时是 {status,code,message,hint?} 错误信封"
+			}
 		}
 	]
 }

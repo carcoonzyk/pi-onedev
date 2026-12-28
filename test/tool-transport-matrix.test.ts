@@ -86,6 +86,8 @@ const CALLS: Array<[string, Record<string, unknown>]> = [
 	["onedev_attach", { ref: "demo/proj#2", attachmentPath: "package.json" }],
 	// 第 9 叶：dry-run 默认只读（零写）；夹具只需 GET /issues、/comments、/fields、/links 与 /projects。
 	["onedev_migrate", { refs: "demo/proj#1", targetProject: "demo/proj" }],
+	// 第 10 叶：dry-run 默认只读（零写）；夹具 GET /projects/{id}/setting 返回 branchProtections。
+	["onedev_settings", { project: "demo/proj", branch: "main", jobNames: ["build"] }],
 ];
 
 interface World {

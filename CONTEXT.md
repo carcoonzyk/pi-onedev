@@ -1,17 +1,17 @@
 # pi-onedev
 
-The OneDev integration for the Pi coding agent: nine tool leaves over the OneDev REST API,
+The OneDev integration for the Pi coding agent: ten tool leaves over the OneDev REST API,
 one credential layer, one structured error contract.
 
 ## Language
 
 **Tool leaf**:
-A registered tool named `onedev_*`; one source file under `src/tools/`. The nine leaves are
+A registered tool named `onedev_*`; one source file under `src/tools/`. The ten leaves are
 the whole public tool surface.
 _Avoid_: plugin, action tool
 
 **Capability slot**:
-One action or query shape inside a leaf. 25 slots map to the nine leaves in
+One action or query shape inside a leaf. 26 slots map to the ten leaves in
 `src/tool-surface-map.ts`; the map is the single source of the leaf-to-tool decision.
 _Avoid_: command, endpoint
 

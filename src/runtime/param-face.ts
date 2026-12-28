@@ -47,7 +47,7 @@ export interface ToolParamFace {
 const ANY = "*" as const;
 
 /**
- * 参数面**唯一事实源**（9 叶 × 各 action；`#204` 的 24 槽 × 8 叶终态 + #248 migrate 第 9 叶 ⇒ 25 槽）。
+ * 参数面**唯一事实源**（10 叶 × 各 action；`#204` 的 24 槽 × 8 叶终态 + #248 migrate 第 9 叶 + #267 settings 第 10 叶 ⇒ 26 槽）。
  *
  * 键集必须与各叶 `parameters.properties` 精确相等（census 双向对账，见文件头）。
  */
@@ -211,6 +211,19 @@ export const PARAM_FACE: Readonly<Record<string, ToolParamFace>> = {
 			outputPath: [ANY],
 			overwrite: [ANY],
 			project: [ANY],
+			account: [ANY],
+		},
+	},
+	onedev_settings: {
+		actions: null,
+		accepted: {
+			project: [ANY],
+			branch: [ANY],
+			jobNames: [ANY],
+			requireStrictBuilds: [ANY],
+			dryRun: [ANY],
+			confirm: [ANY],
+			snapshot: [ANY],
 			account: [ANY],
 		},
 	},

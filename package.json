@@ -1,7 +1,7 @@
 {
 	"name": "pi-onedev",
 	"version": "0.1.0",
-	"description": "OneDev integration for the Pi coding agent: issues, comments, wayfinder frontiers, pull requests, builds, planning, attachments and migration.",
+	"description": "OneDev integration for the Pi coding agent: issues, comments, wayfinder frontiers, pull requests, builds, planning, introspection, attachments, migration and branch protection settings.",
 	"license": "MIT",
 	"type": "module",
 	"engines": {
