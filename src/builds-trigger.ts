@@ -17,8 +17,7 @@ import type { OneDevClient } from "./client.js";
 import { normalizeProjectPath } from "./format.js";
 import { OneDevError } from "./runtime/error.js";
 
-/** 触发形态（#253）：`trigger` 嵌套对象归一后的两种 wire 路线。 */
-export interface TriggerOnCommit {
+interface TriggerOnCommit {
 	readonly kind: "onCommit";
 	readonly project: string;
 	readonly ref: string;
@@ -28,7 +27,7 @@ export interface TriggerOnCommit {
 	readonly params: Record<string, string[]>;
 }
 
-export interface TriggerOnPullRequest {
+interface TriggerOnPullRequest {
 	readonly kind: "onPullRequest";
 	readonly pullRequestId: number;
 	readonly job: string;
