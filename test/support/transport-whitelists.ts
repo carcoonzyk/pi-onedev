@@ -56,6 +56,7 @@ export const BUSINESS_UDS_FILES: readonly string[] = [
 	"test/build-logs.test.ts",
 	"test/builds-read.test.ts",
 	"test/build-trigger.test.ts",
+	"test/build-shapes.test.ts",
 	"test/claim.test.ts",
 	"test/default-project.test.ts",
 	"test/frontier-depth.test.ts",

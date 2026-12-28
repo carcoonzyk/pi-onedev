@@ -83,6 +83,8 @@ export interface RequestSpec {
 	contentType?: string;
 	/** true = 期望二进制响应（build log 等）。 */
 	binary?: boolean;
+	/** 状态帧监视（pi-onedev#265）：只收集 status 帧、跳过日志正文，见终态即返回。 */
+	statusStream?: string[];
 }
 
 /** 请求帧信封（唯一成形点在 uds/connection.ts 的 send）。 */
@@ -126,6 +128,14 @@ export interface SessionDescription {
 export const DOWNLOAD_CAPABILITY = "download.attachment";
 
 /**
+ * 状态帧流能力名（pi-onedev#265）：`request` 携带 `statusStream` 时由 daemon 增量读
+ * 上游日志流的 status 帧并只回 `{status}`，日志正文不进入 UDS 帧（因此 >8MiB 也能 wait）。
+ * 老 daemon 没有这个名字 ⇒ 客户端在发帧前点名 DAEMON_INCOMPATIBLE，而不是把它当成
+ * 协议违规。
+ */
+export const STATUS_STREAM_CAPABILITY = "request.status-frames";
+
+/**
  * 能力表（minor 兼容扩展的载体：客户端按能力名判断，不按版本号猜）。
  *
  * 住在 wire 类型旁边而不是 `uds/server.ts`：它是 `SessionDescription.capabilities` 的
@@ -135,6 +145,7 @@ export const SERVER_CAPABILITIES: readonly string[] = [
 	"cancel",
 	"account.descriptor",
 	"request.binary.base64",
+	STATUS_STREAM_CAPABILITY,
 	DOWNLOAD_CAPABILITY,
 	"session.describe",
 	"session.invalidate",

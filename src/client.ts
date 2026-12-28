@@ -47,6 +47,7 @@ import { assertCleanStringBody } from "./runtime/http-wire.js";
 import { buildApiUrl } from "./runtime/http-wire.js";
 import { asFetchBody, encodeRequestBody } from "./runtime/http-wire.js";
 import { sanitize, sanitizeCredential } from "./runtime/http-wire.js";
+import { readStatusFrames } from "./runtime/log-frames.js";
 import { type SingleFlight, createSingleFlight } from "./runtime/me-flight.js";
 import { type ClientMetrics, acquireClientMetrics } from "./runtime/metrics.js";
 import { PAGE_SIZE, pagedThrough } from "./runtime/paging.js";
@@ -187,10 +188,11 @@ export class DirectOneDevClient implements OneDevClientContract {
 		}
 		this.metrics.recordRequest(method, performance.now() - started);
 		const attempts = attemptsOf(res);
-		const text = opts.binary ? "" : await res.text();
+		const skipBody = opts.binary === true || opts.statusStream !== undefined;
+		const text = skipBody ? "" : await res.text();
 		if (!res.ok) {
-			// Binary endpoints may still answer errors with a plain-text body.
-			const errSnippet = this.mask(opts.binary && text === "" ? await res.text() : text)
+			// Binary/status-stream endpoints may still answer errors with a plain-text body.
+			const errSnippet = this.mask(skipBody && text === "" ? await res.text() : text)
 				.replace(/\s+/g, " ")
 				.slice(0, 300);
 			const snippet = errSnippet || res.statusText;
@@ -212,6 +214,17 @@ export class DirectOneDevClient implements OneDevClientContract {
 			});
 		}
 		if (opts.binary) return res.arrayBuffer();
+		if (opts.statusStream !== undefined) {
+			try {
+				return await readStatusFrames(res, opts.statusStream);
+			} catch (err) {
+				throw wrapTransportFailure(err, {
+					method,
+					url: requestUrl,
+					mask: (value) => this.mask(value),
+				});
+			}
+		}
 		if (!text || text.length === 0) return undefined;
 		try {
 			return JSON.parse(text) as unknown;

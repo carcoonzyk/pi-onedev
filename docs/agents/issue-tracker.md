@@ -17,7 +17,7 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 | `onedev_comment` | 4 | 评论留痕（ADR / 反证 / 门禁证据） | `add` `list` `edit` `delete` |
 | `onedev_frontier` | 1 | wayfinder 就绪前沿（旧名 ready 硬切） | —（参数化查询：`project` / `blockingLinkNames` / `titlePrefix` / `query` / `closedStates` / `limit`） |
 | `onedev_pull` | 1 | PR 读取面 | —（`pullId` 详情 / `query`+`limit` 列表） |
-| `onedev_build` | 1 | 构建状态、日志与触发 + job 名发现 | —（`buildId` / `buildLogs` / `jobs:{project, ref?}` / `trigger`） |
+| `onedev_build` | 1 | 构建状态 / 日志 / 等待 / 取消 / 重建 / 触发 + job 名发现 | —（`buildId` / `buildLogs` / `jobs:{project, ref?}` / `trigger` / `wait`+`waitTimeoutSec` / `cancel` / `rebuild`+`reason`） |
 | `onedev_plan` | 4 | 迭代 / 项目 / 工时 / 审计 | `iterations` `projects` `worklog` `audit` |
 | `onedev_meta` | 2 | 环境自检与契约自省 | `context` `schema` |
 | `onedev_attach` | 1 | 附件上传 / 回取清单 / 下载落盘 | —（`ref` / `attachmentPath` / `attachmentUrl`+`outputPath`） |
@@ -157,7 +157,14 @@ await onedev_issue({action:"create", project:"<归属项目>", title:"Map 2", fi
 ### `onedev_pull` / `onedev_build` — 平台聚合面（单动作叶，无 action 开关）
 
 - `onedev_pull`: 列表（`query` / `limit`）或单个（`pullId`）。列表响应带 `{returned, truncated, nextOffset}`（pi-onedev#112；此前是**裸数组**，调用方只能靠数长度猜「是不是全集」）
-- `onedev_build`: 列表（`query` / `limit`）、单个（`buildId`，+`buildLogs` 取日志流）、列 job 名（`jobs:{project, ref?}`：读 buildspec → check-build-spec 规范化 → 扫 `jobs[].name`）或 `trigger:{…}` 触发构建（`POST /job-runs` 两形态：带 `pullRequestId` ⇒ JobRunOnPullRequest；否则 JobRunOnCommit 需 `project`+`ref`+`job`，`commit` 缺省反查 head，返回 `{buildId}`）；各形状同传 ⇒ 零 HTTP `VALIDATION`；列表/单条 `projectPath` 由 `projectId` 反查 `GET /projects/{id}` 填真值
+- `onedev_build`: 取值子形状（一次只许命中一个，混形/缺 `buildId`/越界均零 HTTP `VALIDATION`）：
+  - 空调用/`query`+`limit` ⇒ 列表（`GET /builds`）；仅 `buildId` ⇒ 单条（`GET /builds/{id}`）；列表/单条 `projectPath` 由 `projectId` 反查 `GET /projects/{id}` 填真值；
+  - `buildId` + `buildLogs:true` ⇒ 日志流（`GET /streaming/build-logs/{id}`）；
+  - `jobs:{project, ref?}` ⇒ 列 job 名（读 buildspec → check-build-spec 规范化 → 扫 `jobs[].name`）；
+  - `trigger:{…}` ⇒ 触发构建（`POST /job-runs` 两形态：带 `pullRequestId` ⇒ JobRunOnPullRequest；否则 JobRunOnCommit 需 `project`+`ref`+`job`，`commit` 缺省反查 head，返回 `{buildId}`）；
+  - `buildId` + `wait:true`（+`waitTimeoutSec` 默认 300 / 上限 1800，越界 VALIDATION）⇒ 阻塞到终态 status 帧，回 `{status, timedOut, waitedSec}`（不内嵌日志；超时正常返回 `timedOut:true`；流在终态前断掉 ⇒ `UPSTREAM`）；
+  - `buildId` + `cancel:true` ⇒ 先 `GET /builds/{id}`：已结束回 `{canceled:false, status}`（零 DELETE）；未结束 `DELETE /job-runs/{id}` 回 `{canceled:true}`（异步，不等终态）；
+  - `buildId` + `rebuild:true`（+`reason` 默认 `agent rebuild`）⇒ `POST /job-runs/rebuild` 原地重跑（id/number 不变），回 `{buildId}`；不做 cancel-before-run
 
 ### `onedev_plan` — 迭代 / 项目 / 工时 / 审计（4 槽）
 

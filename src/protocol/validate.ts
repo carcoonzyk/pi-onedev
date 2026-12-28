@@ -42,7 +42,17 @@ const PAYLOAD_KEYS: Record<Op, readonly string[]> = {
 	hello: ["clientVersion"],
 	"session.describe": ["account"],
 	me: ["account"],
-	request: ["account", "method", "path", "query", "body", "bodyBase64", "contentType", "binary"],
+	request: [
+		"account",
+		"method",
+		"path",
+		"query",
+		"body",
+		"bodyBase64",
+		"contentType",
+		"binary",
+		"statusStream",
+	],
 	// 站点路径落盘下载：**只**允许 account + path（url/headers 之类一律白名单拒绝）。
 	download: ["account", "path"],
 	cancel: ["requestId"],
@@ -147,6 +157,19 @@ function validateAccount(value: unknown): AccountDescriptor {
 	throw violation("account.credential.kind must be token|vaultKey");
 }
 
+function validateStatusStream(value: unknown, binary: boolean): string[] {
+	if (binary) throw violation("request must not set both binary and statusStream");
+	if (!Array.isArray(value) || value.length === 0 || value.length > 64)
+		throw violation("request.statusStream must be a non-empty array of status names");
+	const stops: string[] = [];
+	for (const entry of value) {
+		if (typeof entry !== "string" || entry.length === 0 || entry.length > 64)
+			throw violation("request.statusStream entries must be non-empty strings");
+		stops.push(entry);
+	}
+	return stops;
+}
+
 function validateRequestSpec(payload: Json, limits: ProtocolLimits): RequestSpec {
 	const method = payload.method;
 	if (method !== "GET" && method !== "POST" && method !== "PUT" && method !== "DELETE")
@@ -178,6 +201,8 @@ function validateRequestSpec(payload: Json, limits: ProtocolLimits): RequestSpec
 		if (typeof payload.binary !== "boolean") throw violation("request.binary must be boolean");
 		spec.binary = payload.binary;
 	}
+	if (payload.statusStream !== undefined)
+		spec.statusStream = validateStatusStream(payload.statusStream, spec.binary === true);
 	return spec;
 }
 

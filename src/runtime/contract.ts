@@ -77,6 +77,13 @@ export interface RequestOptions {
 	/** Return the body as ArrayBuffer instead of decoded text (binary endpoints, e.g. build log streams). */
 	binary?: boolean;
 	/**
+	 * 状态帧监视（pi-onedev#265）：响应正文按 OneDev build-log 二进制帧增量解码 —— 正长度
+	 * 日志条目字节直接跳过（不分配/不解析），只收集负长度 status 帧；见到 `stopStatuses`
+	 * 中的状态名立即取消正文并返回 `{status}`，流结束/断帧则返回最后见到的 status（可能缺席）。
+	 * 与 `binary` 互斥；不整包缓冲，因此不受 UDS 8 MiB 二进制帧上限约束。
+	 */
+	statusStream?: readonly string[];
+	/**
 	 * 覆盖请求 `content-type`。默认 `application/json`（仅当有 body 时）。
 	 * 需要精确头的端点必须显式给：附件上传是 `application/octet-stream`
 	 * （`IssueResource.uploadAttachment` 的 `@Consumes`，发 json 会 415）。
