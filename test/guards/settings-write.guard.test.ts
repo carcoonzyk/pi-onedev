@@ -29,7 +29,7 @@ const BASE_SETTING: Json = {
 		{
 			enabled: true,
 			branches: "main release/**",
-			userMatch: "Anyone",
+			userMatch: "anyone",
 			preventForcedPush: true,
 			preventDeletion: true,
 			preventCreation: true,
@@ -44,7 +44,7 @@ const BASE_SETTING: Json = {
 		{
 			enabled: false,
 			branches: "dev",
-			userMatch: "Anyone",
+			userMatch: "anyone",
 			jobNames: ["lint"],
 			requireStrictBuilds: true,
 		},
@@ -74,6 +74,18 @@ interface MockHandle {
 	setSetting: (next: Json) => void;
 	resetRequests: () => void;
 	stop: () => Promise<void>;
+}
+
+function malformedUserMatch(body: unknown): string | null {
+	const protections = (body as Json | null)?.branchProtections;
+	if (!Array.isArray(protections)) return null;
+	for (let i = 0; i < protections.length; i += 1) {
+		const entry = protections[i] as Json;
+		if (entry.userMatch !== "anyone") {
+			return `branchProtections[${i}].userMatch: Malformed user match`;
+		}
+	}
+	return null;
 }
 
 const replyJson = (res: http.ServerResponse, code: number, body: unknown) => {
@@ -117,6 +129,11 @@ async function startMock(seed: Json, opts: MockOptions = {}): Promise<MockHandle
 					parsed = text;
 				}
 				requests.push({ method, path, body: parsed });
+				const malformed = malformedUserMatch(parsed);
+				if (malformed !== null) {
+					res.writeHead(500, { "content-type": "text/plain" });
+					return res.end(malformed);
+				}
 				if (opts.postStatus !== undefined) {
 					res.writeHead(opts.postStatus, { "content-type": "text/plain" });
 					return res.end(opts.postBody ?? "Bad Request");
@@ -353,6 +370,7 @@ describe("onedev_settings apply：GET → POST → 回读，整包只 splice 目
 			expect(after.branches).toBe("release/*");
 			expect(after.jobNames).toEqual(["release-build"]);
 			expect(after.requireStrictBuilds).toBe(true);
+			expect(after.userMatch).toBe("anyone");
 			mock.resetRequests();
 			const out = await invoke({
 				...params,
@@ -374,6 +392,7 @@ describe("onedev_settings apply：GET → POST → 回读，整包只 splice 目
 				jobNames: ["release-build"],
 				requireStrictBuilds: true,
 			});
+			expect((protections[2] as Json).userMatch).toBe("anyone");
 			expect(body.tagProtections).toEqual(BASE_SETTING.tagProtections);
 		});
 	});
