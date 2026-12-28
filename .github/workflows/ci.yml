@@ -19,9 +19,18 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
 
       - run: npm ci
+
+      # The test suite and guards use /mnt/tmp as their scratch root (the
+      # repository forbids os.tmpdir()); a hosted runner lacks it and /mnt
+      # belongs to root.
+      - name: Prepare the scratch root
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /mnt/tmp
+          sudo chmod 1777 /mnt/tmp
 
       - run: npm run gate

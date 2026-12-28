@@ -14,7 +14,7 @@
  * 机器守什么、人不守什么（`#209` §3 的同一纪律）
  * ---------------------------------------------------------------------------
  * **机器**守三件结构性事实（本文件 P1–P3，全部纯函数、可离线、零网络；P4 叶级词面见
- * `wordingGroup`：输入是构建产物 + 抽屉判据，判据本体仍只有抽屉那一份）：
+ * `wordingGroup`：输入是构建产物 + 仓内自持词面判据 `scripts/lib/leaf-wording.mjs`）：
  *   P1 `枚举交叉校验`：golden 派生的槽全集 ⇄ map 的 `{槽 → 叶}` 判决，双向对账 + 分叶配额。
  *      （判据本体仍是 `slotCensus`/`censusOk` —— 本文件只**消费**，不复制。）
  *   P2 `举证键集`：举证表每槽恰一行（不多不少不重）、叶与 map 一致、机器列不漂移、**每格非空**。
@@ -431,16 +431,15 @@ export function writeEvidence(root = REPO_ROOT) {
 // CLI
 // ---------------------------------------------------------------------------
 function parseArgs(argv) {
-	const opts = { root: REPO_ROOT, write: false, help: false, drawer: undefined };
+	const opts = { root: REPO_ROOT, write: false, help: false };
 	for (let i = 0; i < argv.length; i += 1) {
 		const a = argv[i];
 		if (a === "--write") opts.write = true;
 		else if (a === "--help") opts.help = true;
-		else if (a === "--root" || a === "--drawer") {
+		else if (a === "--root") {
 			const v = argv[i + 1];
 			if (v === undefined) throw new LintInputError(`${a} 缺少取值`);
-			if (a === "--root") opts.root = path.resolve(v);
-			else opts.drawer = path.resolve(v);
+			opts.root = path.resolve(v);
 			i += 1;
 		} else throw new LintInputError(`未知参数 ${a}（--help 看用法）`);
 	}
@@ -472,9 +471,7 @@ function report(verdict) {
 async function main(argv) {
 	const opts = parseArgs(argv);
 	if (opts.help) {
-		console.log(
-			"用法：node scripts/lint-surface.mjs [--root <dir>] [--drawer <dir>] [--write|--help]"
-		);
+		console.log("用法：node scripts/lint-surface.mjs [--root <dir>] [--write|--help]");
 		console.log("  默认 = 判据（只读，gate 腿）；--write = 重锚检查表模板（唯一写入口）");
 		return 0;
 	}
@@ -487,8 +484,8 @@ async function main(argv) {
 		return 0;
 	}
 	const verdict = runLint({ root: opts.root });
-	// P4 是 async（要真跑 register + 载抽屉判据）：串在同一张判词表里，红绿/退出码口径不变。
-	verdict.groups.push(await wordingGroup({ root: opts.root, drawer: opts.drawer }));
+	// P4 是 async（要真跑 register 截获生产字节）：串在同一张判词表里，红绿/退出码口径不变。
+	verdict.groups.push(await wordingGroup({ root: opts.root }));
 	verdict.ok = verdict.groups.every((g) => g.problems.length === 0);
 	return report(verdict);
 }

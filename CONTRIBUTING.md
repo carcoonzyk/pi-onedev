@@ -24,10 +24,9 @@ development loop and the pull-request expectations.
 - Node.js 22.18 or newer (or 23.6+): the gate's scripts import `.ts` directly through Node's
   native type stripping. CI uses Node 22.
 - npm, using the committed lockfile.
-- `npm run lint:surface` and the leaf-wording guard read the R1–R4 word rules from a
-  `pi-app-drawer` checkout (resolved from `--drawer`, `$PI_APP_DRAWER_ROOT`, a sibling
-  directory, `node_modules`, or the user install directory). Without that checkout those
-  legs fail closed rather than skipping.
+- The `lint:surface` P4 wording predicate and the leaf-wording guard are self-contained
+  in `scripts/lib/leaf-wording.mjs`; they need no external checkout or word table, so the
+  gate runs standalone in CI.
 
 ```bash
 npm ci

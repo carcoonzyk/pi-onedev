@@ -35,7 +35,6 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { locateDrawer } from "../../scripts/lib/drawer-judge.mjs";
 import {
 	EVIDENCE_REL,
 	GOLDEN_REL,
@@ -53,9 +52,6 @@ import {
 	splitSlot,
 } from "../../scripts/lint-surface.mjs";
 import { LEAF_TOOL_NAMES, SLOT_TO_LEAF } from "../../src/tool-surface-map.js";
-
-/** P4（#220）的判据源：抽屉检出。真仓解析一次即可（夹具里用 --drawer 显式传入）。 */
-const DRAWER_ROOT = locateDrawer(REPO_ROOT, undefined);
 
 const SCRIPT = path.join(REPO_ROOT, "scripts/lint-surface.mjs");
 const EVIDENCE_ABS = path.join(REPO_ROOT, EVIDENCE_REL);
@@ -395,7 +391,7 @@ describe("缺表 / 坏表 ⇒ fail-closed（防空集恒真）", () => {
 			root,
 			rows.filter((r) => r.slot !== "onedev_meta.schema")
 		);
-		const r = runScript(["--root", root, "--drawer", DRAWER_ROOT ?? ""]);
+		const r = runScript(["--root", root]);
 		expect(r.status, r.out).toBe(1);
 		expect(r.out).toContain("SURFACE: HAS RED");
 		expect(r.out).toContain("缺少举证行 onedev_meta.schema");

@@ -3,24 +3,19 @@
  * `test/guards/leaf-wording.guard.test.ts` 直接调用（Teeth Control 的变异靶面）。
  *
  * ---------------------------------------------------------------------------
- * 判据归抽屉，本文件只「喂输入 / 收报文」
+ * 判据仓内自持，零外部检出依赖
  * ---------------------------------------------------------------------------
- * R1–R4 的词表（`SCENT_VERBS`，现役 70）、阈值与黑名单只有一份：`pi-app-drawer/src/scent.ts`
- * 的 `scentOf`（框架侧唯一常量，`pi-app-drawer#45`）。**本文件里没有一条动作词/汉字阈值常量**
- * —— 连回显读数（`verbCount`）都是从抽屉模块现读的，不抄数字。
+ * 公开仓要在 GitHub Actions 上独立跑全门禁，判据不能依赖任何未开源仓库的检出或词表。
+ * 规则形态对齐 pi-workflow-simulator `scripts/lint-surface.mjs` 的 `wording()`：
+ *   ① App `keywords`：非空、≥1 中文词、≥1 纯 ASCII 词、无重复/空白、不得等于任一工具名；
+ *   ② `leafKeywords`：键集 == 注册工具名（双向）；每叶词表非空、双语齐全、无重复/空白、
+ *      不得含工具名；
+ *   ③ 叶描述：每个工具要有非空描述，且首个句号前的首句须含汉字（中文起句面）。
  *
  * 输入全是**生产字节**：
  *   - `manifest`：`dist/index.js` 的 `register(api)` 真跑一遍、经桥截获的清单（含 9 叶
  *     `leafKeywords`）——与运行时上架的是同一份对象，不是从源码文本猜的；
- *   - `toolNames` / `leafSummaries`：同一次 `register` 里 `api.registerTool` 收到的定义
- *     （R1/R2 的判定面就是**真实注册的工具描述首句**，缺席由本文件判红，不算过）。
- *
- * 判据形状（照 `pi-log-hub` 的 P1 同族实现，不另造）：
- *   ① 叶槽齐全：`tools` 每项都有 `leafKeywords` 槽（缺口判红）、不许多幽灵槽、不许空词表；
- *   ② App 级 `scentOf`（R1–R4）逐条原因转 problem；
- *   ③ 叶级 `scentOf`（R1–R4 **含叶级 R2 上界**）逐条原因转 problem；
- *   ④ **工具名不得进入口词**：App `keywords` × 叶 `leafKeywords` 的全体词逐一对全体工具名做
- *      **全域扫描**（不 break、不抽样），精确相等（大小写不敏感）即判红 —— 抽屉 `#44` 的口径。
+ *   - `toolNames` / `leafSummaries`：同一次 `register` 里 `api.registerTool` 收到的定义。
  *
  * 退出语义由调用方决定：`problems` 为空 ⇔ P4 绿（本文件不 print、不 exit）。
  */
@@ -28,11 +23,11 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { drawerCandidatesHint, loadDrawerScent, locateDrawer } from "./drawer-judge.mjs";
-
 /** 桥接符号（与 `pi-app-drawer` 的 `types.ts` 同源：`Symbol.for` 让双方共享同一实例）。 */
 const BRIDGE_SYMBOL = Symbol.for("pi-app-drawer.v1");
 const BRIDGE_ALIAS = "__piAppDrawer";
+const HAN = /\p{Script=Han}/u;
+const ASCII_ONLY = /^[\x20-\x7e]+$/;
 
 /** 一次 `register(api)` 的观察面：只建模本扩展真会调到的三个成员。 */
 function probeApi() {
@@ -86,112 +81,120 @@ async function captureRegistration(root) {
 	};
 }
 
-/**
- * P4 本体（纯函数：只吃入参 + 抽屉的 `scentOf`，零 IO）。
- * `scent` = 抽屉判据模块（只该用 `scent` / `scent.scentOf`，词表常量仅用于回显读数）。
- */
-export function judgeWording({ manifest, toolNames, leafSummaries, scent }) {
+/** 一组入口词的卫生判据：空白、重复、与工具名相撞。 */
+function wordListProblems(label, words, toolNames) {
 	const problems = [];
-	const add = (code, message) => problems.push(`${code} ${message}`);
-	const appId = String(manifest?.id ?? "");
-	const leaves = manifest?.leafKeywords ?? {};
-	const leafNames = Object.keys(leaves);
-	const declared = Array.isArray(manifest?.tools) ? manifest.tools.map(String) : [];
-	const names = [...new Set([...declared, ...toolNames.map(String)])];
-
-	if (leafNames.length === 0) {
-		add("leafKeywords/missing", `${appId} 无叶级 leafKeywords 声明：叶检索面缺席。`);
-	}
-	for (const name of names) {
-		if (!leafNames.includes(name)) {
-			add("leafKeywords/missing", `工具 ${name} 没有 leafKeywords 槽：该叶永远检索不到。`);
+	const seen = new Set();
+	for (const raw of words) {
+		const word = String(raw);
+		if (word.trim() === "" || word.trim() !== word) {
+			problems.push(`keywords/blank ${label}：「${word}」为空或含首尾空白。`);
 		}
-	}
-	for (const name of leafNames) {
-		if (!names.includes(name)) {
-			add("leafKeywords/ghost", `声明了 ${name} 却不在工具里：抽屉会整条清单拒收。`);
+		if (seen.has(word)) {
+			problems.push(`keywords/duplicate ${label}：「${word}」重复。`);
 		}
-		if ((leaves[name] ?? []).length === 0) {
-			add("leafKeywords/empty", `叶 ${name} 的 leafKeywords 为空。`);
-		}
-	}
-
-	// R1–R4：App 级与叶级都交给抽屉，本文件只把原因翻成 problem。
-	const appReport = scent.scentOf({
-		id: appId,
-		summary: String(manifest?.summary ?? ""),
-		keywords: manifest?.keywords ?? [],
-	});
-	for (const reason of appReport.reasons)
-		add(`app/${reason.code}`, `App ${appId}：${reason.message}`);
-
-	for (const name of leafNames) {
-		const summary = leafSummaries?.[name];
-		const known = typeof summary === "string" && summary !== "";
-		if (!known) {
-			add("leaf/unscented", `叶 ${name} 没有可取到的工具描述：R1/R2 无法判定，缺席不算过。`);
-		}
-		const report = scent.scentOf({
-			appId,
-			leaf: name,
-			leafKeywords: leaves[name] ?? [],
-			...(known ? { summary } : {}),
-		});
-		for (const reason of report.reasons)
-			add(`leaf/${reason.code}`, `叶 ${name}：${reason.message}`);
-	}
-
-	// 工具名归 `tools`（抽屉 #44）：全体入口词 × 全体工具名，全域扫描、不 break。
-	const surfaces = [["App keywords", manifest?.keywords ?? []]];
-	for (const name of leafNames) surfaces.push([`叶 ${name} leafKeywords`, leaves[name] ?? []]);
-	for (const [label, words] of surfaces) {
-		for (const word of words) {
-			for (const name of names) {
-				if (String(word).toLowerCase() === name.toLowerCase()) {
-					add("keywords/tool-name", `${label}：入口词 ${word} == 工具名 ${name}`);
-				}
+		seen.add(word);
+		for (const name of toolNames) {
+			if (word.toLowerCase() === name.toLowerCase()) {
+				problems.push(`keywords/tool-name ${label}：入口词 ${word} == 工具名 ${name}`);
 			}
 		}
 	}
 	return problems;
 }
 
-/** P4 的输入层失败（缺构建产物 / 缺抽屉检出）：与「判据红」分开，调用方按 exit 2 处理。 */
+/**
+ * P4 本体（纯函数：只吃入参，零 IO）。
+ */
+export function judgeWording({ manifest, toolNames, leafSummaries }) {
+	const problems = [];
+	const add = (code, message) => problems.push(`${code} ${message}`);
+	const appId = String(manifest?.id ?? "");
+	const declared = Array.isArray(manifest?.tools) ? manifest.tools.map(String) : [];
+	const names = [...new Set([...declared, ...toolNames.map(String)])];
+
+	const keywords = manifest?.keywords;
+	if (!Array.isArray(keywords) || keywords.length === 0) {
+		add("app/keywords-empty", `App ${appId} 的 keywords 为空：App 检索面缺席。`);
+	} else {
+		const list = keywords.map(String);
+		if (!list.some((word) => HAN.test(word))) {
+			add("app/keywords-no-han", `App ${appId} 的 keywords 缺中文入口词。`);
+		}
+		if (!list.some((word) => ASCII_ONLY.test(word))) {
+			add("app/keywords-no-ascii", `App ${appId} 的 keywords 缺纯 ASCII 入口词。`);
+		}
+		problems.push(...wordListProblems(`App ${appId} keywords`, list, names));
+	}
+
+	const leaves = manifest?.leafKeywords;
+	if (leaves === null || typeof leaves !== "object" || Array.isArray(leaves)) {
+		add("leafKeywords/missing", `${appId} 无叶级 leafKeywords 声明：叶检索面缺席。`);
+	} else {
+		const leafNames = Object.keys(leaves);
+		for (const name of names) {
+			if (!leafNames.includes(name)) {
+				add("leafKeywords/missing", `工具 ${name} 没有 leafKeywords 槽：该叶检索不到。`);
+			}
+		}
+		for (const name of leafNames) {
+			if (!names.includes(name)) {
+				add("leafKeywords/ghost", `声明了 ${name} 却不在工具里：抽屉会整条清单拒收。`);
+			}
+			const words = leaves[name];
+			if (!Array.isArray(words) || words.length === 0) {
+				add("leafKeywords/empty", `叶 ${name} 的 leafKeywords 为空。`);
+				continue;
+			}
+			const list = words.map(String);
+			if (!list.some((word) => HAN.test(word))) {
+				add("leaf/keywords-no-han", `叶 ${name} 缺中文入口词。`);
+			}
+			if (!list.some((word) => ASCII_ONLY.test(word))) {
+				add("leaf/keywords-no-ascii", `叶 ${name} 缺纯 ASCII 入口词。`);
+			}
+			problems.push(...wordListProblems(`叶 ${name} leafKeywords`, list, names));
+		}
+	}
+
+	for (const name of names) {
+		const description = leafSummaries?.[name];
+		if (typeof description !== "string" || description === "") {
+			add("leaf/unscented", `工具 ${name} 没有可取到的描述：词面无从判定，缺席不算过。`);
+			continue;
+		}
+		const end = description.indexOf("。");
+		if (end === -1) {
+			add("leaf/lead-clause", `工具 ${name} 的描述缺以中文句号收尾的首句。`);
+		} else if (!HAN.test(description.slice(0, end))) {
+			add("leaf/lead-clause", `工具 ${name} 的首句不含汉字。`);
+		}
+	}
+	return problems;
+}
+
+/** P4 的输入层失败（缺构建产物）：与「判据红」分开，调用方按 exit 2 处理。 */
 export class WordingInputError extends Error {}
 
 /**
- * P4 分组（`lint:surface` 的第四谓词）：把「取生产字节 + 取抽屉判据 + 判」串成一条。
- * 与 P1–P3 分开的理由是**输入不同**——前三条读仓内文本，这里读的是运行时注册面
- * （`dist/index.js` 的 `register(api)` 真跑一遍截获的清单与工具描述），故是 async 且要求
- * 构建产物与抽屉检出齐备；缺一件 ⇒ `WordingInputError`（不静默跳过）。
+ * P4 分组（`lint:surface` 的第四谓词）：把「取生产字节 + 仓内判据」串成一条。
  */
-export async function wordingGroup({ root, drawer }) {
+export async function wordingGroup({ root }) {
 	const distEntry = join(root, "dist", "index.js");
 	if (!existsSync(distEntry)) {
 		throw new WordingInputError(`缺少 ${distEntry}（P4 判注册面生产字节：先跑 npm run build）`);
 	}
-	const drawerRoot = locateDrawer(root, drawer);
-	if (drawerRoot === undefined) {
-		throw new WordingInputError(
-			`找不到 pi-app-drawer 检出（R1–R4 的词表只住在抽屉，本仓不复制）。候选：${drawerCandidatesHint(root)}`
-		);
-	}
 	const { manifest, leafSummaries, toolNames } = await captureRegistration(root);
-	const { module, path: scentPath } = await loadDrawerScent(drawerRoot);
-	const leafNames = Object.keys(manifest.leafKeywords ?? {});
+	const leafNames = Object.keys(manifest?.leafKeywords ?? {});
 	return {
 		id: "P4",
-		title: "叶级词面（叶 leafKeywords 齐全 + R1–R4 + 工具名不入词面）",
-		problems: judgeWording({ manifest, toolNames, leafSummaries, scent: module }),
-		detail: wordingDetail({
-			leafNames,
-			verbCount: module.SCENT_VERBS.length,
-			drawerPath: scentPath,
-		}),
+		title: "叶级词面（叶 leafKeywords 齐全 + 双语词面 + 描述首句 + 工具名不入词面）",
+		problems: judgeWording({ manifest, toolNames, leafSummaries }),
+		detail: wordingDetail({ leafNames, toolCount: toolNames.length }),
 	};
 }
 
-/** 一行读数（P4 detail / 守卫日志共用同一形状；`verbCount` 现读抽屉，不写死数字）。 */
-function wordingDetail({ leafNames, verbCount, drawerPath }) {
-	return `叶 ${leafNames.length} 个 / 词表 ${verbCount} 词 / 判据 ${drawerPath}`;
+/** 一行读数（P4 detail / 守卫日志共用同一形状）。 */
+function wordingDetail({ leafNames, toolCount }) {
+	return `叶 ${leafNames.length} 个 / 工具 ${toolCount} 个 / 判据 仓内自持（scripts/lib/leaf-wording.mjs）`;
 }
