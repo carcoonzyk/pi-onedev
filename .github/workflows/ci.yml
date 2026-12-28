@@ -5,13 +5,75 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  gate:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 1
+
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - run: npm ci
+      - run: npm run check
+      - run: npm run check:file-size
+
+  surface:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - run: npm ci
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - run: npm run lint:surface
+
+  test:
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -24,6 +86,11 @@ jobs:
 
       - run: npm ci
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
       # The test suite and guards use /mnt/tmp as their scratch root (the
       # repository forbids os.tmpdir()); a hosted runner lacks it and /mnt
       # belongs to root.
@@ -33,4 +100,62 @@ jobs:
           sudo mkdir -p /mnt/tmp
           sudo chmod 1777 /mnt/tmp
 
-      - run: npm run gate
+      - run: npm test
+
+  deep:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - run: npm ci
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - run: npm run check:deep
+      - run: npm run check:version-window
+      - run: npm run check:version-matrix
+
+  gate:
+    if: always()
+    needs: [build, check, surface, test, deep]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify every gate job succeeded
+        env:
+          BUILD: ${{ needs.build.result }}
+          CHECK: ${{ needs.check.result }}
+          SURFACE: ${{ needs.surface.result }}
+          TEST: ${{ needs.test.result }}
+          DEEP: ${{ needs.deep.result }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for pair in \
+            "build:$BUILD" \
+            "check:$CHECK" \
+            "surface:$SURFACE" \
+            "test:$TEST" \
+            "deep:$DEEP"; do
+            name="${pair%%:*}"
+            result="${pair#*:}"
+            if [ "$result" != "success" ]; then
+              echo "::error::$name result=$result"
+              failed=1
+            fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "GATE: HAS RED"
+            exit 1
+          fi
+          echo "GATE: ALL GREEN (build, check, surface, test, deep)"
