@@ -306,7 +306,7 @@ const RESOLUTION_LEAF_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
 	onedev_comment: ["评论", "留痕", "更正评论", "删评论", "评论窗口", "comment"],
 	onedev_frontier: ["前沿", "就绪票", "待认领", "阻塞链", "frontier"],
 	onedev_pull: ["PR", "合入单", "代码评审单", "pull request"],
-	onedev_build: ["构建", "流水线", "构建日志", "build", "pipeline", "job", "buildspec"],
+	onedev_build: ["构建", "流水线", "构建日志", "触发构建", "build", "pipeline", "job", "buildspec", "trigger"],
 	onedev_plan: ["迭代", "排期", "项目", "工时", "审计流水", "iteration", "worklog"],
 	onedev_meta: ["字段池", "查询语法", "自检", "link spec", "schema"],
 	onedev_attach: ["附件", "上传", "下载链接", "attachment", "upload"],

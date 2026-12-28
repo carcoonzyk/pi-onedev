@@ -17,7 +17,7 @@ OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `http
 | `onedev_comment` | 4 | 评论留痕（ADR / 反证 / 门禁证据） | `add` `list` `edit` `delete` |
 | `onedev_frontier` | 1 | wayfinder 就绪前沿（旧名 ready 硬切） | —（参数化查询：`project` / `blockingLinkNames` / `titlePrefix` / `query` / `closedStates` / `limit`） |
 | `onedev_pull` | 1 | PR 读取面 | —（`pullId` 详情 / `query`+`limit` 列表） |
-| `onedev_build` | 1 | 构建状态与日志 + job 名发现 | —（`buildId` / `buildLogs` / `jobs:{project, ref?}`） |
+| `onedev_build` | 1 | 构建状态、日志与触发 + job 名发现 | —（`buildId` / `buildLogs` / `jobs:{project, ref?}` / `trigger`） |
 | `onedev_plan` | 4 | 迭代 / 项目 / 工时 / 审计 | `iterations` `projects` `worklog` `audit` |
 | `onedev_meta` | 2 | 环境自检与契约自省 | `context` `schema` |
 | `onedev_attach` | 1 | 附件上传 / 回取清单 / 下载落盘 | —（`ref` / `attachmentPath` / `attachmentUrl`+`outputPath`） |
@@ -154,10 +154,10 @@ await onedev_issue({action:"create", project:"<归属项目>", title:"Map 2", fi
 - `link`: `linkAction:"add"|"list"|"remove"`；add 用 `source` / `target` / `specId`，list 用 `ref`，remove 用 `linkId`
 - `search`: `query`（OneDev DSL）+ 可选 `project` / `limit` —— 与 `list` **同一条读路径**（同一信封 `{returned, truncated, nextOffset, issues}`），只是 `query` 必填
 
-### `onedev_pull` / `onedev_build` — 只读聚合面（单动作叶，无 action 开关）
+### `onedev_pull` / `onedev_build` — 平台聚合面（单动作叶，无 action 开关）
 
 - `onedev_pull`: 列表（`query` / `limit`）或单个（`pullId`）。列表响应带 `{returned, truncated, nextOffset}`（pi-onedev#112；此前是**裸数组**，调用方只能靠数长度猜「是不是全集」）
-- `onedev_build`: 列表（`query` / `limit`）、单个（`buildId`，+`buildLogs` 取日志流）或列 job 名（`jobs:{project, ref?}`：读 buildspec → check-build-spec 规范化 → 扫 `jobs[].name`；与其它形状同传 ⇒ 零 HTTP `VALIDATION`）；列表/单条 `projectPath` 由 `projectId` 反查 `GET /projects/{id}` 填真值
+- `onedev_build`: 列表（`query` / `limit`）、单个（`buildId`，+`buildLogs` 取日志流）、列 job 名（`jobs:{project, ref?}`：读 buildspec → check-build-spec 规范化 → 扫 `jobs[].name`）或 `trigger:{…}` 触发构建（`POST /job-runs` 两形态：带 `pullRequestId` ⇒ JobRunOnPullRequest；否则 JobRunOnCommit 需 `project`+`ref`+`job`，`commit` 缺省反查 head，返回 `{buildId}`）；各形状同传 ⇒ 零 HTTP `VALIDATION`；列表/单条 `projectPath` 由 `projectId` 反查 `GET /projects/{id}` 填真值
 
 ### `onedev_plan` — 迭代 / 项目 / 工时 / 审计（4 槽）
 

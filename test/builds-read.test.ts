@@ -288,6 +288,7 @@ describe("jobs 形状（#260）", () => {
 			{ buildId: 1, buildLogs: true },
 			{ query: "status = SUCCESSFUL" },
 			{ limit: 5 },
+			{ trigger: { project: "demo/proj", ref: "main", job: "test" } },
 		];
 		for (const extra of conflicts) {
 			const srv = await startMock(() => false);
