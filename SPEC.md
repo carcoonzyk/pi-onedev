@@ -4,9 +4,9 @@ pi 编码代理的 OneDev 集成扩展（TypeScript）。工具面对标 `pi-git
 
 ## 参考资料
 
-- **参考实现（只读）**: `~/Workspace/gitea/github/AI/AGENT/PI/PLUIN/pi-gitea-rust`
+- **参考实现（只读）**: `pi-gitea-rust`
   读其 `src/*.rs` 学习工具语义/参数命名/返回结构约定，移植为 TS 语义
-- **活实例 Swagger**: `https://www.onedev.test/~api/`（管理员凭据: `<onedev-checkout>/.env` 的 ONEDEV_ADMIN_USER/PASSWORD）
+- **活实例 Swagger**: `https://<your-onedev-server>/~api/`（管理员凭据从本地环境提供，不入库）
 - **行为参考**: github.com/theonedev/tod 源码；docs.onedev.io
 - 已核实端点: `/issues` `/issue-comments` `/issue-links` `/projects` `/repositories` `/pulls` `/builds`（认证: HTTP Basic + PAT，Basic 用户名可为任意、密码为 token）
 

@@ -38,10 +38,7 @@
 **比人工清单更差**（多一步 + 多一个失败面）。故本票交付「人工路径 + 只读校验」，
 写侧刻意不脚本化（对应地图 Out of scope：*settings 写侧插件化*）。
 
-> ⚠️ **`scripts/setup-blocks.mjs` 是 `#97` 之前的遗留物，不要跑**：它先打一个已不存在的
-> REST 端点（16.x 上 404），再直写实例库的 `o_linkspec`，且 `o_opposite` 写的是 `NULL`
-> ——即**对称** Blocks。跑它等于把 `#97` 打回原形（`Blocked By` 不存在、方向被 DSL 抹平）。
-> Blocks 一律按 §2 在 Admin UI 配。
+> ⚠️ **不要用 DB 直写脚本 provision Blocks**：早期 `setup-blocks.mjs` 的坑——直写 `o_linkspec` 且 `o_opposite=NULL`（对称 Blocks），跑它等于打回 `#97` 前（`Blocked By` 不存在、方向被 DSL 抹平）。Blocks 一律按 §2 在 Admin UI 配。
 
 ## 2. 步骤 —— `Blocks` 的 opposite 名
 

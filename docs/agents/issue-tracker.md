@@ -1,10 +1,9 @@
-# Issue tracker: OneDev (canonical) — Gitea archived
+# Issue tracker: OneDev (canonical)
 
 > **Dual-tracker routing (wayfinder):**
 >
-> - **Canonical: OneDev** via `pi-onedev` extension (`onedev_*` tools). Server: `https://www.onedev.test`. All new wayfinder maps/tickets live here. 地图与子票建在承载该工作的仓库所对应的 OneDev 项目（例：pi-bookmark 的适配地图建在 `pi-bookmark`）；仅跨仓库的基建决策建在 `infra`。不设固定的默认项目。
-> - **Archived: Gitea** — `gitea.test` / `gh` CLI / `pi-gitea-rust` is read-only after migration (see `infra#9` Gitea 转入活跃归档). Do not create new maps there. Gitea reference kept below for historical lookup only.
-> - **Agent entrypoint:** `docs/agents/issue-tracker.md` in any repo (this file). `blockingLinkNames`（阻塞 link 名 `Blocked By`）、project path, and operation examples below are authoritative for OneDev. Gitea operations are documented in the archived section at the end.
+> - **Canonical: OneDev** via `pi-onedev` extension (`onedev_*` tools). Server: `https://www.onedev.test`. All new wayfinder maps/tickets live here. 地图与子票建在承载该工作的仓库所对应的 OneDev 项目（例：`demo-app` 的适配地图建在 `demo-app`）；仅跨仓库的基建决策建在 `platform`。不设固定的默认项目。
+> - **Agent entrypoint:** `docs/agents/issue-tracker.md` in any repo (this file). `blockingLinkNames`（阻塞 link 名 `Blocked By`）、project path, and operation examples below are authoritative for OneDev.
 
 OneDev issue tracker via `pi-onedev` extension (tools `onedev_*`). Server: `https://www.onedev.test`.
 
@@ -53,21 +52,21 @@ Wayfinder Blocks spec: N:N link spec named "Blocks" (multiple:true), provisioned
 
 | Topic | OneDev truth | Gotcha | Correct example |
 | ------- | -------------- | -------- | ----------------- |
-| **Project path** | Flat, full path required for query scoping | A bare name (`"Sub Issues"` criterion with `"Project" is "pi-inject"` matches nothing) | `"Project" is "pi-bookmark"` or full `trial-import-issue2-r2/carcoonzyk/pi-inject` — always full path, query value must be quoted |
+| **Project path** | Flat, full path required for query scoping | A bare name (`"Sub Issues"` criterion with `"Project" is "demo-app"` matches nothing) | `"Project" is "demo-app"` or full `acme/demo-app` — always full path, query value must be quoted |
 | **cloneUrl from project create** | `onedev_plan({action:"projects", name})` returns `{id, project:{path, ...}, cloneUrl}` (HTTP clone root + path) | Do not construct URL manually — use returned `cloneUrl`/`httpCloneUrl` | `onedev_plan({action:"projects", name:"my-proj"})` → use `project.cloneUrl` for `git clone` |
-| **Issue refs** | `projectPath#number` or `#number` with scope | Number is per-project, REST uses internal `id` | `infra#42`, `pi-ultra-compact#7` |
+| **Issue refs** | `projectPath#number` or `#number` with scope | Number is per-project, REST uses internal `id` | `platform#42`, `demo-app#7` |
 | **Batch usage** | Single object vs array both accepted by OneDev fields endpoint where relevant | `Assignees` expects array; single string is coerced | Single: `{"Assignees":["alice"]}`  Array: `{"Assignees":["alice","bob"]}` — always send array for assignees |
 | **Links: parent vs blocks vs related** | `specId 1 = Sub Issues / Parent Issue` (hierarchical: source=parent, target=child), `specId 2 = Related` (symmetric non-blocking), `specId 3 = Blocks` (directional incoming-only blocking for wayfinder: source=blocker, target=blocked) | Stock instance only has 1 & 2 — Blocks（含 opposite 名 `Blocked By`）按 [实例 bootstrap 清单](instance-bootstrap.md) 在 Admin UI provision | Parent: `onedev_issue({action:"link", linkAction:"add", source:"map#1", target:"ticket#2", specId:1})`（或建票时直接 `parentRef`）  Blocking: `onedev_issue({action:"link", linkAction:"add", source:blockerRef, target:blockedRef, specId:3})`  Related: `specId:2` |
 
 ### Project flat path — detail
 
-OneDev projects are flat (no folders). Query scoping uses `"Project" is "<full path>"` — the value must be the full path, slashes encoded as `%2F` on the wire (client does this via `URLSearchParams`). Example: `infra`, `pi-ultra-compact`. Do not use bare repo name fragments.
+OneDev projects are flat (no folders). Query scoping uses `"Project" is "<full path>"` — the value must be the full path, slashes encoded as `%2F` on the wire (client does this via `URLSearchParams`). Example: `platform`, `demo-app`. Do not use bare repo name fragments.
 
 ### cloneUrl from project create — detail
 
 ```typescript
-const created = await onedev_plan({action:"projects", name:"wayfinder-demo"});
-// created = { id: 55, project: { path:"wayfinder-demo", ... }, cloneUrl: "https://www.onedev.test/wayfinder-demo.git" }
+const created = await onedev_plan({action:"projects", name:"demo-app"});
+// created = { id: 55, project: { path:"demo-app", ... }, cloneUrl: "https://www.onedev.test/demo-app.git" }
 const cloneUrl = created.project.cloneUrl; // use this verbatim for git clone
 ```
 
@@ -77,9 +76,9 @@ const cloneUrl = created.project.cloneUrl; // use this verbatim for git clone
 
 ```javascript
 // 认领（防竞态：check → set → 回读校验）
-await onedev_issue({action:"claim", ref:"infra#10"})
+await onedev_issue({action:"claim", ref:"demo-app#10"})
 // 代他人指派
-await onedev_issue({action:"claim", ref:"infra#11", user:"alice"})
+await onedev_issue({action:"claim", ref:"demo-app#11", user:"alice"})
 // 建地图，再建一张直挂它的子票（parentRef 自动建 spec 1）
 const m = await onedev_issue({action:"create", project:"<归属项目>", title:"Map: <destination>", fields:{Type:["wayfinder","map"]}});
 await onedev_issue({action:"create", project:"<归属项目>", title:"[wayfinder:task] Ticket A", parentRef:`<归属项目>#${m.number}`});
@@ -143,7 +142,7 @@ await onedev_issue({action:"create", project:"<归属项目>", title:"Map 2", fi
 
 `onedev_frontier({project:"<归属项目>"})` — 非终态(`closedStates`)+ 未指派 + 无开放**入边**阻塞(方向性 incoming-only:target 侧且 source 仍开放才阻断;自己作为 source 阻塞别人不影响自身就绪);按 `not ("Type" is "map")` 排除地图根单、按 spec 1 子边排除有子单的父单,仅返可认领叶子。可选 `titlePrefix`(`"Title" contains`)、原始 `query` 透传(and 追加在末位)、逐次 `closedStates` 覆盖。阻塞轴默认按 link 名 `Blocked By`(`#97` 给 Blocks 补的 opposite 名)--不需要传任何参数,也**不能**关闭。
 
-**`mapRef` — 图归属锚点（#96）**：`onedev_frontier({mapRef:"infra#84"})` 把前沿锚定到某张地图，只返该地图的 Sub Issues 子单。`mapRef` 走**既有 ref 文法**(`#84` / `infra#84` / `84`)--带项目前缀时 `project` 可省(项目取该前缀),裸 `#84`/`84` 仍需配 `project`;两者都给且**不一致 ⇒ fail-fast 不发请求**。省略 `mapRef` 即纯项目扫描。
+**`mapRef` — 图归属锚点（#96）**：`onedev_frontier({mapRef:"demo-app#84"})` 把前沿锚定到某张地图，只返该地图的 Sub Issues 子单。`mapRef` 走**既有 ref 文法**(`#84` / `demo-app#84` / `84`)--带项目前缀时 `project` 可省(项目取该前缀),裸 `#84`/`84` 仍需配 `project`;两者都给且**不一致 ⇒ fail-fast 不发请求**。省略 `mapRef` 即纯项目扫描。
 
 **全部下推为服务端 query（#96 → #72 → #221）**：未指派（`"Assignees" is empty`）、叶子性（`not (has any "Sub Issues")`）、图归属（`any "Parent Issue" matching (…)`）与阻塞（`not (any "Blocked By" matching ("State" is not "Closed"))`）**全部下推为 list query**（改造前 2N 次跟单，`#96` 后 1+K+M，`#72` 后每条锚点 query 恒 1 次）。`#221` 起「每锚点 1 条前沿 query + 1 条容器探测 query」：容器探测是结构轴（`has any "Sub Issues"`），因为叶子性只是**判定**不是**投影**，行载荷里没有字段能区分叶子与容器；请求数只随**容器**增长、不随票数增长。per-candidate 的 `GET /issues/{id}/fields`、`GET /issues/{id}/links` 与 `GET /issues/{id}` 三趟跟单已全部删除。
 
@@ -163,7 +162,7 @@ await onedev_issue({action:"create", project:"<归属项目>", title:"Map 2", fi
 ### `onedev_plan` — 迭代 / 项目 / 工时 / 审计（4 槽）
 
 - `iterations`: 列表（`query` / `limit`）或单个（`iterationId`）。只给 `project` 不给 `ref` ⇒ 项目级迭代列表；给 `ref` ⇒ 工单所属迭代（服务端回全量数组 ⇒ 额外带**真的** `totalCount`）
-- `projects`: 无参=列表；`ref`=取单个（拿 `cloneUrl` / `httpCloneUrl`）；`name`(+`description`)=创建（创建后把 group `pi-agents` 授 Code Writer）
+- `projects`: 无参=列表；`ref`=取单个（拿 `cloneUrl` / `httpCloneUrl`）；`name`(+`description`)=创建（创建后把 group `developers` 授 Code Writer）
 - `audit`（#64）: `ref` + 可选 `auditOrder`(`asc`|`desc`) / `limit` / `offset` — 变更审计时间线，每条归一成 `{kind, summary, unknown, detail?}`；正文类变更**只报字符数**
 - `worklog`（#65）: `worklogAction:"list"|"log"|"estimate"` + `minutes`(+`note`) — 工时流水与预估工时。**406 = 能力缺口**（`{ok:false, diagnosis:"unavailable", missing:[...]}`），403 才是无权限（错误信封 `code:"AUTH"`）
 
@@ -209,9 +208,9 @@ Used by `/wayfinder`. The **map** is an issue whose `Type` contains `map`(多值
 - **Map**: `onedev_issue({action:"create", project:"<归属项目>", title:"Map: <destination>", fields:{Type:["wayfinder","map"]}})`
 - **Child ticket**: `onedev_issue({action:"create", project:"<归属项目>", title:"<question>", fields:{Type:["wayfinder","task"]}, parentRef:mapRef})` — `parentRef` 直接建 spec 1 边；迁移一张**已有**子票时必须先断旧边再挂新边（spec 1 是 1:N，先挂会 400）
 - **Blocking**: `onedev_issue({action:"link", linkAction:"add", source:blockerRef, target:blockedRef, specId:3})` — wayfinder Blocks N:N（方向性 **incoming-only**：blocker 恒置 `source`，blocked 恒置 `target`）。只有入边且 source 仍开放才阻断；`onedev_frontier` **默认**按 link 名 `Blocked By` 过滤（恒开，无需传参）
-- **Frontier query**: `onedev_frontier({mapRef:"infra#84"})` — 该地图下无阻塞、未指派、无子单的开放子工单（叶子）。`mapRef` 走既有 ref 文法，`project` 可省；不给 `mapRef` 即整项目扫描
-- **Claim**: `onedev_issue({action:"claim", ref:"infra#N"})` — 开工**前**认领，别双开
-- **Resolve**: `onedev_comment({action:"add", ref:"infra#N", content:"<resolution>"})` → `onedev_issue({action:"close", refs:["infra#N"]})` → 把 pointer 追加进地图的 Decisions-so-far
+- **Frontier query**: `onedev_frontier({mapRef:"demo-app#84"})` — 该地图下无阻塞、未指派、无子单的开放子工单（叶子）。`mapRef` 走既有 ref 文法，`project` 可省；不给 `mapRef` 即整项目扫描
+- **Claim**: `onedev_issue({action:"claim", ref:"demo-app#N"})` — 开工**前**认领，别双开
+- **Resolve**: `onedev_comment({action:"add", ref:"demo-app#N", content:"<resolution>"})` → `onedev_issue({action:"close", refs:["demo-app#N"]})` → 把 pointer 追加进地图的 Decisions-so-far
 - **Read a whole map**: `onedev_issue({action:"get", ref, include:["description","fields"]})`（要全字段族再上 `include:["all"]`）+ `onedev_comment({action:"list", ref, limit:100})`
 
 ## Setup / verification
@@ -220,54 +219,8 @@ Used by `/wayfinder`. The **map** is an issue whose `Type` contains `map`(多值
 
 为什么没有 provision 脚本：`POST /~api/settings/issue` **无条件**置 `reconciled=false`，复原通道只有 UI（`#85` 实测）⇒ 走 REST 的脚本反而多一步人工。
 
-⚠️ `scripts/setup-blocks.mjs` 是 `#97` 之前的遗留物（REST 404 → DB 直写 `o_linkspec`，且 `o_opposite=NULL` 即对称 Blocks）——**不要跑**，跑它等于把 `Blocked By` 打回去、方向被 DSL 抹平。
-
 Verify（只读，两条 GET，见清单 §3）：`get-valid-issue-links` 恰好 5 项（含 `Blocked By`）；`/~api/settings/issue` 的 `reconciled` 仍为 `true`。
 
 ## Handling multiple specs
 
-Stock OneDev ships `spec 1 = Sub Issues` (parent→child) and `spec 2 = Related` (symmetric). Wayfinder adds `spec 3 = Blocks` (or whichever `id` the DB allocates; script records the real id in the marker block above). Never hard-code `3` when **writing** edges. Readiness filtering is by link **name** (`Blocked By`), so a re-allocated id never changes the frontier query.
-
----
-
-## Gitea (archived) — reference only
-
-> **Status: archived — 已归档，勿执行。** 本节仅作历史查询参考：其中的 `gh` / `gh api` 命令（含 `--add-label` 打标、`dependencies` 连边）**不得执行**，OneDev 侧无 label、无 `gh` 等价物。Gitea `gitea.test` was the pre-migration tracker. All active wayfinder work is on OneDev (`infra`). Gitea is kept read-only for historical lookup. If you must inspect Gitea, use `gh` CLI; do not create new maps/tickets there.
-
-### Gitea tracker — when to read this
-
-- Repo: `git remote -v` inside a clone infers `<owner>/<repo>` for `gh`.
-- Issues & PRs share one number space; resolve `gh pr view 42` vs `gh issue view 42`.
-
-### Gitea conventions (archived)
-
-- **Create**: `gh issue create --title "..." --body "..."` (heredoc for multi-line).
-- **Read**: `gh issue view <n> --comments`, labels via `jq`.
-- **List**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number,title,body,labels:[.labels[].name]}]'` with `--label`/`--state`.
-- **Comment / label / close**: `gh issue comment <n> --body "..."`, `gh issue edit <n> --add-label "..."`, `gh issue close <n> --comment "..."`.
-
-### Gitea wayfinding (archived)
-
-- **Map**: single issue labelled `wayfinder:map` holding Notes/Decisions/Fog（Gitea 时代的 label；OneDev 侧地图身份已改为 `Type` 含 `map`）。`gh issue create --label wayfinder:map`.
-- **Child**: sub-issue via `gh api` sub-issues endpoint; fallback: task list in map body + `Part of #<map>` in child body. Labels `wayfinder:<type>` (`research`/`prototype`/`grilling`/`task`); claimed ticket gets assignee.
-- **Blocking**: native **issue dependencies** — `gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>` where `blocker-db-id` is `gh api repos/<owner>/<repo>/issues/<n> --jq .id` (not `#number`/`node_id`). Live gate: `issue_dependencies_summary.blocked_by` (open blockers only). Fallback: `Blocked by: #<n>` line at child top. Unblocked when all blockers closed.
-- **Frontier**: list map's open children (`gh issue list --state open` scoped to sub-issues/task list), drop any with `blocked_by>0` or open `Blocked by` line or assignee; first in map order wins.
-- **Claim**: `gh issue edit <n> --add-assignee @me`.
-- **Resolve**: `gh issue comment <n> --body "<answer>"` → `gh issue close <n>` → append pointer to map Decisions-so-far.
-
-### Where this lives
-
-- **Canonical source for Gitea wayfinding**: `supi` reference or historical Gitea clones: `docs/agents/issue-tracker.md` (Gitea section). This OneDev file mirrors it for dual-tracker discoverability.
-- **OneDev ↔ Gitea sync**: not bidirectional. OneDev is source of truth post-migration; Gitea docs frozen at migration point except for this archive notice. If Gitea must be updated, apply the same archive banner there and point to OneDev `infra`.
-
-### Tracker choice for agents
-
-```javascript
-if (server === "https://www.onedev.test") {
-  // use OneDev section above (onedev_*, Blocks spec 3, flat project path)
-} else if (server === "https://gitea.test" /* gh CLI */) {
-  // use Gitea archived section (gh, dependencies) — read-only
-} else {
-  // default to OneDev (canonical)
-}
-```
+Stock OneDev ships `spec 1 = Sub Issues` (parent→child) and `spec 2 = Related` (symmetric). Wayfinder adds `spec 3 = Blocks` (or whichever `id` the DB allocates; the real id is recorded in the marker block above). Never hard-code `3` when **writing** edges. Readiness filtering is by link **name** (`Blocked By`), so a re-allocated id never changes the frontier query.

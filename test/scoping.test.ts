@@ -31,7 +31,7 @@ interface MockState {
 	nameStyleQueries: number;
 }
 
-const PATH_R2 = "trial-import-issue2-r2/carcoonzyk/pi-inject";
+const PATH_R2 = "acme/pi-inject";
 const PROJECTS: { id: number; path: string }[] = [
 	{ id: 9, path: PATH_R2 },
 	{ id: 1, path: "pi-onedev-smoke" },
@@ -148,9 +148,7 @@ describe("listIssues scoping via Project criterion", () => {
 			const rows = await listIssues(cli, { project: PATH_R2, limit: 50 });
 			expect(rows.map((i) => i.id)).toEqual([101, 102, 103, 104]);
 			expect(state.queries.length).toBe(1);
-			expect(state.queries[0]).toMatch(
-				/"Project" is "trial-import-issue2-r2\/carcoonzyk\/pi-inject"/
-			);
+			expect(state.queries[0]).toMatch(/"Project" is "acme\/pi-inject"/);
 			// the slash inside the path value must be %2F in the raw request target
 			expect(state.rawUrls.every((u) => !/query=[^&]*pi-inject/.test(u) || u.includes("%2F"))).toBe(
 				true

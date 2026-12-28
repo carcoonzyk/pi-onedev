@@ -16,7 +16,5 @@ dist/
 # test coverage
 coverage/
 
-# workflow run artifacts（工作流与模拟器产物，不入库）
-.pi/artifacts/
-.pi/runs/
-.pi/workflows/**/artifacts/
+# pi workflows & run artifacts（本地工作流/模拟器，不入库）
+.pi/

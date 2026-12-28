@@ -20,7 +20,7 @@
 
 ### 工单引用解析（双空间回退 #4）
 
-- 引用首选完整格式 `projectPath#number`；编号在该项目查不到时，扩展自动按**全局内部 id** 反查一次（create/get 响应里的 `id` 字段就是全局内部 id），命中同项目则换算真实编号继续执行，响应附 `resolvedBy: "id 97 -> pi-graphmem#31"`
+- 引用首选完整格式 `projectPath#number`；编号在该项目查不到时，扩展自动按**全局内部 id** 反查一次（create/get 响应里的 `id` 字段就是全局内部 id），命中同项目则换算真实编号继续执行，响应附 `resolvedBy: "id 97 -> demo-app#31"`
 - 反查命中的工单若属于**另一个项目**，不会静默改写目标（防误改/误关），改报「疑似误用全局内部 id」并给出映射建议
 - 裸 `#N`/裸数字且未给 project 时：先试内部 id 空间，否则列出携带该编号的候选项目（而非只教格式）
 - 三类报错文案（格式非法 / 编号在该项目不存在 / 疑似误用内部 id）集中在 `src/errors.ts` 构造
@@ -139,7 +139,7 @@
 ### 凭据解析链（#10）
 
 1. 显式 `account` 参数指定账号 → 有 `token` 直接用；否则 `vaultKey` 经
-   `pi-vault-rust get <key>` 现取密钥（不落盘、不经配置文件持久化）；
+   `vault get <key>` 现取密钥（不落盘、不经配置文件持久化）；
 2. 环境变量 `PI_ONEDEV_TOKEN`（可选 `PI_ONEDEV_SERVER`）→ 合成临时账号 `env`；
 3. 配置文件 `defaultAccount` 指向的账号（同第 1 条规则）。README 不作基准，以
    `src/config.ts` + `src/vault.ts` + `src/tool-runtime.ts makeClient()` 为准。
@@ -248,7 +248,7 @@ npm run gen:golden   # scripts/gen-tool-surface-golden.mjs
 - 工具实现拆到 `src/tools/`，注册面留在 `src/index.ts`；
 - 新工具遵循单参 `registerTool({name,label,description,promptSnippet?,parameters,execute})`，
   `label` 必填，返回 TextResult 形状；
-- 机密不写入任何文件：token 只存于 0600 配置文件或环境变量，vaultKey 密钥经 pi-vault-rust 现取即用；
+- 机密不写入任何文件：token 只存于 0600 配置文件或环境变量，vaultKey 密钥经 vault 现取即用；
 
 ### 统一单操作 brief（#5）
 
