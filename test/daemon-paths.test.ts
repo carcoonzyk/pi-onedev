@@ -428,7 +428,9 @@ describe("进程启动身份：判据是 starttime ticks，不是墙钟（#173 �
 				instanceId: "inst-ghost",
 				startedAt: new Date(statSync(`/proc/${String(ghost.pid)}`).ctimeMs).toISOString(),
 				// 但这个 pid 已经是另一条生命：ticks 对不上（PID 复用的真实形态）。
-				startTicks: refStartTicks(ghost.pid) - 1_000_000,
+				// 用正偏移：新启动的 runner（uptime 短）里 ticks 可能小于 1_000_000，减成负数会被
+				// readLockOwner 当成「缺 ticks」按 fail-closed 判活，测试就测不到接管路径了。
+				startTicks: refStartTicks(ghost.pid) + 1_000_000,
 			});
 			const taken = await acquireOwnershipLock({ lockPath, instanceId: "inst-successor" });
 			expect(taken).not.toBeNull();
