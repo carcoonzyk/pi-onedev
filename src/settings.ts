@@ -161,6 +161,11 @@ export function settingSnapshot(setting: unknown): string {
 	return createHash("sha256").update(canonicalize(setting)).digest("hex");
 }
 
+/** 项目 setting 端点的唯一格式化入口（读写同一路径，防两处模板拼漂移）。 */
+function settingPath(projectId: number): string {
+	return `/projects/${projectId}/setting`;
+}
+
 function splitPatterns(branches: unknown): string[] {
 	return typeof branches === "string" ? branches.split(/\s+/).filter(Boolean) : [];
 }
@@ -310,7 +315,7 @@ export async function settingsDryRun(
 		);
 	}
 	const { projectId, projectPath } = await resolveTarget(cli, request);
-	const raw = await cli.get<unknown>(`/projects/${projectId}/setting`);
+	const raw = await cli.get<unknown>(settingPath(projectId));
 	const snapshot = settingSnapshot(raw);
 	const { plan } = planBranchProtection(raw, request);
 	return {
@@ -335,7 +340,7 @@ export async function settingsApply(
 		throw validation("settingsApply 只处理 dryRun:false", "只读计划走 dryRun:true");
 	}
 	const { projectId, projectPath } = await resolveTarget(cli, request);
-	const path = `/projects/${projectId}/setting`;
+	const path = settingPath(projectId);
 	const raw = await cli.get<unknown>(path);
 	const snapshotBefore = settingSnapshot(raw);
 	if (request.snapshot !== snapshotBefore) {
