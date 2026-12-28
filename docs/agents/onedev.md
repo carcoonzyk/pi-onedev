@@ -134,6 +134,7 @@
 
 - 取值子形状（单动作叶无 `action`）：`buildLogs:true` / `wait:true` / `cancel:true` / `rebuild:true` 一次只许命中一个；
   多形状同传、`wait/cancel/rebuild` 缺 `buildId`、`waitTimeoutSec` 越界均**零 HTTP** `VALIDATION`；
+  列表键 `query`/`limit` 只用于列表形状（空调用），与任何非列表形状（`buildId` 单条 / `buildLogs` / `wait` / `cancel` / `rebuild` 等）同传 ⇒ **零 HTTP** `VALIDATION` 并点名冲突键；
 - `wait:true`（+`waitTimeoutSec` 默认 300、上限 1800）：`GET /streaming/build-logs/{id}` 阻塞到最终 status 帧，
   正常返回 `{status, timedOut, waitedSec}`（不内嵌日志）；终态（含 `CANCELLED`/`TIMED_OUT`/`FAILED`）正常返回；
   超时是正常返回（`timedOut:true` + 当前 status）；流在终态帧前断掉 ⇒ `UPSTREAM`；

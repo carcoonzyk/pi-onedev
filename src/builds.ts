@@ -273,6 +273,8 @@ export interface BuildShapeInput {
 	cancel?: boolean;
 	rebuild?: boolean;
 	reason?: string;
+	query?: string;
+	limit?: number;
 }
 
 export type ResolvedBuildCall =
@@ -290,8 +292,22 @@ function shapeValidation(message: string): OneDevError {
 		true,
 		{
 			code: "VALIDATION",
-			hint: "子形状由取值表达：buildId / buildLogs:true / wait:true(+waitTimeoutSec) / cancel:true / rebuild:true(+reason)；一次调用只许命中一个形状，wait/cancel/rebuild 必须配合 buildId。",
+			hint: "子形状由取值表达：列表（空调用或仅 query/limit）/ buildId 单条 / buildLogs:true / wait:true(+waitTimeoutSec) / cancel:true / rebuild:true(+reason)；一次调用只许命中一个形状，列表键 query/limit 与任何非列表形状互斥，wait/cancel/rebuild 必须配合 buildId。",
 		}
+	);
+}
+
+/**
+ * 列表键（query/limit）只属于列表形状：任何非列表形状（单条/日志/wait/cancel/rebuild）
+ * 与 query/limit 同传 ⇒ 零 HTTP VALIDATION 并点名两侧（pi-onedev#250 返工 / #252）。
+ */
+function rejectListKeysForShape(label: string, params: BuildShapeInput): void {
+	const listKeys: string[] = [];
+	if (params.query !== undefined) listKeys.push("query");
+	if (params.limit !== undefined) listKeys.push("limit");
+	if (listKeys.length === 0) return;
+	throw shapeValidation(
+		`${label} 形状与列表键 ${listKeys.join("、")} 同传互斥（列表键 query/limit 只用于列表形状）`
 	);
 }
 
@@ -299,8 +315,10 @@ function shapeValidation(message: string): OneDevError {
  * 入参 → 唯一子形状（#252 判定口径 / #265）。零 HTTP：混形、缺 buildId、越界超时、
  * 游离键全在这里抛 VALIDATION，调用点必须在 makeClient() 之前调用。
  */
-export function resolveBuildCall(params: BuildShapeInput): ResolvedBuildCall {
-	const selected: string[] = [];
+type ToggleShape = "wait" | "cancel" | "rebuild" | "buildLogs";
+
+function selectedToggleShape(params: BuildShapeInput): ToggleShape | undefined {
+	const selected: ToggleShape[] = [];
 	if (params.wait === true) selected.push("wait");
 	if (params.cancel === true) selected.push("cancel");
 	if (params.rebuild === true) selected.push("rebuild");
@@ -308,36 +326,52 @@ export function resolveBuildCall(params: BuildShapeInput): ResolvedBuildCall {
 	if (selected.length > 1) {
 		throw shapeValidation(`子形状互斥：${selected.join(" 与 ")} 不得同时传`);
 	}
-	const shape = selected[0];
+	return selected[0];
+}
+
+function assertModifiersMatchShape(shape: ToggleShape | undefined, params: BuildShapeInput): void {
 	if (params.waitTimeoutSec !== undefined && shape !== "wait")
 		throw shapeValidation("waitTimeoutSec 只用于 wait:true");
 	if (params.reason !== undefined && shape !== "rebuild")
 		throw shapeValidation("reason 只用于 rebuild:true");
+}
+
+function resolveWaitShape(buildId: number, timeoutRaw: number | undefined): ResolvedBuildCall {
+	const timeout = timeoutRaw ?? WAIT_TIMEOUT_DEFAULT_SEC;
+	if (!Number.isInteger(timeout) || timeout < 1 || timeout > WAIT_TIMEOUT_MAX_SEC) {
+		throw shapeValidation(
+			`waitTimeoutSec 越界：${String(timeout)}（合法范围 1..${String(WAIT_TIMEOUT_MAX_SEC)} 的整数）`
+		);
+	}
+	return { shape: "wait", buildId, waitTimeoutSec: timeout };
+}
+
+function resolveRebuildShape(buildId: number, reasonRaw: string | undefined): ResolvedBuildCall {
+	const reason = reasonRaw ?? REBUILD_DEFAULT_REASON;
+	if (reason.trim().length === 0) throw shapeValidation("reason 不能为空字符串");
+	return { shape: "rebuild", buildId, reason };
+}
+
+export function resolveBuildCall(params: BuildShapeInput): ResolvedBuildCall {
+	const shape = selectedToggleShape(params);
+	assertModifiersMatchShape(shape, params);
 	if (shape === undefined) {
-		return params.buildId === undefined
-			? { shape: "list" }
-			: { shape: "get", buildId: params.buildId };
+		if (params.buildId === undefined) return { shape: "list" };
+		rejectListKeysForShape("buildId 单条", params);
+		return { shape: "get", buildId: params.buildId };
 	}
 	if (shape === "buildLogs") {
 		// 兼容既有行为：buildLogs 无 buildId 时仍走列表。
-		return params.buildId === undefined
-			? { shape: "list" }
-			: { shape: "logs", buildId: params.buildId };
+		if (params.buildId === undefined) return { shape: "list" };
+		rejectListKeysForShape("buildLogs", params);
+		return { shape: "logs", buildId: params.buildId };
 	}
 	if (params.buildId === undefined) throw shapeValidation(`${shape}:true 必须配合 buildId`);
-	if (shape === "wait") {
-		const timeout = params.waitTimeoutSec ?? WAIT_TIMEOUT_DEFAULT_SEC;
-		if (!Number.isInteger(timeout) || timeout < 1 || timeout > WAIT_TIMEOUT_MAX_SEC) {
-			throw shapeValidation(
-				`waitTimeoutSec 越界：${String(timeout)}（合法范围 1..${String(WAIT_TIMEOUT_MAX_SEC)} 的整数）`
-			);
-		}
-		return { shape: "wait", buildId: params.buildId, waitTimeoutSec: timeout };
-	}
-	if (shape === "cancel") return { shape: "cancel", buildId: params.buildId };
-	const reason = params.reason ?? REBUILD_DEFAULT_REASON;
-	if (reason.trim().length === 0) throw shapeValidation("reason 不能为空字符串");
-	return { shape: "rebuild", buildId: params.buildId, reason };
+	const buildId = params.buildId;
+	rejectListKeysForShape(shape, params);
+	if (shape === "wait") return resolveWaitShape(buildId, params.waitTimeoutSec);
+	if (shape === "cancel") return { shape: "cancel", buildId };
+	return resolveRebuildShape(buildId, params.reason);
 }
 
 /** wait 返回体（#254：不内嵌日志正文）。 */
