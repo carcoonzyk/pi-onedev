@@ -807,6 +807,21 @@
 						"type": "boolean",
 						"description": "builds: 是否抓取构建日志流 (默认 false)"
 					},
+					"jobs": {
+						"type": "object",
+						"required": ["project"],
+						"properties": {
+							"project": {
+								"type": "string",
+								"description": "jobs: 项目路径（如 demo/proj）"
+							},
+							"ref": {
+								"type": "string",
+								"description": "jobs: 分支/标签；省略用项目默认分支"
+							}
+						},
+						"description": "jobs: 列出项目 buildspec 里的 job 名（只读）"
+					},
 					"query": {
 						"type": "string",
 						"description": "builds: 查询语法过滤字符串"
@@ -823,7 +838,7 @@
 				}
 			},
 			"executeArity": 3,
-			"executeDigest": "2fe7c9cb21a4d5c88ef95b4dc160366c3b942423b1b1c6dfa735712f0c9b4433",
+			"executeDigest": "4354eb1f905a92b9db51eb32f62fe1f5f411846788c849084bcb9a066ebb573c",
 			"exposure": "deferred",
 			"outputSchema": {
 				"type": "object",
