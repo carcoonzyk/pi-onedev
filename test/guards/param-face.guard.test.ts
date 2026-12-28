@@ -120,7 +120,20 @@ const LEAVES: ReadonlyArray<{
 	{
 		tool: "onedev_build",
 		baseline: { limit: 1 },
-		mustBeListed: ["buildId", "buildLogs", "jobs", "trigger", "query", "limit", "account"],
+		mustBeListed: [
+			"buildId",
+			"buildLogs",
+			"jobs",
+			"trigger",
+			"wait",
+			"waitTimeoutSec",
+			"cancel",
+			"rebuild",
+			"reason",
+			"query",
+			"limit",
+			"account",
+		],
 	},
 	{
 		tool: "onedev_attach",

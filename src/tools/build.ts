@@ -33,8 +33,8 @@ export function registerBuildTool(api: ExtensionAPI): void {
 		name: "onedev_build",
 		label: "OneDev Build",
 		description:
-			"onedev_build(...) — 构建面：列表（query/limit）、单条状态（buildId）、构建日志（buildId + buildLogs:true → GET /streaming/build-logs/{id}，二进制流式载荷）、列 job 名（jobs:{project, ref?} → 读 buildspec 扫 jobs[].name）或触发构建（trigger:{…} → POST /job-runs 两形态：带 pullRequestId 走 JobRunOnPullRequest；否则 JobRunOnCommit 以 project 路径换 projectId、ref 规范化 refs/heads/…、commit 可选缺省查 branch/tag head、reason 默认 agent trigger、params 只收 Record<string,string[]>，返回 {buildId}）。jobs/trigger 与 buildId/buildLogs/query/limit 同传互斥 ⇒ 零 HTTP VALIDATION；空调用仍=列表。失败按 code 分支（AUTH / NOT_FOUND / VALIDATION / UPSTREAM / CANCELLED）。",
-		promptSnippet: "OneDev builds: list/status/logs/jobs/trigger",
+				"onedev_build(...) — 构建面（单动作叶，取值子形状）：列表（query/limit）、单条状态（buildId）、构建日志（buildId + buildLogs:true → GET /streaming/build-logs/{id}，二进制流式载荷）、列 job 名（jobs:{project, ref?} → 读 buildspec 扫 jobs[].name）、触发构建（trigger:{…} → POST /job-runs 两形态：带 pullRequestId 走 JobRunOnPullRequest；否则 JobRunOnCommit 以 project 路径换 projectId、ref 规范化 refs/heads/…、commit 可选缺省查 branch/tag head、reason 默认 agent trigger、params 只收 Record<string,string[]>，返回 {buildId}）、等待（buildId+wait:true(+waitTimeoutSec 默认 300 / 上限 1800) 阻塞到终态 status 帧，回 {status,timedOut,waitedSec}）、取消（buildId+cancel:true 先 GET /builds/{id}：已结束回 {canceled:false,status}，未结束 DELETE /job-runs/{id} 回 {canceled:true}）、重建（buildId+rebuild:true(+reason 默认 agent rebuild) → POST /job-runs/rebuild，回 {buildId}）。jobs/trigger/wait/cancel/rebuild 与 buildId/buildLogs/query/limit 同传互斥，越界超时、缺 buildId 均零 HTTP VALIDATION；空调用仍=列表。失败按 code 分支（AUTH / NOT_FOUND / VALIDATION / UPSTREAM / CANCELLED）。",
+			promptSnippet: "OneDev builds: list/status/logs/jobs/trigger/wait/cancel/rebuild",
 		// pi-onedev#200：经应用抽屉按需露出（不常驻系统提示词）。
 		exposure: "deferred",
 		parameters: Type.Object({
@@ -93,6 +93,17 @@ export function registerBuildTool(api: ExtensionAPI): void {
 							"触发构建（POST /job-runs）：带 pullRequestId ⇒ JobRunOnPullRequest；否则 JobRunOnCommit（project+ref+job 必填）",
 					}
 				)
+				),
+			wait: Type.Optional(
+				Type.Boolean({ description: "builds: 阻塞等待到构建终态 status 帧 (默认 false)" })
+			),
+			waitTimeoutSec: Type.Optional(
+				Type.Number({ description: "builds wait: 等待超时秒数 (默认 300，上限 1800)" })
+			),
+			cancel: Type.Optional(Type.Boolean({ description: "builds: 取消未结束的构建 (默认 false)" })),
+			rebuild: Type.Optional(Type.Boolean({ description: "builds: 原地重跑该构建 (默认 false)" })),
+			reason: Type.Optional(
+				Type.String({ description: "builds rebuild: 重跑原因 (默认 agent rebuild)" })
 			),
 			query: Type.Optional(Type.String({ description: "builds: 查询语法过滤字符串" })),
 			limit: Type.Optional(Type.Number({ description: "列表查询最大条数 (默认 50)", default: 50 })),
@@ -108,6 +119,11 @@ export function registerBuildTool(api: ExtensionAPI): void {
 						params.buildId !== undefined ? "buildId" : null,
 						params.buildLogs !== undefined ? "buildLogs" : null,
 						params.trigger !== undefined ? "trigger" : null,
+						params.wait !== undefined ? "wait" : null,
+						params.waitTimeoutSec !== undefined ? "waitTimeoutSec" : null,
+						params.cancel !== undefined ? "cancel" : null,
+						params.rebuild !== undefined ? "rebuild" : null,
+						params.reason !== undefined ? "reason" : null,
 						params.query !== undefined ? "query" : null,
 						params.limit !== undefined ? "limit" : null,
 					].filter((key): key is string => key !== null);
@@ -125,9 +141,18 @@ export function registerBuildTool(api: ExtensionAPI): void {
 				}
 				const triggerInput = params.trigger;
 				if (triggerInput !== undefined) {
-					const conflictKeys = ["buildId", "buildLogs", "jobs", "query", "limit"].filter(
-						(key) => params[key as keyof typeof params] !== undefined
-					);
+					const conflictKeys = [
+						"buildId",
+						"buildLogs",
+						"jobs",
+						"wait",
+						"waitTimeoutSec",
+						"cancel",
+						"rebuild",
+						"reason",
+						"query",
+						"limit",
+					].filter((key) => params[key as keyof typeof params] !== undefined);
 					if (conflictKeys.length > 0)
 						throw new OneDevError(
 							`onedev_build 的 trigger 形状与既有形状参数 ${conflictKeys.map((k) => `"${k}"`).join("、")} 不能同传（未发出任何请求）`,
@@ -142,6 +167,16 @@ export function registerBuildTool(api: ExtensionAPI): void {
 				// 嵌套 trigger 的纯校验/归一排在 makeClient 之前（被拒的调用一个请求都不发）。
 				const parsedTrigger =
 					triggerInput !== undefined ? buildsTriggerOps.parseTrigger(triggerInput) : undefined;
+				// 形状判定/互斥/超时边界必须在 makeClient 之前（被拒调用零 HTTP，pi-onedev#265）。
+				const call = buildsOps.resolveBuildCall({
+					buildId: params.buildId,
+					buildLogs: params.buildLogs,
+					wait: params.wait,
+					waitTimeoutSec: params.waitTimeoutSec,
+					cancel: params.cancel,
+					rebuild: params.rebuild,
+					reason: params.reason,
+				});
 				const cli = await makeClient(params.account, signal);
 				if (params.jobs !== undefined) {
 					return json(await buildsOps.listBuildJobs(cli, params.jobs));
@@ -149,13 +184,22 @@ export function registerBuildTool(api: ExtensionAPI): void {
 				if (parsedTrigger !== undefined) {
 					return json(await buildsTriggerOps.triggerBuild(cli, parsedTrigger));
 				}
-				if (params.buildId !== undefined) {
-					if (params.buildLogs) {
-						return json(await buildsOps.getBuildLogs(cli, params.buildId));
-					}
-					return json(await buildsOps.getBuild(cli, params.buildId));
+				switch (call.shape) {
+					case "list":
+						return json(
+							await buildsOps.listBuilds(cli, { query: params.query, limit: params.limit })
+						);
+					case "get":
+						return json(await buildsOps.getBuild(cli, call.buildId));
+					case "logs":
+						return json(await buildsOps.getBuildLogs(cli, call.buildId));
+					case "wait":
+						return json(await buildsOps.waitBuild(cli, call.buildId, call.waitTimeoutSec));
+					case "cancel":
+						return json(await buildsOps.cancelBuild(cli, call.buildId));
+					case "rebuild":
+						return json(await buildsOps.rebuildBuild(cli, call.buildId, call.reason));
 				}
-				return json(await buildsOps.listBuilds(cli, { query: params.query, limit: params.limit }));
 			});
 		},
 	});

@@ -286,3 +286,195 @@ export async function listBuildJobs(
 	}
 	return { project: project.path, ref, jobs: parseJobNames(normalized) };
 }
+
+/** wait 形状的默认/上限超时秒数（#254；越界零 HTTP VALIDATION）。 */
+export const WAIT_TIMEOUT_DEFAULT_SEC = 300;
+export const WAIT_TIMEOUT_MAX_SEC = 1800;
+/** rebuild 默认 reason（OneDev JobRerun.reason @NotEmpty）。 */
+export const REBUILD_DEFAULT_REASON = "agent rebuild";
+
+/** Build.Status 终态集（OneDev Build.java Status#isFinished）。 */
+const TERMINAL_BUILD_STATUSES: ReadonlySet<string> = new Set([
+	"FAILED",
+	"CANCELLED",
+	"TIMED_OUT",
+	"SUCCESSFUL",
+]);
+
+function isTerminalBuildStatus(status: string | undefined): status is string {
+	return status !== undefined && TERMINAL_BUILD_STATUSES.has(status);
+}
+
+export interface BuildShapeInput {
+	buildId?: number;
+	buildLogs?: boolean;
+	wait?: boolean;
+	waitTimeoutSec?: number;
+	cancel?: boolean;
+	rebuild?: boolean;
+	reason?: string;
+}
+
+export type ResolvedBuildCall =
+	| { shape: "list" }
+	| { shape: "get"; buildId: number }
+	| { shape: "logs"; buildId: number }
+	| { shape: "wait"; buildId: number; waitTimeoutSec: number }
+	| { shape: "cancel"; buildId: number }
+	| { shape: "rebuild"; buildId: number; reason: string };
+
+function shapeValidation(message: string): OneDevError {
+	return new OneDevError(
+		`onedev_build 参数面校验失败：${message}（未发出任何请求）`,
+		undefined,
+		true,
+		{
+			code: "VALIDATION",
+			hint: "子形状由取值表达：buildId / buildLogs:true / wait:true(+waitTimeoutSec) / cancel:true / rebuild:true(+reason)；一次调用只许命中一个形状，wait/cancel/rebuild 必须配合 buildId。",
+		}
+	);
+}
+
+/**
+ * 入参 → 唯一子形状（#252 判定口径 / #265）。零 HTTP：混形、缺 buildId、越界超时、
+ * 游离键全在这里抛 VALIDATION，调用点必须在 makeClient() 之前调用。
+ */
+export function resolveBuildCall(params: BuildShapeInput): ResolvedBuildCall {
+	const selected: string[] = [];
+	if (params.wait === true) selected.push("wait");
+	if (params.cancel === true) selected.push("cancel");
+	if (params.rebuild === true) selected.push("rebuild");
+	if (params.buildLogs === true) selected.push("buildLogs");
+	if (selected.length > 1) {
+		throw shapeValidation(`子形状互斥：${selected.join(" 与 ")} 不得同时传`);
+	}
+	const shape = selected[0];
+	if (params.waitTimeoutSec !== undefined && shape !== "wait")
+		throw shapeValidation("waitTimeoutSec 只用于 wait:true");
+	if (params.reason !== undefined && shape !== "rebuild")
+		throw shapeValidation("reason 只用于 rebuild:true");
+	if (shape === undefined) {
+		return params.buildId === undefined
+			? { shape: "list" }
+			: { shape: "get", buildId: params.buildId };
+	}
+	if (shape === "buildLogs") {
+		// 兼容既有行为：buildLogs 无 buildId 时仍走列表。
+		return params.buildId === undefined
+			? { shape: "list" }
+			: { shape: "logs", buildId: params.buildId };
+	}
+	if (params.buildId === undefined) throw shapeValidation(`${shape}:true 必须配合 buildId`);
+	if (shape === "wait") {
+		const timeout = params.waitTimeoutSec ?? WAIT_TIMEOUT_DEFAULT_SEC;
+		if (!Number.isInteger(timeout) || timeout < 1 || timeout > WAIT_TIMEOUT_MAX_SEC) {
+			throw shapeValidation(
+				`waitTimeoutSec 越界：${String(timeout)}（合法范围 1..${String(WAIT_TIMEOUT_MAX_SEC)} 的整数）`
+			);
+		}
+		return { shape: "wait", buildId: params.buildId, waitTimeoutSec: timeout };
+	}
+	if (shape === "cancel") return { shape: "cancel", buildId: params.buildId };
+	const reason = params.reason ?? REBUILD_DEFAULT_REASON;
+	if (reason.trim().length === 0) throw shapeValidation("reason 不能为空字符串");
+	return { shape: "rebuild", buildId: params.buildId, reason };
+}
+
+/** wait 返回体（#254：不内嵌日志正文）。 */
+export interface BuildWaitResult {
+	status: string;
+	timedOut: boolean;
+	waitedSec: number;
+}
+
+function elapsedSec(started: number): number {
+	return Math.max(0, Math.round(performance.now() - started)) / 1000;
+}
+
+function streamBrokenError(buildId: number, lastStatus: string | undefined): OneDevError {
+	const detail = lastStatus === undefined ? "无 status 帧" : `最后 status=${lastStatus}`;
+	return new OneDevError(
+		`wait: build ${String(buildId)} 的日志流在终态帧前中断（${detail}）`,
+		undefined,
+		true,
+		{
+			code: "UPSTREAM",
+			hint: "构建可能仍在运行；可重试 wait:true，或用 buildId 单条查询当前状态。",
+		}
+	);
+}
+
+/** 流传输失败但不是调用方取消 / HTTP 拒绝 ⇒ 统一归 UPSTREAM（流断是上游事实）。 */
+function mapWaitFailure(err: unknown): OneDevError {
+	if (err instanceof OneDevError) {
+		if (err.status !== undefined || err.code === "CANCELLED" || err.code === "UPSTREAM") return err;
+		if (err.cause?.code === "CANCELLED") return err;
+		return new OneDevError(err.message, undefined, err.translated, {
+			code: "UPSTREAM",
+			hint: "日志流在终态帧前中断；可重试 wait:true。",
+			...(err.cause === undefined ? {} : { cause: err.cause }),
+		});
+	}
+	const detail = err instanceof Error ? err.message : String(err);
+	return new OneDevError(`wait: build 日志流中断：${detail}`, undefined, true, {
+		code: "UPSTREAM",
+	});
+}
+
+/**
+ * wait（#254）：GET /streaming/build-logs/{id} 阻塞到最终 status 帧。
+ * 超时不是错误：中止流请求后回读 GET /builds/{id} 取当前 status。
+ */
+export async function waitBuild(
+	cli: OneDevClient,
+	buildId: number,
+	timeoutSec: number = WAIT_TIMEOUT_DEFAULT_SEC
+): Promise<BuildWaitResult> {
+	const started = performance.now();
+	const controller = new AbortController();
+	let timedOut = false;
+	const timer = setTimeout(() => {
+		timedOut = true;
+		controller.abort();
+	}, timeoutSec * 1000);
+	try {
+		const raw = (await cli.request("GET", `/streaming/build-logs/${String(buildId)}`, {
+			binary: true,
+			signal: controller.signal,
+		})) as ArrayBuffer;
+		const parsed = parseBuildLogStream(raw);
+		if (!isTerminalBuildStatus(parsed.status)) throw streamBrokenError(buildId, parsed.status);
+		return { status: parsed.status, timedOut: false, waitedSec: elapsedSec(started) };
+	} catch (err) {
+		if (!timedOut) throw mapWaitFailure(err);
+		const brief = await getBuild(cli, buildId);
+		return { status: brief.status ?? "UNKNOWN", timedOut: true, waitedSec: elapsedSec(started) };
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+export interface BuildRebuildResult {
+	buildId: number;
+}
+
+/** rebuild（#257）：POST /job-runs/rebuild（JobRerun{buildId,reason}）。 */
+export async function rebuildBuild(
+	cli: OneDevClient,
+	buildId: number,
+	reason: string = REBUILD_DEFAULT_REASON
+): Promise<BuildRebuildResult> {
+	await cli.post("/job-runs/rebuild", { buildId, reason });
+	return { buildId };
+}
+
+export type BuildCancelResult = { canceled: false; status: string } | { canceled: true };
+
+/** cancel（#257）：先 GET /builds/{id} 判 finished；未结束才 DELETE /job-runs/{id}（异步）。 */
+export async function cancelBuild(cli: OneDevClient, buildId: number): Promise<BuildCancelResult> {
+	const build = await cli.get<Build>(`/builds/${String(buildId)}`);
+	const status = build.status ?? "UNKNOWN";
+	if (isTerminalBuildStatus(status)) return { canceled: false, status };
+	await cli.del(`/job-runs/${String(buildId)}`);
+	return { canceled: true };
+}

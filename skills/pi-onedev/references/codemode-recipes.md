@@ -94,5 +94,8 @@ await tools.onedev_build({                          // 触发构建（JobRunOnCo
 await tools.onedev_build({                          // PR merge-preview 构建（JobRunOnPullRequest）
   trigger: { pullRequestId: 12, job: "test" }
 });
+await tools.onedev_build({ buildId: 42, wait: true, waitTimeoutSec: 300 }); // 阻塞到终态 status 帧
+await tools.onedev_build({ buildId: 42, cancel: true });   // 先查 finished：未结束才 DELETE（异步）
+await tools.onedev_build({ buildId: 42, rebuild: true });  // POST /job-runs/rebuild（reason 默认 agent rebuild）
 await tools.onedev_plan({ action: "iterations" }); // 迭代（多动作叶才有 action）
 ```

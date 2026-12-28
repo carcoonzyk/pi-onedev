@@ -188,6 +188,11 @@ export const PARAM_FACE: Readonly<Record<string, ToolParamFace>> = {
 			jobs: [ANY],
 			// pi-onedev#264：触发子形状（嵌套对象；内部字段由 builds.parseTrigger 零 HTTP 校验）。
 			trigger: [ANY],
+			wait: [ANY],
+			waitTimeoutSec: [ANY],
+			cancel: [ANY],
+			rebuild: [ANY],
+			reason: [ANY],
 			query: [ANY],
 			limit: [ANY],
 			account: [ANY],

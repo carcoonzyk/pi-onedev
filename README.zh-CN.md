@@ -50,7 +50,7 @@ export PI_ONEDEV_TOKEN=****        # PI_ONEDEV_SERVER 可选
 | `onedev_comment` | 1 | `add` / `list`，客户端窗口化（`limit`、`offset`、`order`） |
 | `onedev_frontier` | 1 | 就绪前沿查询：非终态、未指派、叶子、无未关闭阻塞依赖，可由 `mapRef` 锚定到某张地图；阻塞轴恒开并下推为服务端 query |
 | `onedev_pull` | 2 | PR 只读面：`pullId` 取详情，`query` / `limit` 列列表 |
-| `onedev_build` | 2 | 构建面：列表、单条状态（`buildId`）、日志流（`buildId` + `buildLogs:true`）、job 名发现（`jobs:{project, ref?}`）、触发构建（`trigger:{…}` → `POST /job-runs` 两形态，返回 `{buildId}`） |
+| `onedev_build` | 2 | 构建面：列表、单条状态（`buildId`）、日志流（`buildId` + `buildLogs:true`）、job 名发现（`jobs:{project, ref?}`）、触发构建（`trigger:{…}` → `POST /job-runs` 两形态，返回 `{buildId}`）、等待（`wait:true` + `waitTimeoutSec`，默认 300 / 上限 1800）、取消（`cancel:true`）、重建（`rebuild:true` + `reason`，默认 `agent rebuild`） |
 | `onedev_plan` | 2 | `iterations`（list / get / schedule / unschedule）· `projects` · `worklog` · `audit` |
 | `onedev_meta` | 2 | `context`（whoami / health / config）· `schema`（字段池、link spec、查询 DSL、提交规范） |
 | `onedev_attach` | 2 | `{ref}` 清单 · `{ref, attachmentPath}` 上传（`octet-stream`，≤ 64 MB）· `{attachmentUrl, outputPath}` 下载（sha256、体积上限、同源白名单） |

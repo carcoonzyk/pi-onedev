@@ -23,7 +23,7 @@ OneDev 施工闭环与工程记忆中枢。支持工单全生命周期、子母�
 | `onedev_comment` | tool | 重大架构决策（ADR）、排障反转铁证、门禁测试留痕（施工事实唯一锚点） |
 | `onedev_frontier` | tool | 扫描 Wayfinder 就绪前沿（已关闭/已认领/被 open 入边阻塞/非叶子均排除；`project` 或 `mapRef` 锚定扫描域；`depth` 决定下潜层数——缺省 1 只看锚点直接子票，`"all"` 递归到底；**非递归时若锚点下还有容器票，载荷必给 `nestedContainers`**，绝不静默返回空集） |
 | `onedev_pull` | tool | 拉取请求面：列表 / 详情（只读；单动作叶，无 action 开关） |
-| `onedev_build` | tool | 构建面：列表 / 单次状态 / 构建日志 / 列 job 名（`jobs:{project, ref?}`）/ 触发构建（`trigger:{…}` 两形态：`pullRequestId` ⇒ PR merge preview，否则 `project+ref+job` ⇒ JobRunOnCommit；单动作叶，无 action 开关） |
+| `onedev_build` | tool | 构建面（取值子形状，单动作叶无 action 开关）：列表 / 单条状态 / 日志（`buildLogs`）/ 列 job 名（`jobs:{project, ref?}`）/ 触发构建（`trigger:{…}` 两形态：`pullRequestId` ⇒ PR merge preview，否则 `project+ref+job` ⇒ JobRunOnCommit）/ 等待（`wait`+`waitTimeoutSec` 默认 300 上限 1800）/ 取消（`cancel` 先查状态再 DELETE，异步）/ 重建（`rebuild`+`reason` 默认 `agent rebuild`）；多形状同传零 HTTP VALIDATION |
 | `onedev_plan` | tool | 规划面 `action`：iterations（迭代 list/get/schedule/unschedule）\| projects \| worklog（流水/填报/预估工时）\| audit（变更审计） |
 | `onedev_meta` | tool | 自省面 `action`：context（whoami/health/config 环境自检）\| schema（字段池 / link / 查询 DSL / 提交规范 / 管理员视图） |
 | `onedev_attach` | tool | 附件面（取值子形状）：`{ref}` 清单 / `{ref, attachmentPath}` 上传（octet-stream，≤64MB）/ `{attachmentUrl, outputPath}` 下载落盘 |
