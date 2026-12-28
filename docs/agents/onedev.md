@@ -10,7 +10,7 @@
 | `onedev_comment` | 施工留痕（add/list/edit/delete） | 同上 |
 | `onedev_frontier` | Wayfinder 就绪前沿探针（无 action 开关） | 同上 |
 | `onedev_pull` | PR 读取面（无 action 开关） | 同上 |
-| `onedev_build` | 构建状态与日志 + job 名发现（无 action 开关） | 同上 |
+| `onedev_build` | 构建状态、日志与触发 + job 名发现（无 action 开关） | 同上 |
 | `onedev_plan` | iterations / projects / worklog / audit | 同上 |
 | `onedev_meta` | 环境自检（`context`: whoami/health/config）/ 契约自省（`schema`） | 同上 |
 | `onedev_attach` | 工单附件（上传 / 清单 / 下载落盘，无 action 开关） | 同上 |
@@ -120,6 +120,14 @@
   ~1000 条（`MAX_LOG_ENTRIES=1000`，反向读取）——超长日志头部被服务端截断，无客户端补救。
 - **projectPath 反查（pi-onedev#259）**：`GET /builds` 行只带 `projectId`（无 `projectPath`）；插件按 distinct projectId 调 `GET /projects/{id}` 反查填 `briefBuild.projectPath`，单次调用内去重、不跨调用缓存。
 - **job 名发现（pi-onedev#260）**：`jobs:{project, ref?}` → `GET /repositories/{id}/files`（base64 解码）→ `POST /tod/check-build-spec?project=<path>` 规范化 → 扫 `jobs[].name`；ref 缺省用 `GET /repositories/{id}/default-branch`；无 `.onedev-buildspec.yml` ⇒ `NOT_FOUND`；与 buildId/buildLogs/query/limit 同传 ⇒ 零 HTTP `VALIDATION`。
+
+### 构建触发语义（#253 / #264）
+
+- `onedev_build({trigger:{…}})` 走 `POST /job-runs`（**不暴露** `/trigger-job`：accessToken 在 query string）：
+  - 带 `pullRequestId` ⇒ `@type: "JobRunOnPullRequest"`（PR merge preview 构建，wire 仅 pullRequestId + jobName + params + reason）；
+  - 否则 ⇒ `@type: "JobRunOnCommit"`：`project` 传 flat projectPath，内部 `GET /projects/ids/{path}` 换 `projectId`；`ref` 必填并规范化（`main` → `refs/heads/main`，tag 传 `refs/tags/<name>`）；`commit` 可选，缺省按 `GET /repositories/{projectId}/branches/{branch}` 或 `/tags/{tag}` 反查 `commitHash`；`job` 必填；
+  - `reason` 可选，默认 `"agent trigger"`（服务端 `@NotEmpty`）；`params` 只收 `Record<string, string[]>`（缺省 `{}`，裸字符串/非数组零 HTTP `VALIDATION`）；
+  - 返回 `{buildId}`；`trigger` 与既有形状（`buildId` / `buildLogs` / `query` / `limit`）同传 ⇒ 零 HTTP `VALIDATION`；空调用仍=列表。
 
 ### close/reopen 状态名限制（R3 补验 B）
 

@@ -55,6 +55,7 @@ export const BUSINESS_UDS_FILES: readonly string[] = [
 	"test/batch-translation.test.ts",
 	"test/build-logs.test.ts",
 	"test/builds-read.test.ts",
+	"test/build-trigger.test.ts",
 	"test/claim.test.ts",
 	"test/default-project.test.ts",
 	"test/frontier-depth.test.ts",
