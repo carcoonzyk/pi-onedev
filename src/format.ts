@@ -223,12 +223,12 @@ export interface BuildBrief {
 	finishDate: string | null;
 }
 
-export function briefBuild(wire: Build): BuildBrief {
+export function briefBuild(wire: Build, projectPath: string | null = null): BuildBrief {
 	return {
 		id: wire.id,
 		number: wire.number,
 		status: wire.status ?? null,
-		projectPath: wire.projectPath ?? null,
+		projectPath,
 		jobName: wire.jobName ?? null,
 		finishDate: wire.finishDate ?? null,
 	};

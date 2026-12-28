@@ -185,6 +185,7 @@ export const PARAM_FACE: Readonly<Record<string, ToolParamFace>> = {
 		accepted: {
 			buildId: [ANY],
 			buildLogs: [ANY],
+			jobs: [ANY],
 			query: [ANY],
 			limit: [ANY],
 			account: [ANY],

@@ -59,7 +59,7 @@ A `vaultKey` on an account entry resolves the token per call through the vault C
 | `onedev_comment` | 1 | `add` / `list` with client-side windowing (`limit`, `offset`, `order`) |
 | `onedev_frontier` | 1 | Ready frontier query: open, unassigned, leaf, no open blocking dependency, optionally scoped to a map (`mapRef`); the blocking axis is always on and pushed down to a server query |
 | `onedev_pull` | 2 | Pull request read surface: `pullId` for one PR, or `query` / `limit` for a list |
-| `onedev_build` | 2 | Build read surface: list, single status (`buildId`), log stream (`buildId` + `buildLogs:true`) |
+| `onedev_build` | 2 | Build read surface: list, single status (`buildId`), log stream (`buildId` + `buildLogs:true`), job names (`jobs:{project, ref?}`) |
 | `onedev_plan` | 2 | `iterations` (list / get / schedule / unschedule) · `projects` · `worklog` · `audit` |
 | `onedev_meta` | 2 | `context` (whoami / health / config) · `schema` (fields, link specs, query DSL, commit convention) |
 | `onedev_attach` | 2 | `{ref}` list · `{ref, attachmentPath}` upload (`octet-stream`, ≤ 64 MB) · `{attachmentUrl, outputPath}` download (sha256, size limit, same-origin allow-list) |
