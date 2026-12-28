@@ -17,6 +17,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
+import * as buildsQualityOps from "../builds-quality.js";
 import * as buildsTriggerOps from "../builds-trigger.js";
 import * as buildsOps from "../builds.js";
 import { OneDevError } from "../runtime/error.js";
@@ -28,19 +29,189 @@ function json(payload: unknown): string {
 	return JSON.stringify(payload, null, 2);
 }
 
+function validation(message: string, hint: string): OneDevError {
+	return new OneDevError(message, undefined, true, { code: "VALIDATION", hint });
+}
+
+interface QualityCallParams {
+	buildId?: number;
+	buildLogs?: boolean;
+	jobs?: unknown;
+	trigger?: unknown;
+	wait?: unknown;
+	waitTimeoutSec?: unknown;
+	cancel?: unknown;
+	rebuild?: unknown;
+	reason?: unknown;
+	problems?: unknown;
+	tests?: unknown;
+	query?: string;
+	limit?: number;
+}
+
+type QualityBuildCall =
+	| {
+			kind: "problems";
+			buildId: number;
+			reportName: string;
+			severityLevel: buildsQualityOps.CodeProblemSeverity;
+	  }
+	| { kind: "tests"; buildId: number; reportName: string; artifactPath?: string };
+
+function shapeObject(raw: unknown, label: string): Record<string, unknown> {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+		throw validation(
+			`onedev_build 的 ${label} 必须是对象（未发出任何请求）`,
+			`${label}: {reportName, ...}`
+		);
+	}
+	return raw as Record<string, unknown>;
+}
+
+function assertNestedKeys(
+	obj: Record<string, unknown>,
+	allowed: readonly string[],
+	label: string
+): void {
+	const unknown = Object.keys(obj).filter((key) => !allowed.includes(key));
+	if (unknown.length === 0) return;
+	throw validation(
+		`onedev_build 的 ${label} 含未知字段 ${unknown.map((k) => `"${k}"`).join("、")}（未发出任何请求）；合法字段：${allowed.join(" / ")}`,
+		`${label} 只接受：${allowed.join(" / ")}`
+	);
+}
+
+function requireReportName(value: unknown, label: string): string {
+	if (typeof value !== "string" || value.trim() === "") {
+		throw validation(
+			`onedev_build 的 ${label}.reportName 必须是非空字符串（未发出任何请求）`,
+			`${label} 形状需要 buildId + reportName`
+		);
+	}
+	return value;
+}
+
+function parseProblems(raw: unknown): {
+	reportName: string;
+	severityLevel: buildsQualityOps.CodeProblemSeverity;
+} {
+	const obj = shapeObject(raw, "problems");
+	assertNestedKeys(obj, ["reportName", "severityLevel"], "problems");
+	const reportName = requireReportName(obj.reportName, "problems");
+	if (obj.severityLevel === undefined) {
+		return { reportName, severityLevel: buildsQualityOps.DEFAULT_CODE_PROBLEM_SEVERITY };
+	}
+	if (
+		typeof obj.severityLevel !== "string" ||
+		!buildsQualityOps.isCodeProblemSeverity(obj.severityLevel)
+	) {
+		throw validation(
+			`onedev_build problems.severityLevel 非法值 ${JSON.stringify(obj.severityLevel)}（未发出任何请求）；合法值：${buildsQualityOps.CODE_PROBLEM_SEVERITIES.join(" / ")}`,
+			"severityLevel 默认 LOW（全量）；HIGH 得到 CRITICAL+HIGH（服务端按 severity.ordinal() <= 传入过滤）"
+		);
+	}
+	return { reportName, severityLevel: obj.severityLevel };
+}
+
+function parseTests(raw: unknown): { reportName: string; artifactPath?: string } {
+	const obj = shapeObject(raw, "tests");
+	assertNestedKeys(obj, ["reportName", "artifactPath"], "tests");
+	const reportName = requireReportName(obj.reportName, "tests");
+	if (obj.artifactPath === undefined) return { reportName };
+	if (typeof obj.artifactPath !== "string" || obj.artifactPath.trim() === "") {
+		throw validation(
+			"onedev_build 的 tests.artifactPath 必须是非空字符串（未发出任何请求）",
+			"artifactPath 可选；提供时原样作为 /tod 查询参数透传"
+		);
+	}
+	return { reportName, artifactPath: obj.artifactPath };
+}
+
+/**
+ * 质量报告子形状判定（纯函数，先于 makeClient）：problems/tests 与任何其它形状键互斥
+ * （含 query/limit —— 列表形状键静默丢弃会让调用方误以为过滤生效，pi-onedev#252）。
+ * 未传 problems/tests 时返回 null，交回既有 resolveBuildCall 路径。
+ */
+function resolveQualityCall(params: QualityCallParams): QualityBuildCall | null {
+	if (params.problems === undefined && params.tests === undefined) return null;
+	const selected: string[] = [];
+	for (const key of [
+		"problems",
+		"tests",
+		"buildLogs",
+		"jobs",
+		"trigger",
+		"wait",
+		"waitTimeoutSec",
+		"cancel",
+		"rebuild",
+		"reason",
+		"query",
+		"limit",
+	] as const) {
+		if (params[key] !== undefined) selected.push(key);
+	}
+	if (selected.length > 1) {
+		throw validation(
+			`onedev_build 子形状不能同传：${selected.join(" + ")}（一次调用只许命中一个形状，未发出任何请求）`,
+			"列表：query/limit；单条：buildId；日志：buildId + buildLogs:true；质量报告：buildId + problems / tests"
+		);
+	}
+	const shape = params.problems !== undefined ? "problems" : "tests";
+	if (params.buildId === undefined) {
+		throw validation(
+			`${shape} 形状必须提供 buildId（未发出任何请求）`,
+			"工具从 GET /builds/{id} 推导 currentProject + reference"
+		);
+	}
+	if (params.problems !== undefined) {
+		return { kind: "problems", buildId: params.buildId, ...parseProblems(params.problems) };
+	}
+	return { kind: "tests", buildId: params.buildId, ...parseTests(params.tests) };
+}
+
 export function registerBuildTool(api: ExtensionAPI): void {
 	api.registerTool({
 		name: "onedev_build",
 		label: "OneDev Build",
 		description:
-			"onedev_build(...) — 构建面（单动作叶，取值子形状）：列表（query/limit）、单条状态（buildId）、构建日志（buildId + buildLogs:true → GET /streaming/build-logs/{id}，二进制流式载荷）、列 job 名（jobs:{project, ref?} → 读 buildspec 扫 jobs[].name）、触发构建（trigger:{…} → POST /job-runs 两形态：带 pullRequestId 走 JobRunOnPullRequest；否则 JobRunOnCommit 以 project 路径换 projectId、ref 规范化 refs/heads/…、commit 可选缺省查 branch/tag head、reason 默认 agent trigger、params 只收 Record<string,string[]>，返回 {buildId}）、等待（buildId+wait:true(+waitTimeoutSec 默认 300 / 上限 1800) 阻塞到终态 status 帧，回 {status,timedOut,waitedSec}）、取消（buildId+cancel:true 先 GET /builds/{id}：已结束回 {canceled:false,status}，未结束 DELETE /job-runs/{id} 回 {canceled:true}）、重建（buildId+rebuild:true(+reason 默认 agent rebuild) → POST /job-runs/rebuild，回 {buildId}）。jobs/trigger/wait/cancel/rebuild 与 buildId/buildLogs/query/limit 同传互斥，越界超时、缺 buildId 均零 HTTP VALIDATION；空调用仍=列表。失败按 code 分支（AUTH / NOT_FOUND / VALIDATION / UPSTREAM / CANCELLED）。",
-		promptSnippet: "OneDev builds: list/status/logs/jobs/trigger/wait/cancel/rebuild",
+			"onedev_build(...) — 构建面（单动作叶，取值子形状）：列表（query/limit）、单条状态（buildId）、构建日志（buildId + buildLogs:true → GET /streaming/build-logs/{id}，二进制流式载荷）、质量报告（buildId + problems:{reportName,severityLevel?} → /tod/get-build-code-problems；buildId + tests:{reportName,artifactPath?} → /tod/get-build-unit-test-report）、列 job 名（jobs:{project, ref?} → 读 buildspec 扫 jobs[].name）、触发构建（trigger:{…} → POST /job-runs 两形态：带 pullRequestId 走 JobRunOnPullRequest；否则 JobRunOnCommit 以 project 路径换 projectId、ref 规范化 refs/heads/…、commit 可选缺省查 branch/tag head、reason 默认 agent trigger、params 只收 Record<string,string[]>，返回 {buildId}）、等待（buildId+wait:true(+waitTimeoutSec 默认 300 / 上限 1800) 阻塞到终态 status 帧，回 {status,timedOut,waitedSec}）、取消（buildId+cancel:true 先 GET /builds/{id}：已结束回 {canceled:false,status}，未结束 DELETE /job-runs/{id} 回 {canceled:true}）、重建（buildId+rebuild:true(+reason 默认 agent rebuild) → POST /job-runs/rebuild，回 {buildId}）。一次只许命中一个子形状；jobs/trigger/wait/cancel/rebuild/problems/tests 与 buildId/buildLogs/query/limit 同传互斥，越界超时、缺 buildId、非法 severityLevel 均零 HTTP VALIDATION；空调用仍=列表。/tod 失败透传服务端状态与消息，路由缺失附 hint。失败按 code 分支（AUTH / NOT_FOUND / VALIDATION / UPSTREAM / CANCELLED）。",
+		promptSnippet:
+			"OneDev builds: list/status/logs/quality reports/jobs/trigger/wait/cancel/rebuild",
 		// pi-onedev#200：经应用抽屉按需露出（不常驻系统提示词）。
 		exposure: "deferred",
 		parameters: Type.Object({
 			buildId: Type.Optional(Type.Number({ description: "builds get/logs: 构建 ID" })),
 			buildLogs: Type.Optional(
 				Type.Boolean({ description: "builds: 是否抓取构建日志流 (默认 false)" })
+			),
+			problems: Type.Optional(
+				Type.Object(
+					{
+						reportName: Type.String({ description: "problems: 代码缺陷报告名" }),
+						severityLevel: Type.Optional(
+							Type.String({
+								description:
+									"problems: 严重级门槛 CRITICAL/HIGH/MEDIUM/LOW（默认 LOW = 全量；HIGH 得到 CRITICAL+HIGH）",
+							})
+						),
+					},
+					{ additionalProperties: false, description: "problems: 代码缺陷报告读面形状" }
+				)
+			),
+			tests: Type.Optional(
+				Type.Object(
+					{
+						reportName: Type.String({ description: "tests: 单元测试报告名" }),
+						artifactPath: Type.Optional(
+							Type.String({
+								description:
+									"tests: 可选产物路径（artifacts/...，原样透传为查询参数；返回附件文本，仅支持 UTF-8 文本附件）",
+							})
+						),
+					},
+					{ additionalProperties: false, description: "tests: 单元测试报告读面形状" }
+				)
 			),
 			jobs: Type.Optional(
 				Type.Object(
@@ -112,8 +283,32 @@ export function registerBuildTool(api: ExtensionAPI): void {
 		outputSchema: BASE_OUTPUT_SCHEMA,
 		async execute(_id, params, signal) {
 			return run(async () => {
-				// 参数面硬校验（pi-onedev#216 ②）：单动作叶 —— 未知键一律零 HTTP VALIDATION。
+				// 参数面硬校验（pi-onedev#216 ②）：单动作叶 —— 未知键 / 混形 / 非法嵌套值一律零 HTTP VALIDATION。
 				assertParamFace("onedev_build", params);
+				const qualityCall = resolveQualityCall(params);
+				if (qualityCall !== null) {
+					const cli = await makeClient(params.account, signal);
+					switch (qualityCall.kind) {
+						case "problems":
+							return json(
+								await buildsQualityOps.getBuildCodeProblems(cli, {
+									buildId: qualityCall.buildId,
+									reportName: qualityCall.reportName,
+									severityLevel: qualityCall.severityLevel,
+								})
+							);
+						case "tests":
+							return json(
+								await buildsQualityOps.getBuildUnitTestReport(cli, {
+									buildId: qualityCall.buildId,
+									reportName: qualityCall.reportName,
+									...(qualityCall.artifactPath === undefined
+										? {}
+										: { artifactPath: qualityCall.artifactPath }),
+								})
+							);
+					}
+				}
 				if (params.jobs !== undefined) {
 					const conflicts = [
 						params.buildId !== undefined ? "buildId" : null,

@@ -10,7 +10,7 @@
 | `onedev_comment` | 施工留痕（add/list/edit/delete） | 同上 |
 | `onedev_frontier` | Wayfinder 就绪前沿探针（无 action 开关） | 同上 |
 | `onedev_pull` | PR 读取面（无 action 开关） | 同上 |
-| `onedev_build` | 构建面：状态 / 日志 / 等待 / 取消 / 重建 / 触发 + job 名发现（无 action 开关） | 同上 |
+| `onedev_build` | 构建面：状态 / 日志 / 等待 / 取消 / 重建 / 触发 + job 名发现 + 质量报告（`problems` / `tests`，无 action 开关） | 同上 |
 | `onedev_plan` | iterations / projects / worklog / audit | 同上 |
 | `onedev_meta` | 环境自检（`context`: whoami/health/config）/ 契约自省（`schema`） | 同上 |
 | `onedev_attach` | 工单附件（上传 / 清单 / 下载落盘，无 action 开关） | 同上 |
@@ -143,6 +143,22 @@
 - `rebuild:true`（+`reason` 默认 `agent rebuild`）：`POST /job-runs/rebuild`（`JobRerun{buildId, reason}`）
   原地重跑同一 build（id/number 不变、submitSequence+1），返回 `{buildId}`；
 - **不做 cancel-before-run**（不引入隐式取消）；需要时调用方两步组合：查询 running 构建 → `cancel:true`。
+
+### 构建质量报告读面（#255 / #266）
+
+- 形状：`{buildId, problems:{reportName, severityLevel?}}` → `GET /tod/get-build-code-problems`；
+  `{buildId, tests:{reportName, artifactPath?}}` → `GET /tod/get-build-unit-test-report`；
+  两端点只收 `buildId`，由工具链 `GET /builds/{id}`（`number`+`projectId`）→ `GET /projects/{projectId}`（`path`）
+  推导 `currentProject=<path>`、`reference=<path>#<number>`；
+- `severityLevel` 默认 `LOW`（= 全量），可选 `CRITICAL`/`HIGH`/`MEDIUM`/`LOW`（`HIGH` 得到 `CRITICAL`+`HIGH`，
+  服务端按 `severity.ordinal() <= 传入` 过滤）；非法值零 HTTP `VALIDATION`；
+- `problems`/`tests` 与既有形状（`buildLogs:true` 等）及列表形状键（`query`/`limit`）同传互斥 ⇒ 零 HTTP `VALIDATION` 并点名冲突键；
+  缺 `buildId` / `reportName` 同样前置拒；空调用仍为列表、`buildId` 无开关仍为单条；
+- 输出原样透传服务端结构（问题对象数组字段不裁；单测报告 `{hasTestCaseDuration, testSuites, testCases}` 不摘要）；
+- `/tod` 是 tod CLI 网关（非稳定 REST 契约）：失败原样透传服务端状态码 + 消息；路由纯文本裸 404/405 附 hint
+  「`/tod` 端点不可用（OneDev 可能升级移除）」（受控匹配，HTML 404 不误判）；首期不包 `/tod/get-previous-successful-similar-build`；
+- `tests.artifactPath` 提供时 OneDev 回 StreamingOutput 附件（任意 MIME，非 JSON 报告）：本读面按 UTF-8 文本原样返回字符串，
+  **仅支持文本附件**（JUnit XML/JSON/纯文本）；二进制附件会被 UTF-8 解码替换字符破坏，需二进制请走专用落盘下载面。
 
 ### close/reopen 状态名限制（R3 补验 B）
 
