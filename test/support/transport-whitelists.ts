@@ -36,7 +36,7 @@
  *  - **正向**：夹具交付客户端时**自己**断言拿到的是 `UdsOneDevClient` 且 socket 真的存在
  *    （判据在 `business-runtime-fixture.ts` 的 `assertUdsBusinessClient`，不靠拼写）。
  *
- * 49 条来自**实测**（pi-onedev#218 新增 batch-single-source：它真起假上游并装业务环境），（把夹具的每次安装按 testPath 记账，跑全量套件后逐条落成数据；
+ * 50 条来自**实测**（pi-onedev#218 新增 batch-single-source：它真起假上游并装业务环境），（把夹具的每次安装按 testPath 记账，跑全量套件后逐条落成数据；
  * pi-onedev#214 返工新增的 leaf-action-reject 走同一条对账入口，不是手填放行；
  * pi-onedev#216 新增的 assignees-mirror / param-face / output-contract 三条守卫同样真起
  * 假上游，故一并纳入受管范围——加条目 = 扩大**受管**面，不是放宽；
@@ -44,7 +44,7 @@
  * `startFakeIssues` 起真 UDS + 假上游，故一并纳入；pi-onedev#226 新增的 anchor-clause-single-source
  * 守卫经 `startFakeIssues` 钉读路径 query 接线，同样纳入；
  * pi-onedev#202 新增的 link-hint-spec 经 `startFakeLinksServer` 起真 UDS + 假上游，同理纳入），
- * 不是按目录猜的；`test/guards/business-uds-transport.guard.test.ts` 会把这 49 条与
+ * 不是按目录猜的；`test/guards/business-uds-transport.guard.test.ts` 会把这 50 条与
  * "调用装环境原语的文件"做双向对账，防止清单腐坏。
  */
 export const BUSINESS_UDS_FILES: readonly string[] = [
@@ -54,6 +54,7 @@ export const BUSINESS_UDS_FILES: readonly string[] = [
 	"test/batch-partial-failure.test.ts",
 	"test/batch-translation.test.ts",
 	"test/build-logs.test.ts",
+	"test/builds-read.test.ts",
 	"test/claim.test.ts",
 	"test/default-project.test.ts",
 	"test/frontier-depth.test.ts",
