@@ -21,7 +21,7 @@ interface RecordedRequest {
 
 type TodResult =
 	| { kind: "json"; status: number; body: unknown }
-	| { kind: "text"; status: number; body: string };
+	| { kind: "text"; status: number; body: string; contentType?: string };
 
 interface MockOptions {
 	build?: Record<string, unknown>;
@@ -74,7 +74,7 @@ async function startMock(opts: MockOptions = {}): Promise<MockServer> {
 				const result = opts.tod(url.pathname, params);
 				if (result.kind === "json") sendJson(result.status, result.body);
 				else {
-					res.writeHead(result.status, { "content-type": "text/plain" });
+					res.writeHead(result.status, { "content-type": result.contentType ?? "text/plain" });
 					res.end(result.body);
 				}
 				return;
@@ -246,9 +246,18 @@ describe("#266 tests 形状：请求推导与结构原样透传", () => {
 		);
 	});
 
-	it("artifactPath 可选传入时进入查询参数", async () => {
+	it("artifactPath 提供时进入查询参数，文本附件按 UTF-8 原样返回（不解析为 JSON 报告）", async () => {
+		const XML =
+			'\n<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="单测" tests="1">\n  <testcase name="case one"/>\n</testsuite>\n';
 		await withMock(
-			{ tod: () => ({ kind: "json", status: 200, body: TEST_REPORT }) },
+			{
+				tod: () => ({
+					kind: "text",
+					status: 200,
+					body: XML,
+					contentType: "application/xml",
+				}),
+			},
 			async (mock) => {
 				const res = await callBuild({
 					buildId: 42,
@@ -256,6 +265,7 @@ describe("#266 tests 形状：请求推导与结构原样透传", () => {
 				});
 				expect(res.envelope, `意外错误：${res.text}`).toBeNull();
 				expect(mock.requests[2]?.params.get("artifactPath")).toBe("artifacts/junit/report.xml");
+				expect(res.payload).toBe(XML);
 			}
 		);
 	});
@@ -302,6 +312,26 @@ describe("#266 混形与既有形状互斥（零 HTTP VALIDATION）", () => {
 				tests: { reportName: "unit" },
 			},
 			keys: ["buildLogs", "tests"],
+		},
+		{
+			name: "problems + query",
+			params: { buildId: 42, query: "foo", problems: { reportName: "lint" } },
+			keys: ["problems", "query"],
+		},
+		{
+			name: "problems + limit",
+			params: { buildId: 42, limit: 5, problems: { reportName: "lint" } },
+			keys: ["problems", "limit"],
+		},
+		{
+			name: "tests + query",
+			params: { buildId: 42, query: "foo", tests: { reportName: "unit" } },
+			keys: ["tests", "query"],
+		},
+		{
+			name: "tests + limit",
+			params: { buildId: 42, limit: 5, tests: { reportName: "unit" } },
+			keys: ["tests", "limit"],
 		},
 	];
 
@@ -358,7 +388,7 @@ describe("#266 /tod 失败透传 + 路由缺失 hint", () => {
 		);
 	});
 
-	it("路由缺失 404（HTML/纯文本 HTTP 404 Not Found）⇒ NOT_FOUND + /tod 不可用 hint", async () => {
+	it("路由缺失 404（纯文本裸 HTTP 404 Not Found）⇒ NOT_FOUND + /tod 不可用 hint", async () => {
 		await withMock(
 			{ tod: () => ({ kind: "text", status: 404, body: "HTTP 404 Not Found" }) },
 			async () => {
@@ -366,6 +396,25 @@ describe("#266 /tod 失败透传 + 路由缺失 hint", () => {
 				expect(res.envelope?.code).toBe("NOT_FOUND");
 				expect(res.envelope?.message ?? "").toContain("HTTP 404 Not Found");
 				expect(res.envelope?.hint ?? "").toContain("/tod 端点不可用（OneDev 可能升级移除）");
+			}
+		);
+	});
+
+	it("HTML 404 响应体不误判为路由缺失（受控匹配：仅纯文本裸 404 附 hint）", async () => {
+		await withMock(
+			{
+				tod: () => ({
+					kind: "text",
+					status: 404,
+					body: "<html><body><h1>404 Not Found</h1></body></html>",
+					contentType: "text/html",
+				}),
+			},
+			async () => {
+				const res = await callBuild({ buildId: 42, problems: { reportName: "lint" } });
+				expect(res.envelope?.code).toBe("NOT_FOUND");
+				expect(res.envelope?.message ?? "").toContain("404 Not Found");
+				expect(res.envelope?.hint ?? "").not.toContain("/tod 端点不可用");
 			}
 		);
 	});
@@ -401,12 +450,15 @@ describe("#266 既有形状回归（空调用=列表，buildId=单条）", () =>
 		});
 	});
 
-	it("buildId 无开关仍走单条 GET /builds/{id}", async () => {
+	it("buildId 无开关仍走单条 GET /builds/{id}（并反查 projectPath）", async () => {
 		await withMock({}, async (mock) => {
 			const res = await callBuild({ buildId: 42 });
 			expect(res.envelope, `意外错误：${res.text}`).toBeNull();
 			expect(payloadNumber(res.payload)).toBe(12);
-			expect(mock.requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /~api/builds/42"]);
+			expect(mock.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
+				"GET /~api/builds/42",
+				"GET /~api/projects/7",
+			]);
 		});
 	});
 });

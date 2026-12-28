@@ -25,7 +25,7 @@ export function isCodeProblemSeverity(value: string): value is CodeProblemSeveri
 }
 
 /** `/tod` 是 tod CLI 网关非稳定契约：路由缺失（OneDev 升级移除）时给同一条行动提示。 */
-export const TOD_ROUTE_MISSING_HINT = "/tod 端点不可用（OneDev 可能升级移除）";
+const TOD_ROUTE_MISSING_HINT = "/tod 端点不可用（OneDev 可能升级移除）";
 
 /**
  * 区分「/tod 路由不存在」与业务 404：真实 OneDev 对未知路径回裸 `HTTP 404 Not Found`

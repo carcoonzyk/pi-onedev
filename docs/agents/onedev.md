@@ -152,13 +152,13 @@
   推导 `currentProject=<path>`、`reference=<path>#<number>`；
 - `severityLevel` 默认 `LOW`（= 全量），可选 `CRITICAL`/`HIGH`/`MEDIUM`/`LOW`（`HIGH` 得到 `CRITICAL`+`HIGH`，
   服务端按 `severity.ordinal() <= 传入` 过滤）；非法值零 HTTP `VALIDATION`；
-- `problems`/`tests` 与既有形状（`buildId`/`buildLogs`/`jobs`/`trigger`/`wait`/`cancel`/`rebuild`/`query`/`limit`）
-  同传互斥 ⇒ 零 HTTP `VALIDATION` 并点名冲突键；缺 `buildId` / `reportName` 同样前置拒；
-  空调用仍为列表、`buildId` 无开关仍为单条；
+- `problems`/`tests` 与既有形状（`buildLogs:true` 等）及列表形状键（`query`/`limit`）同传互斥 ⇒ 零 HTTP `VALIDATION` 并点名冲突键；
+  缺 `buildId` / `reportName` 同样前置拒；空调用仍为列表、`buildId` 无开关仍为单条；
 - 输出原样透传服务端结构（问题对象数组字段不裁；单测报告 `{hasTestCaseDuration, testSuites, testCases}` 不摘要）；
-- `artifactPath` 提供时服务端返回附件文本，按 UTF-8 原样返回（仅支持文本附件）；
-- `/tod` 是 tod CLI 网关（非稳定 REST 契约）：失败原样透传服务端状态码 + 消息；路由 404/405 附 hint
-  「`/tod` 端点不可用（OneDev 可能升级移除）」；首期不包 `/tod/get-previous-successful-similar-build`。
+- `/tod` 是 tod CLI 网关（非稳定 REST 契约）：失败原样透传服务端状态码 + 消息；路由纯文本裸 404/405 附 hint
+  「`/tod` 端点不可用（OneDev 可能升级移除）」（受控匹配，HTML 404 不误判）；首期不包 `/tod/get-previous-successful-similar-build`；
+- `tests.artifactPath` 提供时 OneDev 回 StreamingOutput 附件（任意 MIME，非 JSON 报告）：本读面按 UTF-8 文本原样返回字符串，
+  **仅支持文本附件**（JUnit XML/JSON/纯文本）；二进制附件会被 UTF-8 解码替换字符破坏，需二进制请走专用落盘下载面。
 
 ### close/reopen 状态名限制（R3 补验 B）
 
