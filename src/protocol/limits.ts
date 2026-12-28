@@ -22,8 +22,9 @@ export const PROTOCOL_MAJOR = 1;
  * 新客户端因此必须按 `SessionDescription.capabilities` 判断（不是按版本号猜），
  * 于是升 minor 不会让老 daemon 被拒绝握手 —— 只会让新能力被点名缺失。
  * 0 → 1：新增 `download` op（站点文件落盘，64 MiB 通道）。
+ * 1 → 2：`request` 新增能力门控的 `statusStream` 字段（pi-onedev#265；只回 status 帧）。
  */
-export const PROTOCOL_MINOR = 1;
+export const PROTOCOL_MINOR = 2;
 
 export const MAX_TEXT_FRAME_BYTES = 1024 * 1024;
 export const MAX_BINARY_BYTES = 8 * 1024 * 1024;

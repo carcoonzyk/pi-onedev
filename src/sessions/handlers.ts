@@ -149,6 +149,7 @@ export function createSessionHandlers(
 					...(spec.body === undefined ? {} : { body: spec.body }),
 					...(spec.contentType === undefined ? {} : { contentType: spec.contentType }),
 					...(spec.binary === true ? { binary: true } : {}),
+					...(spec.statusStream === undefined ? {} : { statusStream: spec.statusStream }),
 					signal,
 				});
 				// 二进制走显式字段（骨架统一 base64 + 限额），不把 ArrayBuffer 塞进 JSON。

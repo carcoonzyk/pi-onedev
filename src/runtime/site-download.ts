@@ -18,7 +18,7 @@ import * as path from "node:path";
 import type { SiteDownloadResult } from "./contract.js";
 import { downloadUrlFor, parseDownloadPath } from "./download-path.js";
 import { OneDevError } from "./error.js";
-import type { HttpTransport, TransportResponse } from "./transport.js";
+import { type HttpTransport, type TransportResponse, readerOf } from "./transport.js";
 
 export const MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024;
 export const DOWNLOAD_TTL_MS = 60 * 60 * 1000;
@@ -101,27 +101,6 @@ function fileNameOf(sitePath: string): string {
 	}
 	const name = path.basename(decoded).replace(CONTROL_RE, "");
 	return name.length > 0 && name !== "." && name !== ".." ? name : "download.bin";
-}
-
-interface ChunkReader {
-	read(): Promise<{ done: boolean; value?: Uint8Array }>;
-	cancel(reason?: unknown): Promise<void>;
-}
-
-/**
- * 取流式正文读取器。
- *
- * SAFETY: 传输端口的 `body` 只声明了 `cancel`（仓库其余部分从不增量读字节），但 Node 的
- * 全局 fetch 与 undici 的 Response 返回的都是 web ReadableStream —— 运行时一定有 `getReader`。
- * 读不到时退回 `arrayBuffer()` 一次性读（限额仍然在写盘前判），于是"测试替身没有流"
- * 不会变成"跳过限额"。
- */
-function readerOf(res: TransportResponse): ChunkReader | null {
-	// SAFETY: 传输端口只声明了 body.cancel，但 Node 的全局 fetch 与 undici 返回的都是 web
-	// ReadableStream（运行时一定有 getReader）；读不到时退回 arrayBuffer()，限额判据不降级。
-	const body = res.body as unknown as { getReader?: () => ChunkReader } | null;
-	if (body !== null && typeof body.getReader === "function") return body.getReader();
-	return null;
 }
 
 async function fetchDownload(req: SiteDownloadRequest): Promise<TransportResponse> {

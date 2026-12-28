@@ -136,6 +136,8 @@
 - `wait:true`（+`waitTimeoutSec` 默认 300、上限 1800）：`GET /streaming/build-logs/{id}` 阻塞到最终 status 帧，
   正常返回 `{status, timedOut, waitedSec}`（不内嵌日志）；终态（含 `CANCELLED`/`TIMED_OUT`/`FAILED`）正常返回；
   超时是正常返回（`timedOut:true` + 当前 status）；流在终态帧前断掉 ⇒ `UPSTREAM`；
+  **只按增量帧头读 status 帧、跳过正长度日志条目字节**（`request.statusStream`，见终态即返回并取消正文），
+  因此 verbose 构建 >8MiB 日志不会撞 UDS 8MiB 二进制帧上限、也不解析/回传日志正文；
 - `cancel:true`：先 `GET /builds/{id}` —— 已 finished ⇒ `{canceled:false, status}`（不发 DELETE）；
   未完成 ⇒ `DELETE /job-runs/{id}` 后 `{canceled:true}`（取消异步，不等终态；要确认再 `wait:true`）；
 - `rebuild:true`（+`reason` 默认 `agent rebuild`）：`POST /job-runs/rebuild`（`JobRerun{buildId, reason}`）

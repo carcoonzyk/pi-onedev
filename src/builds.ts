@@ -30,7 +30,10 @@ import { type BuildBrief, briefBuild } from "./format.js";
 import type { ListCompleteness } from "./list-envelope.js";
 import { resolveProject } from "./projects.js";
 import { OneDevError } from "./runtime/error.js";
+import { type ParsedBuildLog, parseBuildLogStream } from "./runtime/log-frames.js";
 import type { Build, Project } from "./types.js";
+
+export { type ParsedBuildLog, parseBuildLogStream };
 
 /**
  * 构建列表（pi-onedev#112）：返回体带完整性三件套 `{returned, truncated, nextOffset}`
@@ -82,49 +85,6 @@ export async function getBuild(cli: OneDevClient, buildId: number): Promise<Buil
 	const build = await cli.get<Build>(`/builds/${buildId}`);
 	const paths = await resolveProjectPaths(cli, [build]);
 	return briefWithPath(build, paths);
-}
-
-/** Parsed build log stream: final/initial status plus plain-text log lines. */
-export interface ParsedBuildLog {
-	/** Last status frame seen in the stream (e.g. "SUCCESSFUL"), if any. */
-	status?: string;
-	/** One entry per JobLogEntryEx frame; styled message segments joined per line. */
-	lines: string[];
-}
-
-/**
- * Decode the `/streaming/build-logs/{id}` binary framing into text.
- * Defensive against truncation (partial frames are dropped) and absurd
- * lengths (a frame claiming more bytes than remain ends parsing).
- */
-export function parseBuildLogStream(buf: ArrayBuffer): ParsedBuildLog {
-	const view = new DataView(buf);
-	const bytes = new Uint8Array(buf);
-	const decoder = new TextDecoder("utf-8", { fatal: false });
-	let pos = 0;
-	const out: ParsedBuildLog = { lines: [] };
-	while (pos + 4 <= bytes.length) {
-		const len = view.getInt32(pos, false);
-		pos += 4;
-		if (len < 0) {
-			const n = Math.min(-len, bytes.length - pos);
-			out.status = decoder.decode(bytes.subarray(pos, pos + n));
-			pos += n;
-			continue;
-		}
-		if (len > bytes.length - pos) break;
-		try {
-			const entry = JSON.parse(decoder.decode(bytes.subarray(pos, pos + len))) as {
-				messages?: { text?: string }[];
-			};
-			const line = (entry.messages ?? []).map((m) => m.text ?? "").join("");
-			out.lines.push(line);
-		} catch {
-			// Non-JSON payload frame: skip rather than fail the whole log.
-		}
-		pos += len;
-	}
-	return out;
 }
 
 /**
@@ -438,13 +398,18 @@ export async function waitBuild(
 		controller.abort();
 	}, timeoutSec * 1000);
 	try {
-		const raw = (await cli.request("GET", `/streaming/build-logs/${String(buildId)}`, {
-			binary: true,
+		const result = await cli.request("GET", `/streaming/build-logs/${String(buildId)}`, {
+			statusStream: [...TERMINAL_BUILD_STATUSES],
 			signal: controller.signal,
-		})) as ArrayBuffer;
-		const parsed = parseBuildLogStream(raw);
-		if (!isTerminalBuildStatus(parsed.status)) throw streamBrokenError(buildId, parsed.status);
-		return { status: parsed.status, timedOut: false, waitedSec: elapsedSec(started) };
+		});
+		const status =
+			typeof result === "object" &&
+			result !== null &&
+			typeof (result as { status?: unknown }).status === "string"
+				? (result as { status: string }).status
+				: undefined;
+		if (!isTerminalBuildStatus(status)) throw streamBrokenError(buildId, status);
+		return { status, timedOut: false, waitedSec: elapsedSec(started) };
 	} catch (err) {
 		if (!timedOut) throw mapWaitFailure(err);
 		const brief = await getBuild(cli, buildId);

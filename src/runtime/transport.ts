@@ -18,13 +18,19 @@
  * `RequestInit`/`Response` 与 TS 内置 lib 的同名类型在 `body`/`headers` 上不兼容
  * （Blob / iterable 的差异），强行互相赋值就要么捏造断言、要么把 undici 类型泄漏进
  * 每个业务模块。这里只声明我们真的用到的面：方法、头、字符串/字节体、signal；以及
- * ok/status/statusText/text/arrayBuffer/body.cancel。
+ * ok/status/statusText/text/arrayBuffer/body.cancel/body.getReader。
  */
 export interface TransportInit {
 	method?: string;
 	headers?: Record<string, string>;
 	body?: string | Uint8Array;
 	signal?: AbortSignal;
+}
+
+/** 流式正文读取器的最小面（web ReadableStreamDefaultReader 结构兼容）。 */
+export interface ChunkReader {
+	read(): Promise<{ done: boolean; value?: Uint8Array }>;
+	cancel(reason?: unknown): Promise<void>;
 }
 
 /** 响应里我们真的消费的那部分（undici Response 结构上满足它）。 */
@@ -36,7 +42,7 @@ export interface TransportResponse {
 	headers: { get(name: string): string | null };
 	text(): Promise<string>;
 	arrayBuffer(): Promise<ArrayBuffer>;
-	body: { cancel(reason?: unknown): Promise<void> } | null;
+	body: { cancel(reason?: unknown): Promise<void>; getReader?: () => ChunkReader } | null;
 }
 
 export interface PoolStats {
@@ -89,6 +95,19 @@ export function tagAttempts<T extends TransportResponse>(res: T, attempts: numbe
  */
 export function asTransportResponse(res: Response): TransportResponse {
 	return res as unknown as TransportResponse;
+}
+
+/**
+ * 取流式正文读取器（增量读字节的唯一入口）。
+ *
+ * 传输端口的 `body` 声明了可选的 `getReader`；Node 全局 fetch 与 undici 的 Response 在
+ * 运行时都有 ReadableStream#getReader。读不到时返回 null，调用方退回 `arrayBuffer()`
+ * （测试替身没有流时判据不降级）。
+ */
+export function readerOf(res: TransportResponse): ChunkReader | null {
+	const body = res.body;
+	if (body !== null && typeof body?.getReader === "function") return body.getReader();
+	return null;
 }
 
 export function attemptsOf(res: TransportResponse, fallback = 1): number {

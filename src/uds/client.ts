@@ -19,7 +19,7 @@ import { cancelledError, disconnectedError, protocolError } from "../protocol/er
 import { errorFromWire } from "../protocol/errors.js";
 import { type ProtocolLimits, defaultLimits } from "../protocol/limits.js";
 import { type MeCallFacts, readMeEnvelope } from "../protocol/me-result.js";
-import { DOWNLOAD_CAPABILITY } from "../protocol/messages.js";
+import { DOWNLOAD_CAPABILITY, STATUS_STREAM_CAPABILITY } from "../protocol/messages.js";
 import type { AccountDescriptor, RequestResult, SessionDescription } from "../protocol/messages.js";
 import type {
 	ClientMetricsSnapshot,
@@ -98,10 +98,10 @@ export class UdsOneDevClient implements OneDevClientContract {
 	private attemptAbort: AbortController | null = null;
 	private violations = 0;
 	/**
-	 * 下载能力探测的**单次**事实（pi-onedev#192）：成功缓存、失败清空。
-	 * 旧 daemon（无 download.attachment）在这里被点名拒绝，而不是收到一个 unknown op。
+	 * 能力探测的**单次**事实（pi-onedev#192 download / #265 request.status-frames）：
+	 * 成功的会话描述缓存、失败清空。旧 daemon 在这里被点名拒绝，而不是收到 unknown op / 协议违规。
 	 */
-	private downloadCapability: Promise<void> | null = null;
+	private sessionDescription: Promise<SessionDescription> | null = null;
 	/**
 	 * 关闭代数（pi-onedev#180）：`close()` 自增。一次建连若跨越了一次关闭，就**不许**把结果
 	 * 装回 `this.conn`（否则"关闭"之后 socket 被复活，fd 与连接双泄漏）。
@@ -180,6 +180,9 @@ export class UdsOneDevClient implements OneDevClientContract {
 		}
 		if (opts.contentType !== undefined) payload.contentType = opts.contentType;
 		if (opts.binary === true) payload.binary = true;
+		if (opts.statusStream !== undefined) payload.statusStream = [...opts.statusStream];
+		// 能力门控：老 daemon 会把未知字段拒成 PROTOCOL_VIOLATION；先点名 DAEMON_INCOMPATIBLE。
+		if (opts.statusStream !== undefined) await this.requireCapability(STATUS_STREAM_CAPABILITY);
 
 		const started = performance.now();
 		try {
@@ -324,29 +327,32 @@ export class UdsOneDevClient implements OneDevClientContract {
 	 * 旧 daemon 必须在**发帧前**被点名拒绝。
 	 *
 	 * 判据是**能力名**（决议：客户端按 capabilities 判断，不按版本号猜）。没有这道闸，
-	 * 老 daemon 会把 download 当成 unknown op 回 PROTOCOL_VIOLATION —— 一个协议违规病因
-	 * 而非"你该升级 daemon"，调用方拿到的行动指引是错的。
+	 * 老 daemon 会把 download 当成 unknown op、把 statusStream 当成协议违规 —— 一个协议
+	 * 违规病因而非"你该升级 daemon"，调用方拿到的行动指引是错的。
 	 *
-	 * 缓存：成功的会话描述只取一次（每次下载都多一轮 describeSession 是白花的往返）；
-	 * 失败不缓存（下一次调用重新探测，daemon 升级后无需重建客户端）。
+	 * 缓存：成功的会话描述只取一次（失败不缓存，下一次调用重新探测，daemon 升级后无需
+	 * 重建客户端）。
 	 */
-	private async requireDownloadCapability(): Promise<void> {
-		this.downloadCapability ??= (async (): Promise<void> => {
-			const desc = await this.describeSession();
-			const capabilities = Array.isArray(desc.capabilities) ? desc.capabilities : [];
-			if (!capabilities.includes(DOWNLOAD_CAPABILITY)) {
-				throw protocolError(
-					"DAEMON_INCOMPATIBLE",
-					`daemon does not advertise ${DOWNLOAD_CAPABILITY}: it predates the download op (restart/upgrade the daemon and retry)`
-				);
-			}
-		})();
+	private async requireCapability(name: string): Promise<void> {
+		this.sessionDescription ??= this.describeSession();
+		let desc: SessionDescription;
 		try {
-			await this.downloadCapability;
+			desc = await this.sessionDescription;
 		} catch (err) {
-			this.downloadCapability = null;
+			this.sessionDescription = null;
 			throw err;
 		}
+		const capabilities = Array.isArray(desc.capabilities) ? desc.capabilities : [];
+		if (!capabilities.includes(name)) {
+			throw protocolError(
+				"DAEMON_INCOMPATIBLE",
+				`daemon does not advertise ${name}: it predates this capability (restart/upgrade the daemon and retry)`
+			);
+		}
+	}
+
+	private requireDownloadCapability(): Promise<void> {
+		return this.requireCapability(DOWNLOAD_CAPABILITY);
 	}
 
 	async describeSession(): Promise<SessionDescription> {

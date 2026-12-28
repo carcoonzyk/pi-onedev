@@ -183,6 +183,60 @@ describe("#265 wait：超时是正常返回（timedOut:true）而不是错误", 
 	});
 });
 
+describe("#265 wait：>8MiB 日志流只取 status 帧（不整包缓冲/不读日志正文）", () => {
+	it("8.6MiB 日志条目 + 终态 SUCCESSFUL ⇒ 正常返回且不触 UDS 8MiB 二进制上限", async () => {
+		const bigEntry = JSON.stringify({
+			date: "09:30:01",
+			messages: [{ style: "", text: "x".repeat(8_600_000) }],
+		});
+		const world = await startWorld((_req, res, rec) => {
+			if (rec.path === "/~api/streaming/build-logs/44") {
+				res.writeHead(200, { "content-type": "application/octet-stream" });
+				res.write(statusFrame("RUNNING"));
+				res.write(entryFrame(bigEntry));
+				res.end(statusFrame("SUCCESSFUL"));
+				return;
+			}
+			jsonBody(res, 404, { error: "unmocked" });
+		});
+		const started = Date.now();
+		const { payload, text } = await callBuild({ buildId: 44, wait: true });
+		expect(text, `>8MiB 日志导致 wait 失败：${text}`).not.toContain('"status": "error"');
+		expect(payload.status).toBe("SUCCESSFUL");
+		expect(payload.timedOut).toBe(false);
+		expect(Date.now() - started).toBeLessThan(8_000);
+		expect(world.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
+			"GET /~api/streaming/build-logs/44",
+		]);
+	});
+
+	it("终态帧先到 ⇒ 立即返回（不等流关闭、不继续读后续日志）", async () => {
+		const world = await startWorld((_req, res, rec) => {
+			if (rec.path === "/~api/streaming/build-logs/45") {
+				res.writeHead(200, { "content-type": "application/octet-stream" });
+				res.write(statusFrame("SUCCESSFUL"));
+				// 故意不 end：等待流关闭的实现会一直挂到 waitTimeoutSec（默认 300s）。
+				const timer = setInterval(() => {
+					if (res.destroyed) clearInterval(timer);
+					else res.write(Buffer.alloc(4));
+				}, 200);
+				res.on("close", () => clearInterval(timer));
+				return;
+			}
+			jsonBody(res, 404, { error: "unmocked" });
+		});
+		const started = Date.now();
+		const { payload, text } = await callBuild({ buildId: 45, wait: true });
+		expect(text, `终态帧先到时 wait 失败：${text}`).not.toContain('"status": "error"');
+		expect(payload.status).toBe("SUCCESSFUL");
+		expect(payload.timedOut).toBe(false);
+		expect(Date.now() - started).toBeLessThan(3_000);
+		expect(world.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
+			"GET /~api/streaming/build-logs/45",
+		]);
+	});
+});
+
 describe("#265 wait：流断（终态帧前结束）⇒ UPSTREAM", () => {
 	it("流只送达非终态帧就结束 ⇒ 错误信封 code=UPSTREAM", async () => {
 		const world = await startWorld((_req, res, rec) => {
