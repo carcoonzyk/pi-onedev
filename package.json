@@ -1,7 +1,7 @@
 {
 	"name": "pi-onedev",
 	"version": "0.1.0",
-	"description": "OneDev integration for the Pi coding agent (v1)",
+	"description": "OneDev integration for the Pi coding agent: issues, comments, wayfinder frontiers, pull requests, builds, planning, attachments and migration.",
 	"license": "MIT",
 	"type": "module",
 	"engines": {
@@ -10,11 +10,11 @@
 	"keywords": ["pi-package", "pi-extension"],
 	"repository": {
 		"type": "git",
-		"url": "git+https://www.onedev.test/pi-onedev.git"
+		"url": "git+https://github.com/carcoonzyk/pi-onedev.git"
 	},
-	"homepage": "https://www.onedev.test/pi-onedev",
+	"homepage": "https://github.com/carcoonzyk/pi-onedev",
 	"bugs": {
-		"url": "https://www.onedev.test/pi-onedev/issues"
+		"url": "https://github.com/carcoonzyk/pi-onedev/issues"
 	},
 	"main": "./dist/index.js",
 	"exports": {
