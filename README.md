@@ -1,6 +1,6 @@
 # pi-onedev
 
-**OneDev integration for the [Pi](https://pi.dev) coding agent — nine tool leaves across issues, comments, wayfinder frontiers, pull requests, builds, planning, introspection, attachments and migration.**
+**OneDev integration for the [Pi](https://pi.dev) coding agent — ten tool leaves across issues, comments, wayfinder frontiers, pull requests, builds, planning, introspection, attachments, migration and branch protection settings.**
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -10,12 +10,12 @@
 
 ## What it is
 
-pi-onedev connects Pi to a OneDev server through nine `onedev_*` tool leaves that cover the
+pi-onedev connects Pi to a OneDev server through ten `onedev_*` tool leaves that cover the
 issue lifecycle, sub-issue trees, comments, the wayfinder ready frontier, pull requests,
-builds and logs, iterations and worklogs, environment introspection, attachments and
-migration. The tool surface has a single source of truth: `EXPECTED_ONEDEV_TOOLS` in
-[src/tool-surface.ts](src/tool-surface.ts), derived from 25 capability slots mapped to the
-nine leaves in [src/tool-surface-map.ts](src/tool-surface-map.ts). Requests go through a
+builds and logs, iterations and worklogs, environment introspection, attachments,
+migration and branch protection settings. The tool surface has a single source of truth:
+`EXPECTED_ONEDEV_TOOLS` in [src/tool-surface.ts](src/tool-surface.ts), derived from 26 capability slots mapped to the
+ten leaves in [src/tool-surface-map.ts](src/tool-surface-map.ts). Requests go through a
 local UDS daemon with a scoped connection pool; every error comes back as a structured
 envelope so callers branch on `code` rather than prose.
 

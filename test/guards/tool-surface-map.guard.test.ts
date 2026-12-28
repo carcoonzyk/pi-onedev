@@ -95,7 +95,7 @@ describe("槽全集：从 golden 的 action 枚举派生（不手写第二份枚
 		expect(derivedSlots).toContain("onedev_frontier");
 	});
 
-	it("map 与 golden 双向一致：四个缺口清单全空，两侧计数都是 25", () => {
+	it("map 与 golden 双向一致：四个缺口清单全空，两侧计数都是 26", () => {
 		expect(slotCensus(derivedSlots)).toEqual(emptyCensus(26));
 		expect(censusOk(slotCensus(derivedSlots))).toBe(true);
 	});

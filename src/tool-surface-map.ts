@@ -127,7 +127,7 @@ export const SLOT_TO_LEAF = {
 type ToolSurfaceSlot = keyof typeof SLOT_TO_LEAF;
 
 /**
- * 每个叶**应有多少槽**（取自 `#204` resolution 13558 §3 的算术 10/4/1/1/1/4/2/1 = 24，再加 #248 的 `migrate: 1` ⇒ 25）。
+ * 每个叶**应有多少槽**（取自 `#204` resolution 13558 §3 的算术 10/4/1/1/1/4/2/1 = 24，再加 #248 的 `migrate: 1` 与 #267 的 `settings: 1` ⇒ 26）。
  *
  * 它不是第二份槽清单（槽清单只有 `SLOT_TO_LEAF` 一处），而是**决议里的分叶配额**：覆盖对账
  * 只能抓"多/少一个槽"，抓不到"把一个槽搬到别的叶"（集合没变）。配额让跨叶搬运当场出声。
@@ -162,7 +162,7 @@ export interface SlotCensus {
 	duplicated: string[];
 	/** 与 `LEAF_SLOT_QUOTA` 不符的叶（"叶 ⊆ 槽"仍成立的搬运 ⇒ 红，形如 `issue: 9 ≠ 10`）。 */
 	quotaViolations: string[];
-	/** golden 派生的槽数（去重后）；与 `mappedCount` 一起构成"正好 25"的可读证据。 */
+	/** golden 派生的槽数（去重后）；与 `mappedCount` 一起构成"正好 26"的可读证据。 */
 	derivedCount: number;
 	/** `SLOT_TO_LEAF` 的槽数。 */
 	mappedCount: number;
