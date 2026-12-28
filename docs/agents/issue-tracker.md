@@ -159,7 +159,7 @@ await onedev_issue({action:"create", project:"<归属项目>", title:"Map 2", fi
 
 - `onedev_pull`: 列表（`query` / `limit`）或单个（`pullId`）。列表响应带 `{returned, truncated, nextOffset}`（pi-onedev#112；此前是**裸数组**，调用方只能靠数长度猜「是不是全集」）
 - `onedev_build`: 取值子形状（一次只许命中一个，混形/缺 `buildId`/越界均零 HTTP `VALIDATION`）：
-  - 空调用/`query`+`limit` ⇒ 列表（`GET /builds`）；仅 `buildId` ⇒ 单条（`GET /builds/{id}`）；列表/单条 `projectPath` 由 `projectId` 反查 `GET /projects/{id}` 填真值；
+  - 空调用/`query`+`limit` ⇒ 列表（`GET /builds`）；仅 `buildId` ⇒ 单条（`GET /builds/{id}`）；`query`/`limit` 只用于列表，与任何非列表形状同传 ⇒ 零 HTTP `VALIDATION`；列表/单条 `projectPath` 由 `projectId` 反查 `GET /projects/{id}` 填真值；
   - `buildId` + `buildLogs:true` ⇒ 日志流（`GET /streaming/build-logs/{id}`）；
   - `jobs:{project, ref?}` ⇒ 列 job 名（读 buildspec → check-build-spec 规范化 → 扫 `jobs[].name`）；
   - `trigger:{…}` ⇒ 触发构建（`POST /job-runs` 两形态：带 `pullRequestId` ⇒ JobRunOnPullRequest；否则 JobRunOnCommit 需 `project`+`ref`+`job`，`commit` 缺省反查 head，返回 `{buildId}`）；

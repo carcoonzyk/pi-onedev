@@ -175,7 +175,7 @@ export function registerBuildTool(api: ExtensionAPI): void {
 		name: "onedev_build",
 		label: "OneDev Build",
 		description:
-			"onedev_build(...) — 构建面（单动作叶，取值子形状）：列表（query/limit）、单条状态（buildId）、构建日志（buildId + buildLogs:true → GET /streaming/build-logs/{id}，二进制流式载荷）、质量报告（buildId + problems:{reportName,severityLevel?} → /tod/get-build-code-problems；buildId + tests:{reportName,artifactPath?} → /tod/get-build-unit-test-report）、列 job 名（jobs:{project, ref?} → 读 buildspec 扫 jobs[].name）、触发构建（trigger:{…} → POST /job-runs 两形态：带 pullRequestId 走 JobRunOnPullRequest；否则 JobRunOnCommit 以 project 路径换 projectId、ref 规范化 refs/heads/…、commit 可选缺省查 branch/tag head、reason 默认 agent trigger、params 只收 Record<string,string[]>，返回 {buildId}）、等待（buildId+wait:true(+waitTimeoutSec 默认 300 / 上限 1800) 阻塞到终态 status 帧，回 {status,timedOut,waitedSec}）、取消（buildId+cancel:true 先 GET /builds/{id}：已结束回 {canceled:false,status}，未结束 DELETE /job-runs/{id} 回 {canceled:true}）、重建（buildId+rebuild:true(+reason 默认 agent rebuild) → POST /job-runs/rebuild，回 {buildId}）。一次只许命中一个子形状；jobs/trigger/wait/cancel/rebuild/problems/tests 与 buildId/buildLogs/query/limit 同传互斥，越界超时、缺 buildId、非法 severityLevel 均零 HTTP VALIDATION；空调用仍=列表。/tod 失败透传服务端状态与消息，路由缺失附 hint。失败按 code 分支（AUTH / NOT_FOUND / VALIDATION / UPSTREAM / CANCELLED）。",
+			"onedev_build(...) — 构建面（单动作叶，取值子形状）：列表（query/limit）、单条状态（buildId）、构建日志（buildId + buildLogs:true → GET /streaming/build-logs/{id}，二进制流式载荷）、质量报告（buildId + problems:{reportName,severityLevel?} → /tod/get-build-code-problems；buildId + tests:{reportName,artifactPath?} → /tod/get-build-unit-test-report）、列 job 名（jobs:{project, ref?} → 读 buildspec 扫 jobs[].name）、触发构建（trigger:{…} → POST /job-runs 两形态：带 pullRequestId 走 JobRunOnPullRequest；否则 JobRunOnCommit 以 project 路径换 projectId、ref 规范化 refs/heads/…、commit 可选缺省查 branch/tag head、reason 默认 agent trigger、params 只收 Record<string,string[]>，返回 {buildId}）、等待（buildId+wait:true(+waitTimeoutSec 默认 300 / 上限 1800) 阻塞到终态 status 帧，回 {status,timedOut,waitedSec}）、取消（buildId+cancel:true 先 GET /builds/{id}：已结束回 {canceled:false,status}，未结束 DELETE /job-runs/{id} 回 {canceled:true}）、重建（buildId+rebuild:true(+reason 默认 agent rebuild) → POST /job-runs/rebuild，回 {buildId}）。一次只许命中一个子形状；列表键 query/limit 只用于列表（空调用），与任何非列表形状（buildId 单条 / buildLogs / problems / tests / jobs / trigger / wait / cancel / rebuild）同传互斥，其余形状键彼此同传亦互斥；越界超时、缺 buildId、非法 severityLevel 均零 HTTP VALIDATION；空调用仍=列表。/tod 失败透传服务端状态与消息，路由缺失附 hint。失败按 code 分支（AUTH / NOT_FOUND / VALIDATION / UPSTREAM / CANCELLED）。",
 		promptSnippet:
 			"OneDev builds: list/status/logs/quality reports/jobs/trigger/wait/cancel/rebuild",
 		// pi-onedev#200：经应用抽屉按需露出（不常驻系统提示词）。
@@ -371,6 +371,8 @@ export function registerBuildTool(api: ExtensionAPI): void {
 					cancel: params.cancel,
 					rebuild: params.rebuild,
 					reason: params.reason,
+					query: params.query,
+					limit: params.limit,
 				});
 				const cli = await makeClient(params.account, signal);
 				if (params.jobs !== undefined) {

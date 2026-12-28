@@ -371,6 +371,78 @@ describe("#265 多形状互斥 ⇒ 零 HTTP VALIDATION（点名冲突键）", ()
 	});
 });
 
+describe("#250 返工：列表键 query/limit 与任何非列表形状互斥 ⇒ 零 HTTP VALIDATION（点名冲突键）", () => {
+	const nonListShapes: Array<{ name: string; extra: Record<string, unknown> }> = [
+		{ name: "wait", extra: { wait: true } },
+		{ name: "cancel", extra: { cancel: true } },
+		{ name: "rebuild", extra: { rebuild: true } },
+		{ name: "buildLogs", extra: { buildLogs: true } },
+	];
+	for (const shape of nonListShapes) {
+		for (const listKey of ["query", "limit"] as const) {
+			const listValue = listKey === "query" ? "foo" : 5;
+			it(`${shape.name} + ${listKey} ⇒ VALIDATION 点名 ${shape.name} 与 ${listKey}，零 HTTP`, async () => {
+				const world = await startWorld(streamingTerminal("SUCCESSFUL"));
+				const { payload, text } = await callBuild({
+					buildId: 42,
+					...shape.extra,
+					[listKey]: listValue,
+				});
+				expect(payload.status, `未拒绝 ${shape.name}+${listKey}：${text}`).toBe("error");
+				expect(payload.code).toBe("VALIDATION");
+				const message = String(payload.message ?? "");
+				expect(message, `未点名 ${shape.name}：${message}`).toContain(shape.name);
+				expect(message, `未点名 ${listKey}：${message}`).toContain(listKey);
+				expect(world.requests, "混形调用不得发出任何上游请求").toEqual([]);
+			});
+		}
+	}
+
+	it("wait + query + limit 同传 ⇒ 零 HTTP VALIDATION 同时点名形状与两个列表键", async () => {
+		const world = await startWorld(streamingTerminal("SUCCESSFUL"));
+		const { payload, text } = await callBuild({
+			buildId: 42,
+			wait: true,
+			query: "foo",
+			limit: 5,
+		});
+		expect(payload.status, `未拒绝 wait+query+limit：${text}`).toBe("error");
+		expect(payload.code).toBe("VALIDATION");
+		const message = String(payload.message ?? "");
+		for (const key of ["wait", "query", "limit"]) {
+			expect(message, `未点名 ${key}：${message}`).toContain(key);
+		}
+		expect(world.requests).toEqual([]);
+	});
+
+	for (const listKey of ["query", "limit"] as const) {
+		const listValue = listKey === "query" ? "foo" : 5;
+		it(`buildId 单条 + ${listKey} ⇒ 零 HTTP VALIDATION（列表键只用于列表）`, async () => {
+			const world = await startWorld(streamingTerminal("SUCCESSFUL"));
+			const { payload, text } = await callBuild({ buildId: 42, [listKey]: listValue });
+			expect(payload.status, `未拒绝 buildId+${listKey}：${text}`).toBe("error");
+			expect(payload.code).toBe("VALIDATION");
+			const message = String(payload.message ?? "");
+			expect(message, `未点名 buildId：${message}`).toContain("buildId");
+			expect(message, `未点名 ${listKey}：${message}`).toContain(listKey);
+			expect(world.requests).toEqual([]);
+		});
+	}
+
+	it("列表形态（query + limit）照常请求 GET /builds 且不被拒", async () => {
+		const world = await startWorld((_req, res, rec) => {
+			if (rec.method === "GET" && rec.path === "/~api/builds") {
+				jsonBody(res, 200, []);
+				return;
+			}
+			jsonBody(res, 404, { error: "unmocked" });
+		});
+		const { payload, text } = await callBuild({ query: "foo", limit: 5 });
+		expect(payload.status, `列表+query/limit 被误拒：${text}`).not.toBe("error");
+		expect(world.requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /~api/builds"]);
+	});
+});
+
 describe("#265 rebuild：POST /job-runs/rebuild 原地重跑，reason 默认 agent rebuild", () => {
 	it("默认 reason=agent rebuild，返回 {buildId}", async () => {
 		const world = await startWorld((_req, res, rec) => {
