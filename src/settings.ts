@@ -201,7 +201,7 @@ function newProtection(branch: string, request: SettingsRequest): JsonObject {
 	return {
 		enabled: true,
 		branches: branch,
-		userMatch: "Anyone",
+		userMatch: "anyone",
 		preventForcedPush: true,
 		preventDeletion: true,
 		preventCreation: true,
